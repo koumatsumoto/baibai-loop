@@ -1,0 +1,332 @@
+import { useId, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
+
+import type { WorldView } from '../api/types'
+import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
+import { cn } from '../lib/utils'
+import { GROWTH, growthBand, growthObservation, knownValue, quarterLabel, type GrowthMetric } from '../lib/world-presentation'
+import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../lib/world-geography'
+import { NumericText, SvgNumericContent } from './NumericText'
+import { SectionCard } from './SectionCard'
+import { JapanMarketObservationCard, UsBankDelinquencyCard, UsFundingObservationCard } from './MarketObservationCards'
+import { CardDisclosureSummary } from './ui/card'
+
+type Area = WorldView['areas'][number]
+type Observation = WorldView['macro'][number]
+type Capital = WorldView['capital'][number]
+type Policy = WorldView['policies'][number]
+type Receipt = NonNullable<Observation['receipt']>
+const METRIC_LABEL = {
+  real_gdp_qoq: '実質GDP・前期比', real_gdp_yoy: '実質GDP・前年同期比',
+  real_gdp_acceleration_pp: '成長の加減速', headline_cpi_yoy: '物価・前年同月比',
+  policy_rate: '政策金利', policy_rate_change_bp: '政策金利の変化',
+  industrial_production_yoy: '鉱工業生産・前年同月比',
+  pmi_manufacturing: '製造業PMI', pmi_services: 'サービス業PMI',
+} as const satisfies Record<Observation['metric'], string>
+
+const UNKNOWN = { missing: '未確認', not_supported: '対象外', withdrawn: '取下げ' } as const
+
+function periodLabel(row: Observation) {
+  if (row.frequency === 'quarterly') return quarterLabel(row.period_start)
+  return row.frequency === 'monthly' ? row.period_start.slice(0, 7).replace('-', '/') : row.period_start
+}
+
+function growthText(row: Observation | undefined) {
+  const value = knownValue(row)
+  return value !== null ? formatPct(value, { sign: true }) : row && row.status !== 'observed' ? UNKNOWN[row.status] : '未観測'
+}
+
+function GrowthScale({ metric }: { metric: GrowthMetric }) {
+  const { low, near, high } = GROWTH[metric]
+  const format = (n: number) => formatPct(n, { sign: true })
+  const number = (n: number) => <NumericText text={format(n)} />
+  const bands = [
+    { band: 'low', label: <>{number(low)}以下</> },
+    { band: 'negative', label: <>{number(low)}超〜{number(-near)}以下</> },
+    { band: 'neutral', label: <>{number(-near)}超〜{number(near)}未満</> },
+    { band: 'positive', label: <>{number(near)}以上〜{number(high)}未満</> },
+    { band: 'high', label: <>{number(high)}以上</> },
+    { band: 'missing', label: '未観測・未確認等' },
+  ] as const
+  return <ul aria-label="実質GDPの色の範囲" className="flex flex-wrap gap-x-3 gap-y-1 type-meta text-muted-foreground">
+    {bands.map(({ band, label }) => <li key={band} className="flex items-center gap-1">
+      <span aria-hidden="true" className={cn('world-swatch', 'world-band-' + band)} /><span>{label}</span>
+    </li>)}
+  </ul>
+}
+
+export function WorldMapCard({ view, area, metric, selectArea, selectMetric }: {
+  view: WorldView, area: Area, metric: GrowthMetric,
+  selectArea: (id: string) => void, selectMetric: (metric: GrowthMetric) => void,
+}) {
+  const missingId = useId()
+  const observed = (id: string) => growthObservation(view, id, metric)
+  const count = view.areas.filter(item => knownValue(observed(item.area_id)) !== null).length
+  const countryCount = view.areas.filter(item => item.kind === 'country').length
+  const areaById = new Map(view.areas.map(item => [item.area_id, item]))
+  const worldTitle = '実質GDP・' + GROWTH[metric].label
+  const areaTitle = (id: string) => (areaById.get(id)?.name ?? id) + '：' + growthText(observed(id))
+  const mapClass = (id: string) => {
+    const band = growthBand(knownValue(observed(id)), metric)
+    return cn('world-map-region cursor-pointer', band !== 'missing' && 'world-band-' + band)
+  }
+  const fill = (id: string) => knownValue(observed(id)) === null ? 'url(#' + missingId + ')' : undefined
+  return <SectionCard title="世界の景気" description={<span className="type-meta">{quarterLabel(view.common_quarter)} · 観測 {count}/{view.areas.length}圏</span>} hint={<div className="grid gap-2">
+    <p>同じ暦四半期の実質GDPを比較します。前期比は季節調整済み・非年率、前年同期比は別の指標です。欠測や対象外は0として扱わず、別の期の値も埋めません。境界は丸め前の値で固定し、景気を示す色は投資判断や順位ではありません。</p>
+    <p>地図の面積は経済規模を表しません。ユーロ圏は別枠の集計で、個別国と合算しません。境界は簡略化した統計範囲であり、主権を示すものではありません。Made with <a className="underline underline-offset-2" href="https://www.naturalearthdata.com/about/terms-of-use/" target="_blank" rel="noreferrer noopener">Natural Earth</a>（公開ドメイン）。</p>
+  </div>} padded>
+    <div className="grid min-w-0 gap-3">
+      <div className="grid max-w-sm grid-cols-2 gap-1" role="group" aria-label="成長率の指標">
+        {(Object.keys(GROWTH) as GrowthMetric[]).map(item => <button key={item} type="button" aria-pressed={metric === item}
+          className={cn('route-choice min-h-11 px-2 type-body font-medium focus-visible:outline-2 focus-visible:outline-ring', metric === item && 'bg-selection text-foreground font-semibold')}
+          onClick={() => selectMetric(item)}>{GROWTH[item].label}</button>)}
+      </div>
+      <svg role="img" aria-label={worldTitle + 'の地図。経済圏は地図または一覧から選択できます。'} viewBox={WORLD_VIEW_BOX} className="w-full h-auto rounded-lg bg-surface-subtle">
+        <defs><pattern id={missingId} patternUnits="userSpaceOnUse" width="5" height="5"><rect width="5" height="5" className="world-map-missing-base" /><path d="M0 5L5 0" className="world-map-missing-line" /></pattern></defs>
+        <path d={WORLD_OTHER_LAND} className="world-map-land" fillRule="evenodd" />
+        {Object.entries(WORLD_COUNTRY_PATHS).map(([id, d]) => <path key={id} data-area={id} d={d} className={mapClass(id)} fill={fill(id)}
+          fillRule="evenodd" vectorEffect="non-scaling-stroke" onClick={() => { if (areaById.has(id)) selectArea(id) }}>
+          <title>{areaTitle(id)}</title>
+        </path>)}
+        {Object.entries(WORLD_SMALL_AREAS).map(([id, [x, y]]) => <circle key={id} data-area={id} cx={x} cy={y} r={4}
+          fill={fill(id)} className={mapClass(id)} vectorEffect="non-scaling-stroke" onClick={() => { if (areaById.has(id)) selectArea(id) }}><title>{areaTitle(id)}</title></circle>)}
+        {Object.hasOwn(WORLD_COUNTRY_PATHS, area.area_id) && <path d={WORLD_COUNTRY_PATHS[area.area_id]} fill="none" className="world-map-selected" aria-hidden="true" vectorEffect="non-scaling-stroke" />}
+        {WORLD_SMALL_AREAS[area.area_id] && <circle cx={WORLD_SMALL_AREAS[area.area_id][0]} cy={WORLD_SMALL_AREAS[area.area_id][1]} r={5.5} fill="none" className="world-map-selected" aria-hidden="true" vectorEffect="non-scaling-stroke" />}
+      </svg>
+      <GrowthScale metric={metric} />
+      <button type="button" aria-pressed={area.area_id === 'EA'} onClick={() => selectArea('EA')} className={cn('route-choice flex min-h-11 items-center justify-between gap-2 px-3 type-body text-left focus-visible:outline-2 focus-visible:outline-ring', area.area_id === 'EA' && 'bg-selection text-foreground font-semibold')}><span>ユーロ圏（集計）</span><NumericText text={growthText(observed('EA'))} /></button>
+      <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-subtle p-3" aria-live="polite">
+        <div><p className="type-meta text-muted-foreground">選択中</p><p className="type-heading">{area.name}</p></div>
+        <NumericText className="type-heading" text={growthText(observed(area.area_id))} />
+      </div>
+      <details className="type-body">
+        <CardDisclosureSummary>経済圏一覧（{countryCount}圏＋ユーロ圏）</CardDisclosureSummary>
+        <ul aria-label={worldTitle + 'の経済圏別一覧'} className="mt-2 grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-4">
+          {view.areas.map(item => <li key={item.area_id} className="min-w-0">
+            <button type="button" aria-pressed={item.area_id === area.area_id}
+              className={cn('route-choice flex min-h-11 w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring', item.area_id === area.area_id && 'bg-selection text-foreground')}
+              onClick={() => selectArea(item.area_id)}>
+              <span className="min-w-0 wrap-anywhere type-meta">{item.name}{item.kind === 'aggregate' && '（集計）'}</span>
+              <NumericText className="shrink-0 type-body font-medium" text={growthText(observed(item.area_id))} />
+            </button>
+          </li>)}
+        </ul>
+      </details>
+    </div>
+  </SectionCard>
+}
+
+function latest(view: WorldView, areaId: string, metric: Observation['metric']) {
+  return view.macro.filter(row => row.area_id === areaId && row.metric === metric)
+    .sort((left, right) => right.period_end.localeCompare(left.period_end))[0]
+}
+
+function NumberValue({ row }: { row: Observation | undefined }) {
+  const value = knownValue(row)
+  if (value === null || !row) return <span className="type-body text-muted-foreground">{growthText(row)}</span>
+  const sign = row.metric !== 'policy_rate' && row.unit !== 'index'
+  const formatter = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: sign ? 'exceptZero' : 'auto' })
+  const suffix = row.unit === 'percentage_point' ? ' pp' : row.unit === 'basis_point' ? ' bp' : ''
+  const formatted = row.unit === 'percent' ? formatPct(value, { sign }) : formatter.format(value === 0 ? 0 : value)
+  return <span className="type-heading"><NumericText text={formatted} />{suffix}{row.upper_value != null && row.upper_value !== value && <>〜<NumericText text={formatPct(row.upper_value)} /></>}</span>
+}
+
+function MetricValue({ row, metric, period }: { row: Observation | undefined, metric: Observation['metric'], period?: string }) {
+  return <div className="grid min-w-0 gap-1">
+    <dt className="type-meta text-muted-foreground">{METRIC_LABEL[metric]}</dt>
+    <dd><NumberValue row={row} /></dd>
+    {(row || period) && <dd className="type-meta text-muted-foreground">{row ? periodLabel(row) : period}</dd>}
+  </div>
+}
+
+function SourceReference({ receipt }: { receipt: Receipt }) {
+  return <span className="type-meta text-muted-foreground">
+    <a className="text-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
+      href={receipt.source_url} target="_blank" rel="noreferrer noopener">出典</a>
+    {' · 受領 '}<time dateTime={receipt.received_at}>{formatJstDateTime(receipt.received_at)} JST</time>
+    {receipt.edition && <> · {receipt.edition}</>}
+  </span>
+}
+
+export function WorldMarketObservations({ areaId, observation }: { areaId: string, observation: WorldView['market_observation'] }) {
+  if (!observation) return null
+  if (areaId === 'JP') return <JapanMarketObservationCard observation={observation} />
+  if (areaId === 'US') return <>
+    <UsFundingObservationCard observation={observation} />
+    {observation.us_bank_delinquency && <UsBankDelinquencyCard observation={observation.us_bank_delinquency} />}
+  </>
+  return null
+}
+
+function GrowthTrend({ view, areaId }: { view: WorldView, areaId: string }) {
+  const anchor = latest(view, areaId, 'real_gdp_qoq')
+  // A chart is optional. Only one exact receipt and definition may make a
+  // time comparison; do not join independent releases or fill missing quarters.
+  if (!anchor?.receipt || knownValue(anchor) === null) return null
+  const ordinal = (period: string) => Number(period.slice(0, 4)) * 4 + Math.floor((Number(period.slice(5, 7)) - 1) / 3)
+  const last = ordinal(anchor.period_start)
+  const points = view.macro.filter(row => row.area_id === areaId && row.metric === anchor.metric
+    && row.definition === anchor.definition && row.receipt?.source_id === anchor.receipt?.source_id
+    && row.receipt?.body_sha256 === anchor.receipt?.body_sha256 && row.receipt?.received_at === anchor.receipt?.received_at
+    && knownValue(row) !== null && ordinal(row.period_start) >= last - 5 && ordinal(row.period_start) <= last)
+  if (points.length < 2) return null
+  const first = Math.min(...points.map(row => ordinal(row.period_start)))
+  const values = new Map(points.map(row => [ordinal(row.period_start), row.value!]))
+  const extent = Math.max(1, ...Array.from(values.values(), Math.abs))
+  const width = 300 / (last - first + 1)
+  return <figure className="grid min-w-0 gap-2 border-t pt-3">
+    <figcaption className="type-body font-medium">実質GDP 前期比の推移 <span className="type-meta text-muted-foreground">同一受領版</span></figcaption>
+    <svg role="img" aria-label="同一受領原本の実質GDP前期比の四半期推移" viewBox="0 0 340 114" className="w-full h-auto overflow-visible">
+      <line x1={28} x2={332} y1={50} y2={50} className="stroke-border-strong" />
+      <text x={21} y={54} textAnchor="end" className="type-meta fill-muted-foreground"><SvgNumericContent text="0.0%" /></text>
+      {Array.from({ length: last - first + 1 }, (_, index) => {
+        const q = first + index
+        const value = values.get(q)
+        const x = 30 + (index + .5) * width
+        const h = value === undefined ? 0 : 31 * Math.abs(value) / extent
+        const label = value === undefined ? '未観測' : formatPct(value, { sign: true })
+        return <g key={q}>
+          {value !== undefined && <rect x={x - 8} y={value >= 0 ? 50 - h : 50} width={16} height={Math.max(.5, h)} rx={1}
+            fill={value >= 0 ? 'var(--chart-1)' : 'var(--loss)'}><title>{label}</title></rect>}
+          <text x={x} y={value === undefined ? 46 : value >= 0 ? 44 - h : 61 + h} textAnchor="middle" className="type-meta type-numeric fill-foreground"><SvgNumericContent text={label} /></text>
+          <text x={x} y={111} textAnchor="middle" className="type-meta fill-muted-foreground">{Math.floor(q / 4)} Q{q % 4 + 1}</text>
+        </g>
+      })}
+    </svg>
+  </figure>
+}
+
+export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area }) {
+  const id = area.area_id
+  const qoq = growthObservation(view, id, 'real_gdp_qoq')
+  const yoy = growthObservation(view, id, 'real_gdp_yoy')
+  const cpi = latest(view, id, 'headline_cpi_yoy')
+  const policy = latest(view, id, 'policy_rate')
+  const extra = (['real_gdp_acceleration_pp', 'policy_rate_change_bp', 'industrial_production_yoy', 'pmi_manufacturing', 'pmi_services'] as const)
+    .map(metric => metric === 'real_gdp_acceleration_pp'
+      ? view.macro.find(row => row.area_id === id && row.metric === metric && row.period_start === view.common_quarter)
+      : latest(view, id, metric))
+    .filter((row): row is Observation => row !== undefined)
+  const otherGrowth = (['real_gdp_qoq', 'real_gdp_yoy'] as const)
+    .filter(metric => knownValue(growthObservation(view, id, metric)) === null)
+    .map(metric => latest(view, id, metric))
+    .filter((row): row is Observation => !!row && row.period_start !== view.common_quarter)
+  const reports = [qoq, yoy, cpi, policy, ...extra, ...otherGrowth].filter((row): row is Observation => !!row)
+  return <>
+    <SectionCard title={area.name + 'の経済'} hint={<div className="grid gap-2">
+      <p>世界地図と実質GDPは同じ比較期です。物価・政策金利は各指標の最新期間。最新値の欠測を過去の値で補いません。政策金利の適用制度は各出典の定義を確認してください。</p>
+      {area.kind === 'aggregate' && <p>ユーロ圏は掲載各国を足した値ではなく、出典の集計値です。</p>}
+    </div>} padded>
+      <div className="grid min-w-0 gap-4">
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <MetricValue row={qoq} metric="real_gdp_qoq" period={quarterLabel(view.common_quarter)} />
+          <MetricValue row={yoy} metric="real_gdp_yoy" period={quarterLabel(view.common_quarter)} />
+          <MetricValue row={cpi} metric="headline_cpi_yoy" />
+          <MetricValue row={policy} metric="policy_rate" />
+        </dl>
+        {otherGrowth.length > 0 && <div className="grid gap-2 border-t pt-3"><p className="type-meta text-muted-foreground">別の観測期（地図の比較対象外）</p>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{otherGrowth.map(row => <MetricValue key={row.metric} row={row} metric={row.metric} />)}</dl>
+        </div>}
+        {extra.length > 0 && <dl className="grid grid-cols-2 gap-3 border-t pt-3 sm:grid-cols-4">{extra.map(row => <MetricValue key={row.metric} row={row} metric={row.metric} />)}</dl>}
+        <GrowthTrend view={view} areaId={id} />
+        {reports.length > 0 && <details className="type-body"><CardDisclosureSummary>指標の出典・定義</CardDisclosureSummary>
+          <div className="mt-2 grid gap-2">{reports.map(row => <div key={row.metric + row.period_start} className="grid gap-1 border-b pb-2 last:border-0 last:pb-0">
+            <p className="font-medium">{METRIC_LABEL[row.metric]} · {periodLabel(row)}</p>
+            <p className="type-meta text-muted-foreground report-prose">{row.definition}</p>
+            {row.receipt && <SourceReference receipt={row.receipt} />}
+          </div>)}</div>
+        </details>}
+      </div>
+    </SectionCard>
+    <WorldMarketObservations areaId={id} observation={view.market_observation} />
+  </>
+}
+
+const CAPITAL_CATEGORIES = { direct: '直接投資', portfolio: '証券投資', other: 'その他投資' } as const
+const CAPITAL_PRIORITY = new Set(['JP', 'US', 'CN', 'IN', 'ID', 'EA'])
+function CapitalAmount({ value, currency }: { value: number | null | undefined, currency?: string }) {
+  if (value == null) return <span className="type-meta text-muted-foreground">未確認</span>
+  return <><NumericText text={formatGroupedDecimal(String(value))} />{currency && <span className="type-meta"> {currency}</span>}</>
+}
+
+function CapitalDetails({ row }: { row: Capital }) {
+  return <div className="grid min-w-0 gap-1 border-t pt-2">
+    <p className="type-body font-medium">{CAPITAL_CATEGORIES[row.category]}</p>
+    <dl className="grid grid-cols-2 gap-2 type-meta">
+      <div><dt className="text-muted-foreground">資産取得</dt><dd className="wrap-anywhere"><CapitalAmount value={row.assets} currency={row.currency} /></dd></div>
+      <div><dt className="text-muted-foreground">負債増加</dt><dd className="wrap-anywhere"><CapitalAmount value={row.liabilities} currency={row.currency} /></dd></div>
+      {row.reported_net != null && <div className="col-span-2"><dt className="text-muted-foreground">原表純額（{row.reported_net_basis === 'assets_minus_liabilities' ? '資産−負債' : '負債−資産'}）</dt><dd className="wrap-anywhere"><CapitalAmount value={row.reported_net} currency={row.currency} /></dd></div>}
+    </dl>
+    <p className="type-meta text-muted-foreground report-prose">{row.definition}</p>
+    <SourceReference receipt={row.receipt} />
+  </div>
+}
+
+export function WorldCapitalCard({ view, area }: { view: WorldView, area: Area }) {
+  const periods = Array.from(new Set(view.capital.map(row => row.period_start))).sort().reverse()
+  const [periodChoice, setPeriodChoice] = useState<string | null>(null)
+  const period = periodChoice !== null && periods.includes(periodChoice) ? periodChoice : view.capital_common_quarter
+  const matched = period === null ? [] : view.capital.filter(row => row.period_start === period)
+  const groups = view.areas.map(item => ({ area: item, rows: matched.filter(row => row.area_id === item.area_id) })).filter(group => group.rows.length > 0)
+  const completeAt = (quarter: string | null) => [...CAPITAL_PRIORITY].filter(id => Object.keys(CAPITAL_CATEGORIES).every(category =>
+    view.capital.some(row => row.period_start === quarter && row.area_id === id && row.category === category && row.net_inflow != null))).length
+  const complete = completeAt(period)
+  return <SectionCard title="資本移動" description={period === null ? '同期間の純流入は未確認' : quarterLabel(period) + ' · 純流入 · 重点圏 ' + complete + '/6圏で3区分確認' + (complete < 4 ? '（試用）' : '')}
+    hint={<p>国際収支の実際の金融取引。純流入は負債増加−資産取得の向きです。通貨と原表の符号は保持し、為替評価、残高、株価や国内補助金とは区別します。異なる通貨を合計・順位付けしません。</p>} padded>
+    {periods.length > 1 && <label className="mb-3 flex items-center gap-2 type-meta text-muted-foreground">比較期<select aria-label="資本移動の比較期" value={period ?? ''} onChange={event => setPeriodChoice(event.target.value)} className="min-h-11 min-w-0 rounded-lg border bg-surface px-2 type-body text-foreground focus-visible:outline-2 focus-visible:outline-ring">{period === null && <option value="">未確認</option>}{periods.map(day => <option key={day} value={day}>{quarterLabel(day)}（{completeAt(day)}/6圏）</option>)}</select></label>}
+    {groups.length === 0 ? <p className="type-body text-muted-foreground" role="status">比較できる実取引は未確認です。</p> : <div className="grid min-w-0 divide-y">
+      {groups.map(group => <details key={group.area.area_id} className="group min-w-0 type-body py-2">
+        <summary className="route-choice flex min-h-11 list-none items-center justify-between gap-3 px-2 py-2 focus-visible:outline-2 focus-visible:outline-ring">
+          <span className="grid flex-1 min-w-0 gap-2 sm:grid-cols-[minmax(0,7rem)_repeat(3,minmax(0,1fr))] sm:items-start">
+            <span className={cn('type-heading', area.area_id === group.area.area_id && 'text-primary-ink')}>{group.area.name}</span>
+            {Object.entries(CAPITAL_CATEGORIES).map(([category, label]) => {
+              const row = group.rows.find(item => item.category === category)
+              return <span key={category} className="flex min-w-0 items-baseline justify-between gap-2 sm:block">
+                <span className="type-meta text-muted-foreground">{label}</span>
+                <span className="block text-right wrap-anywhere"><CapitalAmount value={row?.net_inflow} currency={row?.currency} /></span>
+              </span>
+            })}
+          </span><ChevronRight aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+        </summary>
+        <div className="grid gap-3 py-3">{group.rows.map(row => <CapitalDetails key={row.category} row={row} />)}</div>
+      </details>)}
+      {!groups.some(group => group.area.area_id === area.area_id) && <p className="pt-3 type-meta text-muted-foreground">{area.name}の同期間の資料は未確認です。</p>}
+    </div>}
+  </SectionCard>
+}
+
+const POLICY_STATUS = { announced: '発表', effective: '施行', expired: '終了', implementation_reported: '実施報告' } as const satisfies Record<Policy['status'], string>
+const FACT_MEANING = { upper_limit: '上限', paid: '交付・支払', approved: '承認', actual: '実績', target: '目標', statutory_rate: '制度税率' } as const satisfies Record<NonNullable<Policy['facts']>[number]['meaning'], string>
+
+function PolicyEvent({ item, area }: { item: Policy, area: Area | undefined }) {
+  return <details className="group min-w-0 type-body py-2">
+    <summary className="route-choice flex min-h-11 list-none items-center justify-between gap-2 px-2 focus-visible:outline-2 focus-visible:outline-ring">
+      <span className="grid min-w-0 gap-1">
+        <span className="type-meta text-muted-foreground">{area?.name ?? item.area_id} · {item.sector} · <time dateTime={item.published_on}>{item.published_on}</time></span>
+        <span className="type-heading wrap-anywhere">{item.title}</span>
+        <span className="type-meta text-primary-ink">{POLICY_STATUS[item.status]}</span>
+      </span><ChevronRight aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+    </summary>
+    <div className="grid gap-2 py-3 px-2">
+      <p className="type-body report-prose">{item.scope}</p>
+      {(item.effective_from || item.effective_through) && <p className="type-meta text-muted-foreground">
+        適用期間 {item.effective_from ?? '開始未確認'}〜{item.effective_through ?? '終了未確認'}
+      </p>}
+      {(item.facts?.length ?? 0) > 0 && <dl className="grid gap-2 border-y py-2">{item.facts?.map((fact, i) => <div key={fact.label + i} className="flex min-w-0 justify-between items-baseline gap-3">
+        <dt className="type-meta text-muted-foreground wrap-anywhere">{fact.label}（{FACT_MEANING[fact.meaning]}）</dt>
+        <dd className="text-right wrap-anywhere"><NumericText text={fact.unit === '%' ? formatPct(fact.value) : formatGroupedDecimal(String(fact.value))} />{fact.unit !== '%' && <span className="type-meta"> {fact.unit}</span>}</dd>
+      </div>)}</dl>}
+      {item.next_research && <div><p className="type-meta text-muted-foreground">企業で次に確認すること</p><p className="type-body report-prose">{item.next_research}</p></div>}
+      <SourceReference receipt={item.receipt} />
+    </div>
+  </details>
+}
+
+export function WorldPolicyCard({ view, area }: { view: WorldView, area: Area }) {
+  const events = [...view.policies].sort((a, b) => Number(b.area_id === area.area_id) - Number(a.area_id === area.area_id) || b.published_on.localeCompare(a.published_on))
+  return <SectionCard title="政策・産業" description="各公表時点の状態" hint={<p>発表・施行・終了・実施報告を分けます。公表時点の状態であり、現在も適用されていることを保証しません。上限・承認・支払・実投資・目標は別の値で、政策の規模を企業の売上や利益に直接入れません。調査に必要な公表資料だけを収録します。</p>} padded>
+    {events.length === 0 ? <p className="type-body text-muted-foreground" role="status">保存された公式政策の観測はまだありません。</p> : <div className="grid divide-y">
+      {events.map(item => <PolicyEvent key={item.event_id} item={item} area={view.areas.find(a => a.area_id === item.area_id)} />)}
+    </div>}
+  </SectionCard>
+}

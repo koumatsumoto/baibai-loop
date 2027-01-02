@@ -5,6 +5,7 @@ export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
 
 const PORTFOLIO_PATH = '/portfolio'
+export const WORLD_PATH = '/world'
 export const STRATEGY_PATH = '/strategy'
 export const EXECUTION_HISTORY_PATH = `${PORTFOLIO_PATH}/executions`
 export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
@@ -42,13 +43,17 @@ export const NAV_TABS = {
       pathname === '/' || matchPath(PORTFOLIO_PATH, pathname) || matchPath(EXECUTION_HISTORY_PATH, pathname)
         ? PORTFOLIO_PATH : undefined,
   },
+  world: {
+    to: WORLD_PATH, label: '世界', activeHref: (pathname) =>
+      matchPath(WORLD_PATH, pathname) ? WORLD_PATH : undefined,
+  },
   strategy: {
     to: STRATEGY_PATH, label: '戦略', activeHref: (pathname) =>
       matchPath(STRATEGY_PATH, pathname) ? STRATEGY_PATH : undefined,
   },
   opportunities: {
-    to: '/opportunities/jp', label: '調査', activeHref: (pathname) =>
+    to: '/opportunities/jp', label: '分析', activeHref: (pathname) =>
       matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
         : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
-} as const satisfies Record<'portfolio' | 'opportunities' | 'strategy', NavTab>
+} as const satisfies Record<'portfolio' | 'world' | 'opportunities' | 'strategy', NavTab>

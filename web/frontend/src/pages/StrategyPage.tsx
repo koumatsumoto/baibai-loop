@@ -15,13 +15,12 @@ import { StrategyScatter } from '../components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
 import { StrategyPriceObservationCard } from '../components/StrategyPriceObservationCard'
 import { StrategyYenCashCard } from '../components/StrategyYenCashCard'
-import { StrategyMarketObservationCard, StrategyUsBankDelinquencyCard, StrategyUsFundingCard } from '../components/StrategyMarketObservationCard'
 import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
 import { formatComparisonFraction, formatEstimatedAmount, formatGroupedDecimal, formatLocalAmount } from '../lib/format'
-import { STRATEGY_PATH } from '../lib/nav'
+import { STRATEGY_PATH, WORLD_PATH } from '../lib/nav'
 import { STRATEGY_GROUPS, strategyReportHref } from '../lib/strategy-presentation'
 
 const MAP_PATH = STRATEGY_PATH
@@ -113,9 +112,9 @@ export function StrategyMap({ view }: { view: StrategyView }) {
       </div>}
     </div>
   </SectionCard>
-  {view.market_observation && <StrategyMarketObservationCard observation={view.market_observation} />}
-  {view.market_observation && <StrategyUsFundingCard observation={view.market_observation} />}
-  {view.market_observation?.us_bank_delinquency && <StrategyUsBankDelinquencyCard observation={view.market_observation.us_bank_delinquency} />}
+  <Link to={WORLD_PATH} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">
+    <span className="flex items-center gap-2"><Globe aria-hidden="true" className="size-4 shrink-0 text-primary-ink" />世界経済の観測を見る</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+  </Link>
   </>
 }
 

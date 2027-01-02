@@ -102,6 +102,8 @@
     --chart-2: #f9e6ab;
     --chart-3: #f4c358;
     --chart-edge: #755223;
+    --world-unobserved-base: #e3e5e7;
+    --world-unobserved-stripe: #aab0b6;
     --radius: 0.625rem;
 }
 
@@ -205,3 +207,20 @@
     box-shadow: 0 -1px var(--border);
   }
 }
+
+/* Fixed, diverging macro scale: no P&L or buy signal. Warm and cool
+   directions remain readable through the legend, numeric labels and outline. */
+.world-band-low { --world-band: var(--loss); }
+.world-band-negative { --world-band: color-mix(in srgb, var(--loss) 34%, var(--surface)); }
+.world-band-neutral { --world-band: var(--surface); }
+.world-band-positive { --world-band: var(--chart-2); }
+.world-band-high { --world-band: var(--chart-1); }
+.world-swatch { @apply inline-block size-3.5 shrink-0 rounded-sm border border-border-strong; background: var(--world-band); }
+.world-swatch.world-band-missing { background: repeating-linear-gradient(135deg, var(--world-unobserved-base) 0 3px, var(--world-unobserved-stripe) 3px 4px); }
+.world-map-land { fill: var(--world-unobserved-base); stroke: var(--surface); stroke-width: 0.5; vector-effect: non-scaling-stroke; }
+.world-map-region { stroke: var(--surface); stroke-width: 0.6; }
+.world-map-region[class*="world-band-"] { fill: var(--world-band); }
+.world-map-region:hover { stroke: var(--primary-ink); stroke-width: 1; }
+.world-map-missing-base { fill: var(--world-unobserved-base); }
+.world-map-missing-line { stroke: var(--world-unobserved-stripe); stroke-width: 0.8; }
+.world-map-selected { stroke: var(--primary-ink); stroke-width: 2; pointer-events: none; }

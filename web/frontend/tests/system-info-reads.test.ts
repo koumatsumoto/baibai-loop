@@ -8,6 +8,7 @@ import { pageReads } from '../src/api/page-reads'
 import type { DisplayedDates } from '../src/api/system-dates'
 import { AppShell } from '../src/components/AppShell'
 import { StrategyPage } from '../src/pages/StrategyPage'
+import { WorldPage } from '../src/pages/WorldPage'
 
 type Effect = { onMount: () => void | (() => void); inputs: readonly unknown[] }
 const hooks = vi.hoisted(() => ({ effects: [] as Effect[], contentKey: '' }))
@@ -165,10 +166,10 @@ const strategyView = {
   })),
 }
 
-function startStrategyPage(update: (value?: DisplayedDates) => void) {
+function startReadPage(update: (value?: DisplayedDates) => void, path: string, Page: typeof StrategyPage, entry: string) {
   hooks.effects = []
-  const router = createMemoryRouter([{ path: '/strategy', element: createElement(Outlet, { context: update }),
-    children: [{ index: true, element: createElement(StrategyPage) }] }], { initialEntries: ['/strategy?view=lab'] })
+  const router = createMemoryRouter([{ path, element: createElement(Outlet, { context: update }),
+    children: [{ index: true, element: createElement(Page) }] }], { initialEntries: [entry] })
   renderToStaticMarkup(createElement(RouterProvider, { router }))
   const effect = hooks.effects.find(item => item.inputs?.includes(update))
   expect(effect).toBeDefined()
@@ -186,7 +187,7 @@ it.each([
   vi.stubGlobal('fetch', fetch)
   vi.stubGlobal('localStorage', { getItem: () => 'synthetic' })
   const update = vi.fn<(value?: DisplayedDates) => void>()
-  const stop = startStrategyPage(update)
+  const stop = startReadPage(update, '/strategy', StrategyPage, '/strategy?view=lab')
   const panel = settings()
   try {
     expect(fetch.mock.calls.map(([path]) => path)).toEqual([STRATEGY])
@@ -202,6 +203,45 @@ it.each([
     // Returning to another tab never carries the page's strategy clock with it.
     expect(panel.render('/portfolio', loaded)).not.toContain('戦略公開')
     expect(fetch.mock.calls.filter(([path]) => path === STRATEGY)).toHaveLength(1)
+  } finally {
+    panel.close()
+    stop()
+  }
+  expect(update).toHaveBeenLastCalledWith()
+})
+
+const WORLD = '/api/world'
+const worldView = {
+  schema_version: 1, generation: 'a'.repeat(64), as_of: '2030-01-04',
+  known_at: '2030-01-04T10:00:00Z', published_at: '2030-01-04T10:25:00Z',
+  common_quarter: '2029-10-01', capital_common_quarter: null,
+  areas: [{ area_id: 'JP', name: '日本', kind: 'country', member_area_ids: [] }],
+  macro: [], capital: [], policies: [], market_observation: null,
+}
+
+it.each([
+  [() => Response.json(worldView), { dateTime: worldView.published_at }, '2030-01-04 19:25 JST'],
+  [() => Response.json({ ...worldView, published_at: 'invalid' }), 'error', '取得できません'],
+  [() => Response.json({ detail: 'view not found' }, { status: 404 }), 'unpublished', '未公開'],
+] as const)('uses exactly one world page response for its publication clock (%s)', async (response, expected, text) => {
+  const fetch = vi.fn((path: string, _init: RequestInit) => path === WORLD
+    ? Promise.resolve(response()) : new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('localStorage', { getItem: () => 'synthetic' })
+  const update = vi.fn<(value?: DisplayedDates) => void>()
+  const stop = startReadPage(update, '/world', WorldPage, '/world?area=HK&metric=yoy')
+  const panel = settings()
+  try {
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([WORLD])
+    const loading = update.mock.calls[0]?.[0]
+    expect(loading).toEqual({ source: 'world', dates: { world: undefined } })
+    expect(panel.render('/world', loading)).toContain('世界公開')
+    await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith({ source: 'world', dates: { world: expected } }))
+    const loaded = update.mock.calls.at(-1)?.[0]
+    expect(panel.render('/world?area=US', loaded).replace(/<[^>]*>/g, '')).toContain('世界公開' + text)
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([WORLD, ...feeds])
+    expect(panel.render('/strategy', loaded)).not.toContain('世界公開')
+    expect(fetch.mock.calls.filter(([path]) => path === WORLD)).toHaveLength(1)
   } finally {
     panel.close()
     stop()

@@ -18,6 +18,7 @@ export const applicationRoutes: RouteObject[] = [{
     { index: true, element: <Navigate replace to={NAV_TABS.portfolio.to} /> },
     { path: '/opportunities/:market', element: lazyPage(() => import('./pages/OpportunityPage').then((m) => ({ default: m.OpportunityPage }))) },
     { path: NAV_TABS.portfolio.to, element: createElement(portfolioPage, { view: 'summary' }) },
+    { path: NAV_TABS.world.to, element: lazyPage(() => import('./pages/WorldPage').then((m) => ({ default: m.WorldPage }))) },
     { path: NAV_TABS.strategy.to, element: lazyPage(() => import('./pages/StrategyPage').then((m) => ({ default: m.StrategyPage }))) },
     { path: EXECUTION_HISTORY_PATH, element: createElement(portfolioPage, { view: 'executions' }) },
     { path: '*', element: <main className="p-6"><h1 className="type-page">ページが見つかりません。</h1></main> },
