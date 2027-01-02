@@ -663,7 +663,7 @@ def test_cash_only_dashboard_keeps_ledger_facts_without_inventing_a_quote_date(t
     assert not market.exists()
 
 
-def test_dashboard_anchors_elapsed_relative_expiry_to_its_known_last_valid_day(tmp_path, mocker):
+def test_dashboard_anchors_known_relative_expiry_to_its_last_valid_day(tmp_path, mocker):
     app, market = tmp_path / "app.sqlite", tmp_path / "absent-market.sqlite"
     payload = load_portfolio_ledger(
         Path("tests/fixtures/portfolio-ledger/representative.yaml")
@@ -702,17 +702,12 @@ def test_dashboard_anchors_elapsed_relative_expiry_to_its_known_last_valid_day(t
     after = view_at("2026-06-08T09:00:00+09:00")
     assert before.ledger_error is after.ledger_error is None
     assert {row.reservation_id: row.expiry_label for row in before.reservations} == {
-        code: label for code, _, label, _ in cases
-    }
-    assert {row.reservation_id: row.expiry_label for row in after.reservations} == {
         "week": "2026-06-05",
         "day": "2026-06-02",  # Exclusive midnight belongs to the previous JST day.
         "label-only": "今週中",
         "absolute": "2026/06/05",
     }
-    assert [row.model_dump(exclude={"expiry_label"}) for row in before.reservations] == [
-        row.model_dump(exclude={"expiry_label"}) for row in after.reservations
-    ]
+    assert before.reservations == after.reservations
     assert before.reserved_cash_yen == after.reserved_cash_yen == 840_000
     assert before.available_cash_yen == after.available_cash_yen == 9_560_000
     assert before.executions == after.executions == []
