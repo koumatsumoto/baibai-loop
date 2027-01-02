@@ -6,9 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.strategy_lab.comparison import StrategyCost
 from baibai_engine.strategy_lab.historical_price import (
+    HistoricalPriceCashAssumptions,
     HistoricalPriceInput,
     HistoricalPriceObservation,
+    compare_historical_price_cash,
     observe_historical_prices,
     read_historical_price_input,
 )
@@ -311,6 +314,41 @@ def test_historical_price_cost_sensitivity_keeps_scope_and_exact_zero():
         assert group["members"]["median"]["observed"] == (
             format(legacy.median, "f") if legacy.median is not None else None
         )
+
+
+def test_historical_cash_comparison_keeps_raw_scope_exact_threshold_and_missing_bounds():
+    value = _input()
+    # One elapsed calendar day, two observed sessions. At these illustrative
+    # costs and cash return, 120.12 is exactly at parity; the next is below it.
+    value["rows"][2]["last_close"] = "120.12"
+    value["rows"][3]["last_close"] = "120.119999"
+    fixed = HistoricalPriceInput.model_validate(value)
+    raw = observe_historical_prices(fixed)
+    comparison = compare_historical_price_cash(
+        fixed,
+        HistoricalPriceCashAssumptions(
+            cash_annual_return=Decimal(".365"),
+            cost=StrategyCost(buy_fraction=Decimal(".08"), sell_fraction=Decimal(".1")),
+        ),
+    )
+    assert comparison.matches_observation(raw)
+    assert comparison.input_sha256 == raw.input_sha256
+    assert comparison.period_days == 1
+    assert comparison.cash_period_return == Decimal(".001")
+    assert comparison.minimum_price_return == Decimal(".2012")
+    growth, alternative, review, empty = comparison.groups
+    assert growth.cash_meets_observed == 1
+    assert growth.median_cash_excess == Decimal("-.251")
+    assert growth.possible_cash_meets_population_max == 1
+    assert alternative.median_cash_excess is None
+    assert alternative.cash_meets_observed == 0
+    assert alternative.possible_cash_meets_population_max == 1
+    assert review.cash_meets_observed == 0
+    assert empty.median_cash_excess is None
+    assert empty.cash_meets_observed == 0
+    assert empty.possible_cash_meets_population_max == 0
+    assert observe_historical_prices(fixed) == raw
+    assert "rows" not in comparison.model_dump(mode="json")
 
 
 def test_historical_price_cost_cli_reads_exact_input_only(tmp_path, capsys):

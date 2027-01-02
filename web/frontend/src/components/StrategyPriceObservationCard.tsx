@@ -1,9 +1,10 @@
-import type { HistoricalPriceObservation, TrialReview } from '../api/types'
-import { formatComparisonFraction, formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
+import type { HistoricalPriceCashComparison, HistoricalPriceObservation, TrialReview } from '../api/types'
+import { formatComparisonFraction, formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { RESEARCH_LANE_LABELS } from '../lib/strategy-presentation'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
 import { TrialReviewSummary } from './StrategyTrialReview'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table'
 
 const count = (value: number) => formatGroupedDecimal(String(value))
 
@@ -46,7 +47,61 @@ function DistributionChart({ groups }: { groups: HistoricalPriceObservation['gro
   </figure>
 }
 
-export function StrategyPriceObservationCard({ observation, review }: { observation: HistoricalPriceObservation; review: TrialReview }) {
+function PriceCashBenchmark({ observation, comparison, review }: {
+  observation: HistoricalPriceObservation
+  comparison: HistoricalPriceCashComparison
+  review: TrialReview
+}) {
+  const { assumptions } = comparison
+  const countRate = (numerator: number, denominator: number) =>
+    denominator > 0 ? formatPct(100 * numerator / denominator) : '未観測'
+  return <div className="grid min-w-0 gap-3 border-t pt-4" data-historical-price-cash-benchmark>
+    <h3 className="type-heading">費用・円現金との差（参考）</h3>
+    <p className="type-meta text-muted-foreground">
+      同じ固定価格を使用し、円現金は年率 <NumericText text={formatComparisonFraction(assumptions.cash_annual_return)} /> の単利、
+      <NumericText text={String(comparison.period_days)} />暦日で <NumericText text={formatSignedChange(Number(comparison.cash_period_return) * 10000, 'bp')} />。
+      費用は買付 <NumericText text={formatComparisonFraction(assumptions.cost.buy_fraction)} />、売却 <NumericText text={formatComparisonFraction(assumptions.cost.sell_fraction)} />。
+      円現金に並ぶのに必要な株価上昇は <NumericText text={formatComparisonFraction(comparison.minimum_price_return)} />（表示丸め）。
+      配当・税・実際の約定は含まず、因果効果や今後の勝率ではありません。
+    </p>
+    <TrialReviewSummary review={review} />
+    <Table className="table-fixed type-body">
+      <TableHeader>
+        <TableRow>
+          <TableHead>調査経路</TableHead>
+          <TableHead className="text-right whitespace-normal">現金との差 中央値</TableHead>
+          <TableHead className="text-right whitespace-normal">観測 現金以上</TableHead>
+          <TableHead className="text-right whitespace-normal">全固定母集団の範囲</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {comparison.groups.map((group, index) => {
+          const raw = observation.groups[index]
+          const lower = group.cash_meets_observed, upper = group.possible_cash_meets_population_max
+          return <TableRow key={group.lane}>
+            <TableCell className="whitespace-normal">{RESEARCH_LANE_LABELS[group.lane]}</TableCell>
+            <TableCell className="text-right whitespace-normal">{group.median_cash_excess === null ? '未観測'
+              : <NumericText text={formatComparisonFraction(group.median_cash_excess).replace('%', ' pt')} />}</TableCell>
+            <TableCell className="text-right whitespace-normal">{raw.observed === 0 ? '未観測' : <>
+              <NumericText text={countRate(group.cash_meets_observed, raw.observed)} />
+              <span className="block type-meta text-muted-foreground">{count(group.cash_meets_observed)}/{count(raw.observed)}件</span>
+            </>}</TableCell>
+            <TableCell className="text-right whitespace-normal">{raw.population === 0 ? '対象なし'
+              : <><NumericText text={countRate(lower, raw.population)} />〜<NumericText text={countRate(upper, raw.population)} /></>}</TableCell>
+          </TableRow>
+        })}
+      </TableBody>
+    </Table>
+    <p className="type-meta text-muted-foreground">全固定母集団の範囲は、価格未観測の銘柄が現金を上回らない場合から、すべて並ぶか上回る場合まで。未観測を横ばいとみなしません。</p>
+  </div>
+}
+
+export function StrategyPriceObservationCard({ observation, review, cashComparison, cashReview }: {
+  observation: HistoricalPriceObservation
+  review: TrialReview
+  cashComparison?: HistoricalPriceCashComparison | null
+  cashReview?: TrialReview | null
+}) {
   const { source, coverage, groups } = observation
   const unresolvedReasons = [
     ['reported_no_trade', '期間中に取引なしの日あり'],
@@ -70,6 +125,7 @@ export function StrategyPriceObservationCard({ observation, review }: { observat
       </div>
       <p className="type-meta text-muted-foreground">株価の変化率（配当・売買費用を含まない）。</p>
       <DistributionChart groups={groups} />
+      {cashComparison && cashReview && <PriceCashBenchmark observation={observation} comparison={cashComparison} review={cashReview} />}
     </div>
   </SectionCard>
 }

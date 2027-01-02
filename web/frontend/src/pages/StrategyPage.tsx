@@ -360,7 +360,8 @@ export function StrategyLab({ view }: { view: StrategyView }) {
   return <>
     <p className="type-body text-muted-foreground report-prose">利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。</p>
     {discovery && view.reviews.discovery && <StrategyDiscoveryCard comparison={discovery} review={view.reviews.discovery} />}
-    {observation && view.reviews.price_observation && <StrategyPriceObservationCard observation={observation} review={view.reviews.price_observation} />}
+    {observation && view.reviews.price_observation && <StrategyPriceObservationCard observation={observation} review={view.reviews.price_observation}
+      cashComparison={view.historical_price_cash_comparison} cashReview={view.reviews.price_cash} />}
     {experiment && view.reviews.policy && <>
       <ComparisonSummary view={view} experiment={experiment} review={view.reviews.policy} />
       <ReportComparison experiment={experiment} />

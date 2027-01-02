@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, UnpublishedViewError } from '../src/api/client'
 import { parseStrategyView, strategyReadFailure, type StrategyRow } from '../src/api/strategy'
-import type { DiscoveryMethodComparison, HistoricalPriceObservation, StrategyView, TrialReview, YenCashComparison } from '../src/api/types'
+import type { DiscoveryMethodComparison, HistoricalPriceCashComparison, HistoricalPriceObservation, StrategyView, TrialReview, YenCashComparison } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { StrategyScatter } from '../src/components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../src/components/StrategyDiscoveryCard'
@@ -778,6 +778,37 @@ describe('strategy publication display', () => {
       { ...view, price_observation: { ...priceObservation, groups: [...priceObservation.groups.slice(0,3), { ...priceObservation.groups[3], median: '0' }] } },
       { ...view, price_observation: { ...priceObservation, coverage: { ...priceObservation.coverage, unresolved: undefined } } },
     ]) expect(() => parseStrategyView(change)).toThrow('Invalid strategy view')
+  })
+
+  it('keeps the raw price chart and shows a separate reviewed fee and cash comparison with missing bounds', () => {
+    const priceCash = {
+      input_sha256: priceObservation.input_sha256,
+      assumptions: { cash_annual_return: '0.006', cost: { buy_fraction: '0.003', sell_fraction: '0.003' } },
+      period_days: 4, cash_period_return: '0.00006575342465753425', minimum_price_return: '0.006084',
+      groups: [
+        { lane: 'growth_research', median_cash_excess: '0.027', cash_meets_observed: 2, possible_cash_meets_population_max: 3 },
+        { lane: 'alternative_financial_research', median_cash_excess: '-0.006', cash_meets_observed: 1, possible_cash_meets_population_max: 2 },
+        { lane: 'input_review', median_cash_excess: '-0.025', cash_meets_observed: 1, possible_cash_meets_population_max: 1 },
+        { lane: 'no_current_hypothesis', median_cash_excess: null, cash_meets_observed: 0, possible_cash_meets_population_max: 2 },
+      ],
+    } satisfies HistoricalPriceCashComparison
+    const cashReview = { ...observationReview, comparison_sha256: '08'.repeat(32), conclusion: '固定価格での現金比較も調査材料に残す。' }
+    const old = { ...synthetic, published_at: '2031-01-15T00:00:00Z', price_observation: priceObservation,
+      reviews: { policy: policyReview, discovery: null, price_observation: observationReview } }
+    expect(render(createElement(StrategyLab, { view: parseStrategyView(old) }))).not.toContain('data-historical-price-cash-benchmark')
+    const added = { ...old, historical_price_cash_comparison: priceCash, reviews: { ...old.reviews, price_cash: cashReview } }
+    const html = render(createElement(StrategyLab, { view: parseStrategyView(added) }))
+    expect(html.indexOf('中央50%の範囲')).toBeLessThan(html.indexOf('費用・円現金との差（参考）'))
+    expect(html.match(/data-price-observation-range=/g)).toHaveLength(3)
+    expect(html).toContain('固定価格での現金比較も調査材料に残す。')
+    expect(html).toContain('2/3件')
+    expect(html).toContain('全固定母集団の範囲')
+    expect(html).toContain('配当・税・実際の約定は含まず、因果効果や今後の勝率ではありません。')
+    expect(() => parseStrategyView({ ...added, reviews: old.reviews })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...added, historical_price_cash_comparison: { ...priceCash, input_sha256: '0'.repeat(64) } })).toThrow('Invalid strategy view')
+    expect(() => parseStrategyView({ ...added, historical_price_cash_comparison: { ...priceCash, groups: [
+      { ...priceCash.groups[0], possible_cash_meets_population_max: 4 }, ...priceCash.groups.slice(1),
+    ] } })).toThrow('Invalid strategy view')
   })
 
   it('differentiates no publication, authorization failure and read error', () => {

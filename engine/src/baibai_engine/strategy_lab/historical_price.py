@@ -24,10 +24,15 @@ from pydantic import (
     model_validator,
 )
 
-from baibai_engine.opportunities.model import Positive, Text
+from baibai_engine.opportunities.model import Nonnegative, Positive, Text
 from baibai_engine.primitives.json import canonical_json, unique_json_object
 from baibai_engine.primitives.time import JST
-from baibai_engine.strategy_lab.comparison import StrategyCost, display_return, net_price_return
+from baibai_engine.strategy_lab.comparison import (
+    ReturnFraction,
+    StrategyCost,
+    display_return,
+    net_price_return,
+)
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Ticker = Annotated[str, Field(pattern=r"^[A-Z0-9]{4}$")]
@@ -302,6 +307,67 @@ class HistoricalPriceObservation(_Record):
         return self
 
 
+class HistoricalPriceCashAssumptions(_Record):
+    """Illustrative yen cash and proportional costs, not observed account returns."""
+
+    cash_annual_return: Nonnegative
+    cost: StrategyCost
+
+
+class HistoricalPriceCashGroup(_Record):
+    lane: HistoricalResearchLane
+    median_cash_excess: ReturnFraction | None
+    cash_meets_observed: Count
+    possible_cash_meets_population_max: Count
+
+
+def _historical_cash_terms(
+    assumptions: HistoricalPriceCashAssumptions, period_days: int
+) -> tuple[Fraction, Fraction]:
+    cash = Fraction(assumptions.cash_annual_return) * period_days / 365
+    minimum_price_return = (1 + cash) * (1 + Fraction(assumptions.cost.buy_fraction)) / (
+        1 - Fraction(assumptions.cost.sell_fraction)
+    ) - 1
+    return cash, minimum_price_return
+
+
+class HistoricalPriceCashComparison(_Record):
+    """A separate sensitivity of the same observed prices, without assumed fills."""
+
+    input_sha256: Digest
+    assumptions: HistoricalPriceCashAssumptions
+    period_days: Count
+    cash_period_return: ReturnFraction
+    minimum_price_return: ReturnFraction
+    groups: tuple[HistoricalPriceCashGroup, ...]
+
+    @model_validator(mode="after")
+    def _terms(self) -> Self:
+        cash, minimum = _historical_cash_terms(self.assumptions, self.period_days)
+        if (
+            self.cash_period_return != display_return(cash)
+            or self.minimum_price_return != display_return(minimum)
+            or tuple(group.lane for group in self.groups) != _LANES
+        ):
+            raise ValueError("historical cash benchmark differs from its fixed terms")
+        return self
+
+    def matches_observation(self, observation: HistoricalPriceObservation) -> bool:
+        return (
+            self.input_sha256 == observation.input_sha256
+            and self.period_days
+            == (observation.source.last_session - observation.source.first_session).days
+            and all(
+                group.lane == raw.lane
+                and group.cash_meets_observed <= raw.observed
+                and (group.median_cash_excess is None) == (raw.observed == 0)
+                and group.possible_cash_meets_population_max
+                == group.cash_meets_observed + raw.unresolved
+                for group, raw in zip(self.groups, observation.groups, strict=True)
+            )
+        )
+
+
 def _nearest_rank(count: int, numerator: int, denominator: int) -> int:
     return (count * numerator + denominator - 1) // denominator
 
@@ -368,6 +434,38 @@ def observe_historical_prices(fixed: HistoricalPriceInput) -> HistoricalPriceObs
             ),
         ),
         input_sha256=_digest(fixed.model_dump(mode="json")),
+    )
+
+
+def compare_historical_price_cash(
+    fixed: HistoricalPriceInput, assumptions: HistoricalPriceCashAssumptions
+) -> HistoricalPriceCashComparison:
+    """Compare the already fixed historical cohort against illustrative yen cash."""
+    period_days = (fixed.source.last_session - fixed.source.first_session).days
+    cash, minimum = _historical_cash_terms(assumptions, period_days)
+    groups = []
+    for lane in _LANES:
+        members = tuple(row for row in fixed.rows if row.lane == lane)
+        changes = _observed_changes(members, assumptions.cost)
+        meets = sum(value >= cash for value in changes)
+        groups.append(
+            HistoricalPriceCashGroup(
+                lane=lane,
+                median_cash_excess=_empirical_quantile([value - cash for value in changes], 2),
+                cash_meets_observed=meets,
+                possible_cash_meets_population_max=meets + len(members) - len(changes),
+            )
+        )
+    cash_display, minimum_display = display_return(cash), display_return(minimum)
+    assert cash_display is not None
+    assert minimum_display is not None
+    return HistoricalPriceCashComparison(
+        input_sha256=_digest(fixed.model_dump(mode="json")),
+        assumptions=assumptions,
+        period_days=period_days,
+        cash_period_return=cash_display,
+        minimum_price_return=minimum_display,
+        groups=tuple(groups),
     )
 
 

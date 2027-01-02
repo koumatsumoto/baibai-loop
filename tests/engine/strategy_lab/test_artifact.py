@@ -40,6 +40,9 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert artifact.discovery_input is None
     assert artifact.price_observation is None
     assert artifact.price_observation_input is None
+    assert artifact.historical_price_cash_comparison is None
+    assert b'"historical_price_cash_comparison"' not in artifact_bytes(artifact)
+    assert b'"price_cash"' not in artifact_bytes(artifact)
     assert artifact.yen_cash_comparison is None
     assert artifact.yen_cash_input is None
     assert b'"yen_cash' not in artifact_bytes(artifact)

@@ -374,6 +374,33 @@ export interface HistoricalCashSensitivity {
   research_conclusion: string
 }
 
+/**
+ * Illustrative yen cash and proportional costs, not observed account returns.
+ */
+export interface HistoricalPriceCashAssumptions {
+  cash_annual_return: string
+  cost: StrategyCost
+}
+
+/**
+ * A separate sensitivity of the same observed prices, without assumed fills.
+ */
+export interface HistoricalPriceCashComparison {
+  input_sha256: string
+  assumptions: HistoricalPriceCashAssumptions
+  period_days: number
+  cash_period_return: string
+  minimum_price_return: string
+  groups: HistoricalPriceCashGroup[]
+}
+
+export interface HistoricalPriceCashGroup {
+  lane: HistoricalResearchLane
+  median_cash_excess: string | null
+  cash_meets_observed: number
+  possible_cash_meets_population_max: number
+}
+
 export interface HistoricalPriceCoverage {
   population: number
   observed: number
@@ -766,6 +793,7 @@ export interface StrategyReviews {
   policy: TrialReview | null
   discovery: TrialReview | null
   price_observation: TrialReview | null
+  price_cash?: TrialReview | null
   yen_cash?: TrialReview | null
 }
 
@@ -824,6 +852,7 @@ export interface StrategyView {
   experiment: StrategyComparison | null
   discovery_comparison: DiscoveryMethodComparison | null
   price_observation: HistoricalPriceObservation | null
+  historical_price_cash_comparison?: HistoricalPriceCashComparison | null
   yen_cash_comparison?: YenCashComparison | null
   reviews: StrategyReviews
   market_observation: MarketObservation | null
