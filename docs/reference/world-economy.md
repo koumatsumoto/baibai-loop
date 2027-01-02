@@ -7,6 +7,7 @@
 - L1 は既存の canonical `indicators.sqlite` の `SourceDocument`。世界の source profile は明示した on-demand の資料だけを読む。日次 JP/US の登録系列・acquisition group には追加しない。
 - L2 は実際の原本 SHA-256、受領時計、出典・版、観測期間、値・単位・定義・欠測状態。`known_at` は原本受領締切で、当時入手可能だった全データの復元ではない。原本公開時刻は確認できた時のみ記録する。最新採録で欠測や不正を他資料から暗黙に埋めない。
 - GDP は季節調整済実質前期比・非年率と前年同期比を別表示。同じ暦四半期で比較し、共通四半期は最低4 pilot 圏の観測がある最新の四半期を選ぶ。それ未満の試用は実際の欠測を残す。物価は headline 同比、政策金利は当局の原定義・レンジで表示する。単一の景況スコアは作らない。
+- 生産はOECDの同一受領版の実質生産量指数（2015=100、暦・季節調整済）の前年同月比。建設を除く産業全体BTEと製造業Cを分け、同じ地域・活動・版のtとt−12から算出する。欠測月や前年の値を他資料で補わず、比較は同じ暦月の観測だけ。画面の比較期はBTE/Cの両方が実測できる地域が4圏以上ある最新月とし、横比較の最低範囲を示すためだけの表示条件（観測の妥当性・銘柄選抜・公開の成立条件ではない）。初回2026年10月のBTE/Cは12/13圏、11月は米国のみの実測なので個別観測として期間を別表示する。CN/ID等の未観測地域を過去の月で代替しない。EAはこの原表の20圏集計（GDPの21圏と別）。生産の変化は需要・価格・個社売上の直接観測ではない。
 - 資本取引は金融勘定の直接投資・証券投資・その他投資。原表の資産、負債、純額と符号を残し、純流入は負債増加−資産取得とする。A/Lが不明なら推計せず原報告純額だけを符号反転する。金額は原通貨の通貨単位、残高・評価替えや為替とは別。資本層の共通四半期はGDPと同じとは限らない。
 - 政策は公示と施行・失効・実績報告を区別し、制度税率/上限/交付/実績/目標も別義。イベントは原公示が記述した状態であり、空欄の失効日から現時点の有効性を推定しない。
 - 貿易は日本税関の月次主要品目別輸出・輸入。報告国JP、輸出先/輸入元、主要品目（HS分類ではない）、原表の数量・単位・名目百万円とそれぞれの前年同月比・公表日・版を区別する。輸出FOB、輸入CIF。EUはユーロ圏EAと別で、世界/アジア/ASEAN等は重複するため合算しない。原表の非数値比較を補間せず、丸め表示0は正確な取引量ゼロではない。同一XMLに公表された別表の貿易指数（2020=100）は、金額・数量・価格それぞれの実指数と原表前年比を直近12か月の同一受領版で保持し、過去の初回公表版、品目の単価や物価水準、為替寄与とは区別する。速報マークが空でも確定値とはみなさない。会社の売上・原価・注文ではなく、戦略の仮説と次の個社調査を選ぶ上流資料とする。
@@ -24,6 +25,7 @@
 | 取得元 | 観測・定義 | 利用条件と出典 |
 | --- | --- | --- |
 | OECD QNA G20 / OECD additional | SDMX 1.1、実質連鎖・季調済（米GDPの年率とは別）、G1 / GY。EA統計版は原表の21圏集計 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html) と原表のconfidentiality=F。OECD出典・版を明記 |
+| OECD STES industrial production | SDMX 4.3、PRVM/IX、2015=100の生産量、BTE/C、M/Y、EA20。直近完了24か月の原表水準から同版のt/t−12、原表A/Pの状態を定義に保持 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html) と原表の提供範囲、OECD出典・版を明記 |
 | Malaysia DOSM | [季調済実質GDP](https://open.dosm.gov.my/data-catalogue/gdp_qtr_real_sa) 2015年価格。原報告q/q、同版の実質水準からt/t−4 | DOSMデータ開放条件、CC BY 4.0、出典を明記 |
 | Taiwan DGBAS / Hong Kong C&SD | DGBAS採録の連鎖実質2021年、saqr原報告と同表y/y。C&SD [310-31007](https://www.censtatd.gov.hk/api/get.php?id=310-31007&lang=en&full_series=1) 実質2024年連鎖・季調済水準とq/q、同版t/t−4 | [Taiwan Open Government Data License](https://data.gov.tw/license) / [Hong Kong DATA.GOV.HK conditions](https://data.gov.hk/en/terms-and-conditions)。出典を明記 |
 | Singapore SingStat | [M015662](https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662) 実質2015年連鎖・季調済水準から同版q/qとy/yを算出。別の非季調前年比を混ぜない | [Singapore Open Data Licence](https://data.gov.sg/open-data-licence)、Department of Statistics出典 |

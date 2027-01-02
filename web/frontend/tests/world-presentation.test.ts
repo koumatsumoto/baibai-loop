@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { WorldView } from '../src/api/types'
 import { WorldCapitalCard, WorldCountryDetail, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { growthBand, growthObservation, growthRateLabel } from '../src/lib/world-presentation'
+import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -180,6 +180,64 @@ describe('world observation presentation', () => {
     expect(detail([prior])).not.toContain('最後の実測 ')
     expect(detail([prior, { ...missing, status: 'withdrawn' }])).not.toContain('最後の実測 ')
     expect(detail([{ ...prior, receipt: { ...receipt, body_sha256: 'c'.repeat(64) } }, missing])).not.toContain('最後の実測 ')
+  })
+  it('compares both production measures in the latest adequately covered month and never substitutes another month', () => {
+    // Synthetic source-shaped receipt and values; no live figures in the fixture.
+    const productionReceipt = { ...receipt, source_id: 'world_oecd_industrial_production' }
+    const monthly = (areaId: string, metric: typeof PRODUCTION_METRICS[number], value: number | null,
+      month = '2030-10', provisional = false): Observation => ({
+      ...observation(areaId, metric, value, month + '-01', month + (month.endsWith('-11') ? '-30' : '-31')),
+      frequency: 'monthly',
+      receipt: productionReceipt,
+      definition: '試験 current level 100 (status A); prior-year level 100 (status ' + (provisional ? 'P' : 'A') + ')',
+    })
+    const macro = [...view.macro,
+      ...['JP', 'US', 'DE', 'EA'].flatMap(id => PRODUCTION_METRICS.map((metric, i) =>
+        monthly(id, metric, id === 'EA' ? 0 : i === 0 ? -1.2 : 2.3, '2030-10', id === 'DE' && i === 1))),
+      monthly('ZA', 'manufacturing_production_yoy', -3.5),
+      monthly('CN', 'industrial_production_yoy', null),
+      monthly('CN', 'industrial_production_yoy', 9.9, '2030-01'),
+      monthly('US', 'industrial_production_yoy', 4.2, '2030-11'),
+      monthly('US', 'manufacturing_production_yoy', 5.6, '2030-11'),
+    ]
+    const witness = { ...view, macro }
+    const common = industrialProductionComparison(witness, 'US')!
+    expect(common.month).toBe('2030-10-01')
+    expect(common.counts).toEqual([4, 5])
+    expect(common.extent).toBe(4)
+    expect(common.selected.industrial_production_yoy?.value).toBe(-1.2)
+    expect(common.latest.map(row => row.value)).toEqual([4.2, 5.6])
+    const china = industrialProductionComparison(witness, 'CN')!
+    expect(china.latest).toEqual([])
+    expect(china.selected.industrial_production_yoy?.value).toBeNull()
+    expect(china.selected.manufacturing_production_yoy).toBeUndefined()
+    const detail = (id: string, source = witness) => rendered(createElement(WorldCountryDetail, { view: source, area: areas.find(row => row.area_id === id)! }))
+    const us = detail('US')
+    expect(us).toContain('同月比較 · 2030/10')
+    expect(us).toContain('鉱工業生産（建設除く） · 4/28圏')
+    expect(us).toContain('製造業生産 · 5/28圏')
+    expect(us).toContain('-1.<span class="numeric-fraction">2</span>%')
+    expect(us).toContain('+2.<span class="numeric-fraction">3</span>%')
+    expect(us).toContain('経済圏別の同月比較')
+    expect(us).toContain('ユーロ圏20か国（EA20）')
+    expect(us).toMatch(/ドイツ<\/th>[\s\S]*?暫定値を含む/)
+    expect(us).toContain('5.<span class="numeric-fraction">6</span>%')
+    expect(us).toContain('別の観測期（同月比較の対象外）')
+    expect(us).toContain('2030/11')
+    expect(detail('CN')).not.toContain('9.<span class="numeric-fraction">9</span>%')
+    expect(detail('CN')).toMatch(/鉱工業生産（建設除く） · 4\/28圏[\s\S]*?未確認/)
+    expect(detail('ZA')).toMatch(/鉱工業生産（建設除く） · 4\/28圏[\s\S]*?未観測[\s\S]*?-3.<span class="numeric-fraction">5<\/span>%/)
+    expect(detail('EA')).toContain('0.<span class="numeric-fraction">0</span>%')
+
+    const insufficient = { ...view, macro: [monthly('JP', 'industrial_production_yoy', 7.3)] }
+    const unavailable = industrialProductionComparison(insufficient, 'JP')!
+    expect(unavailable.month).toBeUndefined()
+    expect(unavailable.latest[0]?.value).toBe(7.3)
+    expect(detail('JP', insufficient)).toContain('同月比較の観測圏が不足')
+    expect(detail('JP', insufficient)).toContain('7.<span class="numeric-fraction">3</span>%')
+    expect(detail('JP', insufficient)).not.toContain('経済圏別の同月比較')
+    expect(detail('CN', insufficient)).toContain('この経済圏は未観測')
+    expect(detail('JP', view)).not.toContain('生産数量・前年同月比')
   })
   it('plots same-receipt quarters without filling a gap or combining a different source vintage', () => {
     const earlier = observation('JP', 'real_gdp_qoq', 0, '2030-01-01', '2030-03-31')

@@ -669,7 +669,7 @@ export interface WorldCapitalFlow {
  */
 export interface WorldObservation {
   area_id: string
-  metric: 'real_gdp_qoq' | 'real_gdp_yoy' | 'real_gdp_acceleration_pp' | 'headline_cpi_yoy' | 'policy_rate' | 'policy_rate_change_bp' | 'industrial_production_yoy' | 'pmi_manufacturing' | 'pmi_services'
+  metric: 'real_gdp_qoq' | 'real_gdp_yoy' | 'real_gdp_acceleration_pp' | 'headline_cpi_yoy' | 'policy_rate' | 'policy_rate_change_bp' | 'industrial_production_yoy' | 'manufacturing_production_yoy' | 'pmi_manufacturing' | 'pmi_services'
   period_start: string
   period_end: string
   frequency: 'quarterly' | 'monthly' | 'daily'

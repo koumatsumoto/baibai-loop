@@ -6,6 +6,12 @@ from datetime import UTC, date, datetime
 
 from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.provider_contracts import ProviderSpec
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    SOURCE_ID as INDUSTRIAL_PRODUCTION,
+)
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    accepted_document as accepted_industrial_document,
+)
 from baibai_engine.data_collection.providers.world_macro_document import (
     FIRST_DAY,
     OECD_GDP_IDS,
@@ -74,6 +80,10 @@ def accepted_document(
     source_id: str, body: bytes, *, url: str, received_at: datetime, completed_through: date
 ) -> SourceDocument:
     """Validate the exact received edition before it can replace an earlier one."""
+    if source_id == INDUSTRIAL_PRODUCTION:
+        return accepted_industrial_document(
+            body, url=url, received_at=received_at, as_of=completed_through
+        )
     source = SOURCES[source_id]
     if url != request_url(source_id, completed_through):
         raise ValueError("world macro original URL differs from the fixed source request")

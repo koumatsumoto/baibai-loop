@@ -14,6 +14,21 @@ from datetime import date, timedelta
 from typing import Literal
 from urllib.parse import urlencode
 
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    CONTENT_TYPE as INDUSTRIAL_CONTENT_TYPE,
+)
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    EDITION as INDUSTRIAL_EDITION,
+)
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    SOURCE_ID as INDUSTRIAL_PRODUCTION,
+)
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    SOURCE_URL as INDUSTRIAL_URL,
+)
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    request_url as industrial_request_url,
+)
 from baibai_engine.data_collection.providers.world_national_gdp_document import (
     HK_GDP,
     MY_GDP,
@@ -121,6 +136,9 @@ def _gdp_source(group: str, areas: str) -> MacroSource:
 
 
 SOURCES = {
+    INDUSTRIAL_PRODUCTION: MacroSource(
+        INDUSTRIAL_URL, INDUSTRIAL_EDITION, "monthly", INDUSTRIAL_CONTENT_TYPE, OECD_TERMS
+    ),
     GDP_G20: _gdp_source("G20", _G20),
     GDP_EXTRA: _gdp_source("OECD", _EXTRA),
     BIS_CPI: MacroSource(
@@ -190,6 +208,8 @@ def request_url(source_id: str, end: date) -> str:
     source = SOURCES[source_id]
     if end < FIRST_DAY:
         raise ValueError("world macro acquisition precedes its fixed history floor")
+    if source_id == INDUSTRIAL_PRODUCTION:
+        return industrial_request_url(end)
     if source_id not in OECD_GDP_IDS:
         return source.url  # Complete native bulk edition, not a day-by-day request.
     completed = completed_quarter(end)
@@ -474,6 +494,8 @@ def read_macro_rows(
 ) -> tuple[NativeMacroRow, ...]:
     if source_id not in SOURCES:
         raise ValueError("unknown world macro source")
+    if source_id == INDUSTRIAL_PRODUCTION:
+        raise ValueError("production levels use their native document reader")
     if not payload or completed_through < FIRST_DAY:
         raise ValueError("world macro source has no requested edition")
     if source_id in OECD_GDP_IDS:

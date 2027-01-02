@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from baibai_engine.data_collection.providers.world_industrial_production_document import (
+    SOURCE_ID as INDUSTRIAL_PRODUCTION,
+)
 from baibai_engine.data_collection.providers.world_macro_document import (
     FIRST_DAY,
     OECD_GDP_IDS,
@@ -20,6 +23,9 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldReceipt,
     previous_quarter,
 )
+from baibai_engine.machine_analysis.observations.world_economy.industrial_production import (
+    parse_industrial_production_document,
+)
 
 _MEASURES: dict[str, Metric] = {
     "G1": "real_gdp_qoq",
@@ -30,6 +36,8 @@ _MEASURES: dict[str, Metric] = {
 
 
 def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ...]:
+    if document.source_id == INDUSTRIAL_PRODUCTION:
+        return parse_industrial_production_document(document)
     source = SOURCES.get(document.source_id)
     cutoff = document.metadata.get("completed_through")
     if source is None or document.request_key != REQUEST_KEY or not isinstance(cutoff, str):
