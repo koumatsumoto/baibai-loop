@@ -1153,6 +1153,72 @@ describe('world country observation cards, separate from the stress hypothesis',
     } finally { info.mockRestore() }
   })
 
+  it('distinguishes same-month loan repricing, short/long retained rates and oppositely signed lender surveys', () => {
+    // Source-shaped synthetic credit values and earlier JST-safe receipt.
+    const creditPoint = (observed_at: string, value: number) => ({ observed_at, value, received_at: '2029-12-31T05:00:00Z' })
+    const pairs = [
+      ['boj-stock-short-loan-rate', 'annual_percent', '2029-11-01', 1.755, '2028-11-01', .958],
+      ['boj-stock-long-loan-rate', 'annual_percent', '2029-10-01', 1.512, '2028-10-01', 1.1],
+      ['boj-tankan-sme-funding-position', 'percentage_points', '2029-12-01', 8, '2028-12-01', 8],
+      ['boj-tankan-sme-lending-attitude', 'percentage_points', '2029-12-01', 12, '2028-12-01', 12],
+      ['fred-drtscilm', 'percentage_points', '2029-10-01', 1.7, '2029-07-01', 0],
+    ] as const
+    const credit_conditions = {
+      series: pairs.map(([series_id, unit, current, v, before, prior]) => ({
+        series_id, unit, latest: creditPoint(current, v), comparison: creditPoint(before, prior),
+        comparison_months: series_id === 'fred-drtscilm' ? 3 : 12, change_pp: v - prior,
+        collection_checked_at: series_id === 'fred-drtscilm' ? '2029-12-31T06:00:00Z' : null,
+        collection_sha256: series_id === 'fred-drtscilm' ? 'd'.repeat(64) : null,
+      })),
+      common_loan_rates: { unit: 'annual_percent', new_long_term: creditPoint('2029-10-01', 2.209),
+        stock_long_term: creditPoint('2029-10-01', 1.512), stock_short_term: creditPoint('2029-10-01', 1.666),
+        new_minus_stock_long_pp: 2.209 - 1.512 },
+    }
+    const latestLoan = { ...market.new_long_term_loan_rate, latest: creditPoint('2029-11-01', 2.328) }
+    const witness = { ...market, new_long_term_loan_rate: latestLoan, credit_conditions }
+    const view = parseStrategyView({ ...synthetic, market_observation: witness })
+    const html = render(createElement(WorldObservationExample, { view }))
+    expect(html).toContain('国内銀行の貸出残高金利')
+    expect(html).toContain('同月比較 · ')
+    expect(html).toContain('新規長期−残高長期')
+    expect(html).toContain('+0.<span class="numeric-fraction">7</span> pp')
+    expect(html).toContain('1.<span class="numeric-fraction">8</span>%')
+    expect(html).toContain('1.<span class="numeric-fraction">5</span>%')
+    expect(html).toContain('2029/11')
+    expect(html).toContain('2029/10')
+    expect(html).toContain('資金繰りDI（楽−苦）')
+    expect(html).toContain('貸出態度DI（緩い−厳しい）')
+    expect(html).toContain('+8.<span class="numeric-fraction">0</span> pp')
+    expect(html).toContain('+12.<span class="numeric-fraction">0</span> pp')
+    expect(html).toContain('銀行の融資基準厳格化DI')
+    expect(html).toContain('+1.<span class="numeric-fraction">7</span> pp')
+    expect(html).toContain('前回差')
+    expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: synthetic })))
+    expect(render(createElement(StrategyMap, { view }))).not.toContain('国内銀行の貸出残高金利')
+    const invalidRows = [
+      { ...credit_conditions.series[0], unit: 'percentage_points' },
+      { ...credit_conditions.series[0], comparison: creditPoint('2028-10-01', .958) },
+      { ...credit_conditions.series[0], latest: { ...credit_conditions.series[0]!.latest, received_at: '2029-12-31T23:30:00Z' } },
+      { ...credit_conditions.series[0], latest: null },
+    ]
+    for (const row of invalidRows) expect(() => parseStrategyView({ ...synthetic, market_observation: { ...witness,
+      credit_conditions: { ...credit_conditions, series: [row, ...credit_conditions.series.slice(1)] },
+    }})).toThrow('Invalid strategy view')
+    for (const common_loan_rates of [
+      { ...credit_conditions.common_loan_rates, stock_long_term: creditPoint('2029-11-01', 1.512) },
+      { ...credit_conditions.common_loan_rates, new_minus_stock_long_pp: .816 },
+    ]) expect(() => parseStrategyView({ ...synthetic, market_observation: { ...witness, credit_conditions: { ...credit_conditions, common_loan_rates } } })).toThrow('Invalid strategy view')
+    const sparse = { ...credit_conditions, common_loan_rates: null, series: credit_conditions.series.map(row =>
+      row.series_id === 'boj-stock-short-loan-rate' || row.series_id === 'fred-drtscilm' ? row
+        : { ...row, latest: null, comparison: null, change_pp: null }) }
+    const sparseHtml = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: { ...witness, credit_conditions: sparse } }) }))
+    expect(sparseHtml).toContain('貸出残高・長期')
+    expect(sparseHtml).toContain('未観測')
+    expect(sparseHtml).not.toContain('新規長期−残高長期')
+    expect(sparseHtml).not.toContain('中小企業の資金調達（日銀短観）')
+    expect(sparseHtml).toContain('銀行の融資基準厳格化DI')
+  })
+
   it('does not invent missing observations and refuses mismatched series units', () => {
     const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null, residential_price: null, new_long_term_loan_rate: null }
     const emptyHtml = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))

@@ -67,6 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("REPORTER", "PARTNER", "DIRECTION", "START"),
     )
     world.add_argument("--tic", action="append", nargs=2, default=[], metavar=("SERIES", "START"))
+    world.add_argument("--fx", action="append", nargs=2, default=[], metavar=("CURRENCY", "DATE"))
+    world.add_argument("--credit", action="append", nargs=2, default=[], metavar=("SERIES", "DATE"))
     return parser
 
 
@@ -121,6 +123,8 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 or args.trade
                 or args.trade_index
                 or args.tic
+                or args.fx
+                or args.credit
             ):
                 result = world_research_input(
                     body,
@@ -141,6 +145,8 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                         for reporter, partner, direction, start in args.trade_index
                     ),
                     tic=tuple((series, start) for series, start in args.tic),
+                    fx=tuple((currency, observed) for currency, observed in args.fx),
+                    credit=tuple((series, observed) for series, observed in args.credit),
                 )
             else:
                 result = world_assessment_input(

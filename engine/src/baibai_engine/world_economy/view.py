@@ -23,10 +23,12 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     previous_quarter,
     quarter_start,
 )
+from baibai_engine.machine_analysis.observations.world_economy.fx import WorldFxFrame
 from baibai_engine.machine_analysis.observations.world_economy.profile import (
     PILOT_AREAS,
     WORLD_AREAS,
 )
+from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.json import canonical_json, unique_json_object
 from baibai_engine.strategy_lab.market_observation import MarketObservation
 
@@ -64,6 +66,7 @@ class WorldContent(BaseModel):
     trade: tuple[WorldTradeObservation, ...] = Field(default=(), exclude_if=lambda rows: not rows)
     trade_indices: tuple[WorldTradeIndex, ...] = Field(default=(), exclude_if=lambda rows: not rows)
     tic: tuple[WorldTicObservation, ...] = Field(default=(), exclude_if=lambda rows: not rows)
+    fx: tuple[WorldFxFrame, ...] = Field(default=(), exclude_if=lambda rows: not rows)
     market_observation: MarketObservation | None
 
     def content_sha256(self) -> str:
@@ -79,6 +82,9 @@ class WorldContent(BaseModel):
             for row in content.get(group, ()):
                 if row["receipt"] is not None:
                     row["receipt"].pop("received_at")
+        for frame in content.get("fx", ()):
+            frame.pop("received_at")
+            frame.pop("checked_at")
         if self.market_observation is not None:
             content["market_observation"] = self.market_observation.model_dump(
                 mode="json", exclude={"economic_sha256", "as_of"}
@@ -132,6 +138,11 @@ class WorldContent(BaseModel):
         tic_keys = {(row.series_id, row.period_start) for row in self.tic}
         if len(tic_keys) != len(self.tic):
             raise ValueError("world TIC scope contains duplicate coordinates")
+        fx_months = tuple(frame.observed_at.replace(day=1) for frame in self.fx)
+        if fx_months != tuple(sorted(set(fx_months))) or (
+            fx_months and fx_months[0] < add_months_clamped(fx_months[-1], -12)
+        ):
+            raise ValueError("world ECB references require at most thirteen distinct months")
         return self
 
 
@@ -167,25 +178,20 @@ class WorldView(WorldContent):
             raise ValueError("world comparison does not match the current common quarter")
         if self.capital_common_quarter != capital_quarter(self.capital):
             raise ValueError("world capital comparison does not match its common quarter")
+        if any(
+            frame.observed_at > self.as_of
+            or frame.received_at > self.known_at
+            or (frame.checked_at is not None and frame.checked_at > self.known_at)
+            for frame in self.fx
+        ):
+            raise ValueError("world ECB reference follows the observation receipt cutoff")
         market = self.market_observation
-        if market is not None:
-            extra_clocks = []
-            if market.existing_housing_volume is not None:
-                extra_clocks.append(market.existing_housing_volume.received_at)
-            if market.us_real_consumption is not None:
-                extra_clocks.append(market.us_real_consumption.collection_checked_at)
-            if market.us_bank_delinquency is not None:
-                extra_clocks.extend(
-                    item.collection_checked_at
-                    for item in market.us_bank_delinquency.series
-                    if item.collection_checked_at is not None
-                )
-            if (
-                market.as_of != self.as_of
-                or any(point.received_at > self.known_at for point in market.all_points())
-                or any(clock > self.known_at for clock in extra_clocks)
-            ):
-                raise ValueError("JP/US observations differ from the world receipt cutoff")
+        if market is not None and (
+            market.as_of != self.as_of
+            or any(point.received_at > self.known_at for point in market.all_points())
+            or any(clock > self.known_at for clock in market.confirmation_clocks())
+        ):
+            raise ValueError("JP/US observations differ from the world receipt cutoff")
         return self
 
 

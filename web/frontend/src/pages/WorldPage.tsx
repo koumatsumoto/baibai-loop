@@ -11,6 +11,7 @@ import { PageShell } from '../components/PageShell'
 import { Button } from '../components/ui/button'
 import { WorldMapCard, WorldCountryDetail, WorldCapitalCard, WorldPolicyCard, WorldMarketObservations } from '../components/WorldEconomyCards'
 import { WorldTradeCard } from '../components/WorldTradeCard'
+import { WorldFxPanel } from '../components/WorldFxPanel'
 import type { GrowthMetric } from '../lib/world-presentation'
 import { strategyAreaHref } from '../lib/nav'
 
@@ -29,6 +30,7 @@ export function WorldContent({ view, area, metric, selectArea, selectMetric }: {
     <WorldMapCard view={view} area={selected} metric={metric} selectArea={selectArea} selectMetric={selectMetric} />
     <WorldCountryDetail view={view} area={selected} />
     <WorldMarketObservations areaId={selected.area_id} observation={view.market_observation} />
+    <WorldFxPanel view={view} areaId={selected.area_id} />
     <WorldTradeCard trade={view.trade} indices={view.trade_indices} areaId={selected.area_id} />
     <WorldCapitalCard view={view} area={selected} />
     <WorldPolicyCard view={view} area={selected} />

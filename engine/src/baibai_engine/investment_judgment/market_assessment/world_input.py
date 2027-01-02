@@ -7,14 +7,19 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from baibai_engine.data_collection.catalog import SourceDefinition, require_source
 from baibai_engine.data_collection.providers.world_industrial_production_document import (
     SOURCE_ID as INDUSTRIAL_PRODUCTION,
+)
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    SOURCE_ID as RETAIL_VOLUME,
 )
 from baibai_engine.investment_judgment.market_assessment.models import (
     AssessmentInput,
     require_aware,
 )
 from baibai_engine.machine_analysis.observations.world_economy.contracts import WorldReceipt
+from baibai_engine.machine_analysis.observations.world_economy.fx import WorldFxFrame
 from baibai_engine.opportunities.model import Evidence
 from baibai_engine.world_economy.publication_receipt import WorldViewReceipt
 from baibai_engine.world_economy.view import WorldView, require_world_publication_ready
@@ -53,11 +58,18 @@ def world_assessment_input(
 ) -> AssessmentInput:
     """Do not infer early availability, rerun a strategy, or write an assessment."""
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
+    credit = view.market_observation.credit_conditions if view.market_observation else None
     sources = (
         {row.receipt.source_id for row in view.macro if row.status == "observed" and row.receipt}
         | {row.receipt.source_id for row in view.capital if row.net_inflow is not None}
         | {event.receipt.source_id for event in view.policies}
         | {row.receipt.source_id for row in view.tic}
+        | ({row.series_id for row in credit.series if row.latest is not None} if credit else set())
+        | {
+            frame.source_id
+            for frame in view.fx
+            if any(q.jpy_per_currency is not None for q in frame.quotes)
+        }
         | {
             row.receipt.source_id
             for row in view.trade
@@ -88,6 +100,13 @@ _MACRO_LABELS = {
     "pmi_manufacturing": "製造業PMI",
     "pmi_services": "サービス業PMI",
 }
+_CREDIT_LABELS = {
+    "boj-stock-short-loan-rate": "日銀 既存短期貸出約定平均金利（年率）",
+    "boj-stock-long-loan-rate": "日銀 既存長期貸出約定平均金利（年率）",
+    "boj-tankan-sme-funding-position": "日銀短観 中小企業 資金繰りDI（楽−苦）",
+    "boj-tankan-sme-lending-attitude": "日銀短観 中小企業 貸出態度DI（緩い−厳しい）",
+    "fred-drtscilm": "米SLOOS 大・中堅企業向けC&I貸出基準（厳格化超過）",
+}
 _CAPITAL_LABELS = {"direct": "直接投資", "portfolio": "証券投資", "other": "その他投資"}
 _TIC_BASIS_LABELS = {
     "foreign_net_us_acquisition": "外国投資家の米国証券純取得",
@@ -99,7 +118,9 @@ _TIC_BASIS_LABELS = {
 }
 
 
-def _evidence(label: str, original: WorldReceipt) -> dict[str, object]:
+def _evidence(
+    label: str, original: WorldReceipt | WorldFxFrame | SourceDefinition
+) -> dict[str, object]:
     # Keep the official original citation in the draft when valid. The
     # existing public view alone decides whether it may appear as a link.
     label = f"{urlsplit(original.source_url).hostname}：{label}"
@@ -128,6 +149,8 @@ def world_research_input(
     trade: tuple[tuple[str, str, str, str, str], ...] = (),
     trade_index: tuple[tuple[str, str, str, str], ...] = (),
     tic: tuple[tuple[str, str], ...] = (),
+    fx: tuple[tuple[str, str], ...] = (),
+    credit: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, object]:
     """Select exact observations; no inferred company exposure or valuation.
 
@@ -136,10 +159,11 @@ def world_research_input(
     for the explicitly requested fact.
     """
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
-    if not (macro or capital or policy or trade or trade_index or tic):
+    if not (macro or capital or policy or trade or trade_index or tic or fx or credit):
         raise ValueError("world research input requires an explicit observation or policy fact")
     if any(
-        len(keys) != len(set(keys)) for keys in (macro, capital, policy, trade, trade_index, tic)
+        len(keys) != len(set(keys))
+        for keys in (macro, capital, policy, trade, trade_index, tic, fx, credit)
     ):
         raise ValueError("duplicate world research selection")
     areas = {area.area_id: area.name for area in view.areas}
@@ -159,7 +183,7 @@ def world_research_input(
         sources.add(original.source_id)
         area = (
             "ユーロ圏20か国（EA20）"
-            if row.area_id == "EA" and original.source_id == INDUSTRIAL_PRODUCTION
+            if row.area_id == "EA" and original.source_id in (INDUSTRIAL_PRODUCTION, RETAIL_VOLUME)
             else areas[row.area_id]
         )
         label = _period(f"{area} {_MACRO_LABELS[row.metric]}", row.period_start, row.period_end)
@@ -285,6 +309,65 @@ def world_research_input(
                 "kind": "tic",
                 "observation": tic_row.model_dump(mode="json"),
                 "evidence": _evidence(label, tic_row.receipt),
+            }
+        )
+    for currency, observed in fx:
+        frames = [frame for frame in view.fx if frame.observed_at.isoformat() == observed]
+        quotes = [
+            quote
+            for frame in frames
+            for quote in frame.quotes
+            if quote.currency == currency and quote.jpy_per_currency is not None
+        ]
+        if len(frames) != 1 or len(quotes) != 1:
+            raise ValueError(
+                f"world ECB reference observation is unavailable: {currency} {observed}"
+            )
+        frame = frames[0]
+        quote = quotes[0]
+        sources.add(frame.source_id)
+        selections.append(
+            {
+                "kind": "fx",
+                "observation": frame.model_dump(mode="json", exclude={"quotes"})
+                | {"quote": quote.model_dump(mode="json")},
+                "evidence": _evidence(
+                    f"ECB {currency}/JPY参照値（{observed}、円/通貨単位、約定値ではない）", frame
+                ),
+            }
+        )
+    credit_conditions = (
+        view.market_observation.credit_conditions if view.market_observation else None
+    )
+    for series_id, observed in credit:
+        credit_rows = (
+            [row for row in credit_conditions.series if row.series_id == series_id]
+            if credit_conditions
+            else []
+        )
+        points = [
+            point
+            for credit_row in credit_rows
+            for point in (credit_row.latest, credit_row.comparison)
+            if point is not None and point.observed_at.isoformat() == observed
+        ]
+        if len(credit_rows) != 1 or len(points) != 1:
+            raise ValueError(
+                f"world native credit observation is unavailable: {series_id} {observed}"
+            )
+        credit_row = credit_rows[0]
+        definition = require_source(series_id)
+        sources.add(series_id)
+        selections.append(
+            {
+                "kind": "credit",
+                "observation": credit_row.model_dump(
+                    mode="json", exclude={"latest", "comparison", "change_pp"}
+                )
+                | {"point": points[0].model_dump(mode="json"), "source_url": definition.source_url},
+                "evidence": _evidence(
+                    f"{_CREDIT_LABELS[series_id]}（観測座標 {observed}）", definition
+                ),
             }
         )
     for event_id, fact_label in policy:

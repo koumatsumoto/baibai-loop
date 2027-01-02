@@ -76,6 +76,47 @@ _HOUSEHOLD_NATIVE_IDENTITY = {
 }
 _PROPERTY_SOURCE = "fred-qjpn628bis"
 _LOAN_SOURCE = "boj-new-long-loan-rate"
+type CreditConditionSeriesId = Literal[
+    "boj-stock-short-loan-rate",
+    "boj-stock-long-loan-rate",
+    "boj-tankan-sme-funding-position",
+    "boj-tankan-sme-lending-attitude",
+    "fred-drtscilm",
+]
+# Exact existing L1 sources only. Tankan coordinates are survey months, SLOOS
+# coordinates are the source's quarterly labels, not realized loan volumes.
+_CREDIT_SOURCES: tuple[tuple[CreditConditionSeriesId, str, str, str, str | None], ...] = (
+    (
+        "boj-stock-short-loan-rate",
+        "boj_timeseries",
+        "IR04:DLLR2CIDBST2",
+        "monthly",
+        "Percent per annum",
+    ),
+    (
+        "boj-stock-long-loan-rate",
+        "boj_timeseries",
+        "IR04:DLLR2CIDBST3",
+        "monthly",
+        "Percent per annum",
+    ),
+    (
+        "boj-tankan-sme-funding-position",
+        "boj_timeseries",
+        "CO:TK99F0000609GCQ03000",
+        "quarterly",
+        "% points",
+    ),
+    (
+        "boj-tankan-sme-lending-attitude",
+        "boj_timeseries",
+        "CO:TK99F0000612GCQ03000",
+        "quarterly",
+        "% points",
+    ),
+    ("fred-drtscilm", "fred_csv", "DRTSCILM", "quarterly", None),
+)
+_STOCK_LOAN_SOURCES = frozenset(("boj-stock-short-loan-rate", "boj-stock-long-loan-rate"))
 # BIS changed from urban residential land to residential property in 2008 Q2.
 _PROPERTY_BASIS_START = date(2008, 4, 1)
 type MarketSeriesId = Literal[
@@ -482,6 +523,147 @@ def _rate_change(latest: MarketPoint, previous: MarketPoint | None) -> float | N
     return latest.value - previous.value if previous is not None else None
 
 
+class CreditConditionSeries(BaseModel):
+    """Actual retained loan rates or survey net responses, not issuer credit costs."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    series_id: CreditConditionSeriesId
+    unit: Literal["annual_percent", "percentage_points"]
+    latest: MarketPoint | None
+    comparison: MarketPoint | None
+    comparison_months: Literal[3, 12]
+    change_pp: float | None
+    collection_checked_at: AwareDatetime | None
+    collection_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None
+
+    @model_validator(mode="after")
+    def coherent_periods(self) -> Self:
+        rate = self.series_id in _STOCK_LOAN_SOURCES
+        sloos = self.series_id == "fred-drtscilm"
+        if self.unit != ("annual_percent" if rate else "percentage_points") or (
+            self.comparison_months != (3 if sloos else 12)
+        ):
+            raise ValueError("credit condition unit or comparison period differs")
+        if (self.collection_checked_at is None) != (self.collection_sha256 is None) or (
+            not sloos and self.collection_checked_at is not None
+        ):
+            raise ValueError("credit condition collection confirmation differs")
+        for point in (self.latest, self.comparison):
+            if point is None:
+                continue
+            month = point.observed_at.month
+            if (
+                point.observed_at.day != 1
+                or (
+                    not rate
+                    and (
+                        month not in ((1, 4, 7, 10) if sloos else (3, 6, 9, 12))
+                        or not -100 <= point.value <= 100
+                    )
+                )
+                or (
+                    self.collection_checked_at is not None
+                    and point.received_at > self.collection_checked_at
+                )
+            ):
+                raise ValueError("credit condition observation basis differs")
+        if self.latest is None:
+            if self.comparison is not None or self.change_pp is not None:
+                raise ValueError("missing credit condition cannot have a comparison")
+            return self
+        if self.comparison is not None and (
+            self.comparison.observed_at
+            != add_months_clamped(self.latest.observed_at, -self.comparison_months)
+            or (
+                sloos
+                and self.collection_checked_at is None
+                and self.comparison.received_at != self.latest.received_at
+            )
+        ):
+            raise ValueError("credit condition comparison must have the stated period and receipt")
+        if self.change_pp != _rate_change(self.latest, self.comparison):
+            raise ValueError("credit condition difference must be in percentage points")
+        return self
+
+
+class CommonLoanRates(BaseModel):
+    """Compare the same retained loan observation month; never subtract another month."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    unit: Literal["annual_percent"]
+    new_long_term: MarketPoint
+    stock_long_term: MarketPoint
+    stock_short_term: MarketPoint | None
+    new_minus_stock_long_pp: float
+
+    @model_validator(mode="after")
+    def same_month(self) -> Self:
+        if (
+            self.new_long_term.observed_at.day != 1
+            or self.stock_long_term.observed_at != self.new_long_term.observed_at
+            or (
+                self.stock_short_term is not None
+                and self.stock_short_term.observed_at != self.new_long_term.observed_at
+            )
+            or self.new_minus_stock_long_pp != self.new_long_term.value - self.stock_long_term.value
+        ):
+            raise ValueError("loan rate gap must compare the same month")
+        return self
+
+    def all_points(self) -> tuple[MarketPoint, ...]:
+        return tuple(
+            point
+            for point in (self.new_long_term, self.stock_long_term, self.stock_short_term)
+            if point is not None
+        )
+
+
+class CreditConditions(BaseModel):
+    """Existing bank pricing and availability observations, never an investment signal."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    series: tuple[CreditConditionSeries, ...]
+    common_loan_rates: CommonLoanRates | None
+
+    @model_validator(mode="after")
+    def exact_series(self) -> Self:
+        if tuple(row.series_id for row in self.series) != tuple(
+            item[0] for item in _CREDIT_SOURCES
+        ) or not any(row.latest is not None for row in self.series):
+            raise ValueError("credit conditions require the defined series and an observation")
+        if self.common_loan_rates is not None:
+            by_id = {row.series_id: row.latest for row in self.series}
+            common_series: tuple[tuple[CreditConditionSeriesId, MarketPoint | None], ...] = (
+                ("boj-stock-short-loan-rate", self.common_loan_rates.stock_short_term),
+                ("boj-stock-long-loan-rate", self.common_loan_rates.stock_long_term),
+            )
+            for series_id, point in common_series:
+                if point is None:
+                    continue
+                latest = by_id[series_id]
+                if (
+                    latest is None
+                    or point.observed_at > latest.observed_at
+                    or (point.observed_at == latest.observed_at and point != latest)
+                ):
+                    raise ValueError("common loan rate differs from its retained series")
+        return self
+
+    def all_points(self) -> tuple[MarketPoint, ...]:
+        return (
+            *(
+                point
+                for row in self.series
+                for point in (row.latest, row.comparison)
+                if point is not None
+            ),
+            *(self.common_loan_rates.all_points() if self.common_loan_rates else ()),
+        )
+
+
 class RenovationOrdersSeries(BaseModel):
     """Quarterly nominal orders for one work and client category."""
 
@@ -653,6 +835,9 @@ class MarketObservation(BaseModel):
     us_bank_delinquency: UsBankDelinquencyObservation | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    credit_conditions: CreditConditions | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def fixed_series(self) -> Self:
@@ -697,7 +882,46 @@ class MarketObservation(BaseModel):
             for item in self.us_bank_delinquency.series
         ):
             raise ValueError("US bank delinquency confirmation is after its observation cutoff")
+        if self.credit_conditions is not None:
+            credit = self.credit_conditions
+            if any(
+                point.received_at.astimezone(JST).date() > self.as_of
+                for point in credit.all_points()
+            ) or any(
+                row.collection_checked_at is not None
+                and row.collection_checked_at.astimezone(JST).date() > self.as_of
+                for row in credit.series
+            ):
+                raise ValueError("credit conditions require receipts by the observation date")
+            if credit.common_loan_rates is not None:
+                common_new = credit.common_loan_rates.new_long_term
+                comparison = self.new_long_term_loan_rate
+                if (
+                    comparison is None
+                    or common_new.observed_at > comparison.latest.observed_at
+                    or (
+                        common_new.observed_at == comparison.latest.observed_at
+                        and common_new != comparison.latest
+                    )
+                ):
+                    raise ValueError("common loan rate differs from retained new long-term loans")
         return self
+
+    def confirmation_clocks(self) -> tuple[datetime, ...]:
+        """Receipt clocks beyond individual observation rows, shared by both views."""
+        clocks = []
+        if self.existing_housing_volume is not None:
+            clocks.append(self.existing_housing_volume.received_at)
+        if self.us_real_consumption is not None:
+            clocks.append(self.us_real_consumption.collection_checked_at)
+        for observation in (self.us_bank_delinquency, self.credit_conditions):
+            if observation is not None:
+                clocks.extend(
+                    row.collection_checked_at
+                    for row in observation.series
+                    if row.collection_checked_at is not None
+                )
+        return tuple(clocks)
 
     def all_points(self) -> tuple[MarketPoint, ...]:
         housing_periods = (
@@ -712,6 +936,7 @@ class MarketObservation(BaseModel):
             *(self.existing_housing_volume.all_points() if self.existing_housing_volume else ()),
             *(self.renovation_orders.all_points() if self.renovation_orders else ()),
             *(self.us_bank_delinquency.all_points() if self.us_bank_delinquency else ()),
+            *(self.credit_conditions.all_points() if self.credit_conditions else ()),
             *(
                 point
                 for comparison in (
@@ -856,6 +1081,63 @@ def _monthly_tail(rows: Sequence[ObservationRecord], *, first: date) -> tuple[Ma
     return tuple(tails[key] for key in sorted(tails))
 
 
+def _native_market_points(
+    connection: sqlite3.Connection,
+    source: SourceDefinition,
+    *,
+    provider: str,
+    code: str,
+    frequency: str,
+    unit: str,
+    as_of: date,
+    geography: str = "JP",
+    lower_bound: date | None = None,
+    expected_boj_unit: str | None = None,
+) -> tuple[MarketPoint, ...]:
+    """Read a named retained source using the same native interpreter as L2."""
+    if (source.provider, source.provider_series_id, source.frequency) != (
+        provider,
+        code,
+        frequency,
+    ):
+        raise ValueError("market observation source definition differs")
+    # The latest quarter/month can be delayed; bound the read without filling gaps.
+    first = add_months_clamped(as_of.replace(day=1), -23)
+    if lower_bound is not None:
+        first = max(first, lower_bound)
+    if first > as_of:
+        return ()
+    definition = SeriesDefinition(
+        series_id=source.source_id,
+        name=source.source_id,
+        category="strategy",
+        geography=geography,
+        frequency=frequency,
+        unit=unit,
+        provider=provider,
+        reading_key=code,
+        source_id=source.source_id,
+        source_url=source.source_url,
+    )
+    return tuple(
+        MarketPoint(observed_at=row.observed_at, value=row.value, received_at=row.vintage_at)
+        for row in read_native_series(
+            connection, definition, start=first, end=as_of, expected_boj_unit=expected_boj_unit
+        )
+        if row.vintage_at is not None
+    )
+
+
+def _period_pair(
+    points: tuple[MarketPoint, ...], *, months: int = 12
+) -> tuple[MarketPoint, MarketPoint | None] | None:
+    if not points:
+        return None
+    latest = points[-1]
+    prior_day = add_months_clamped(latest.observed_at, -months)
+    return latest, next((point for point in points if point.observed_at == prior_day), None)
+
+
 def _year_pair(
     connection: sqlite3.Connection,
     source: SourceDefinition,
@@ -869,43 +1151,106 @@ def _year_pair(
     lower_bound: date | None = None,
     expected_boj_unit: str | None = None,
 ) -> tuple[MarketPoint, MarketPoint | None] | None:
-    """Read a named research-only source using the same native interpreter as L2."""
-    if (source.provider, source.provider_series_id, source.frequency) != (
-        provider,
-        code,
-        frequency,
-    ):
-        raise ValueError("market observation source definition differs")
-    # The latest quarter/month can be delayed; bound the read without filling gaps.
-    first = add_months_clamped(as_of.replace(day=1), -23)
-    if lower_bound is not None:
-        first = max(first, lower_bound)
-    if first > as_of:
-        return None
-    definition = SeriesDefinition(
-        series_id=source.source_id,
-        name=source.source_id,
-        category="strategy",
-        geography=geography,
-        frequency=frequency,
-        unit=unit,
-        provider=provider,
-        reading_key=code,
-        source_id=source.source_id,
-        source_url=source.source_url,
-    )
-    points = tuple(
-        MarketPoint(observed_at=row.observed_at, value=row.value, received_at=row.vintage_at)
-        for row in read_native_series(
-            connection, definition, start=first, end=as_of, expected_boj_unit=expected_boj_unit
+    return _period_pair(
+        _native_market_points(
+            connection,
+            source,
+            provider=provider,
+            code=code,
+            frequency=frequency,
+            unit=unit,
+            as_of=as_of,
+            geography=geography,
+            lower_bound=lower_bound,
+            expected_boj_unit=expected_boj_unit,
         )
-        if row.vintage_at is not None
     )
-    if not points:
+
+
+def _credit_conditions(
+    connection: sqlite3.Connection,
+    sources: Mapping[str, SourceDefinition],
+    *,
+    as_of: date,
+    new_loan_points: tuple[MarketPoint, ...],
+) -> CreditConditions | None:
+    by_series: dict[CreditConditionSeriesId, dict[date, MarketPoint]] = {}
+    rows = []
+    for series_id, provider, code, frequency, boj_unit in _CREDIT_SOURCES:
+        rate = series_id in _STOCK_LOAN_SOURCES
+        sloos = series_id == "fred-drtscilm"
+        points = _native_market_points(
+            connection,
+            sources[series_id],
+            provider=provider,
+            code=code,
+            frequency=frequency,
+            unit="percent" if rate or sloos else "pt",
+            as_of=as_of,
+            geography="US" if sloos else "JP",
+            expected_boj_unit=boj_unit,
+        )
+        points = tuple(
+            point for point in points if point.received_at.astimezone(JST).date() <= as_of
+        )
+        by_series[series_id] = {point.observed_at: point for point in points}
+        months: Literal[3, 12] = 3 if sloos else 12
+        pair = _period_pair(points, months=months)
+        latest, comparison = pair if pair is not None else (None, None)
+        confirmed_at = None
+        digest = None
+        if sloos and latest is not None:
+            # A current complete CSV confirmation preserves comparisons even when
+            # retained values were last physically changed in different responses.
+            confirmation = connection.execute(
+                "SELECT checked_at,content_sha256 FROM economic_source_collection_confirmations "
+                "WHERE source_id=?",
+                (series_id,),
+            ).fetchone()
+            if confirmation is not None:
+                validate_collection_confirmations(connection, source_ids=frozenset({series_id}))
+                checked_at = datetime.fromisoformat(confirmation[0])
+                if checked_at.astimezone(JST).date() <= as_of:
+                    confirmed_at, digest = checked_at, confirmation[1]
+            if (
+                confirmed_at is None
+                and comparison is not None
+                and (comparison.received_at != latest.received_at)
+            ):
+                comparison = None
+        rows.append(
+            CreditConditionSeries(
+                series_id=series_id,
+                unit="annual_percent" if rate else "percentage_points",
+                latest=latest,
+                comparison=comparison,
+                comparison_months=months,
+                change_pp=_rate_change(latest, comparison) if latest is not None else None,
+                collection_checked_at=confirmed_at,
+                collection_sha256=digest,
+            )
+        )
+    if not any(row.latest is not None for row in rows):
         return None
-    latest = points[-1]
-    prior_day = add_months_clamped(latest.observed_at, -12)
-    return latest, next((point for point in points if point.observed_at == prior_day), None)
+    new_long = {
+        point.observed_at: point
+        for point in new_loan_points
+        if point.received_at.astimezone(JST).date() <= as_of
+    }
+    stock_long = by_series["boj-stock-long-loan-rate"]
+    stock_short = by_series["boj-stock-short-loan-rate"]
+    common_month = max(new_long.keys() & stock_long.keys(), default=None)
+    common = None
+    if common_month is not None:
+        new, existing = new_long[common_month], stock_long[common_month]
+        common = CommonLoanRates(
+            unit="annual_percent",
+            new_long_term=new,
+            stock_long_term=existing,
+            stock_short_term=stock_short.get(common_month),
+            new_minus_stock_long_pp=new.value - existing.value,
+        )
+    return CreditConditions(series=tuple(rows), common_loan_rates=common)
 
 
 def _us_real_consumption(
@@ -1019,8 +1364,8 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
     """Reduce the retained, verified economic copy in one read-only transaction.
 
     The registered reader supplies consumption, labor, rates, credit and currency. Household demand,
-    housing, property prices, new-loan rates and US bank delinquency are research-only L1;
-    use existing native interpreters without adding to the L2 registry or daily generation.
+    Housing, property, loan rates, SME finance and US bank delinquency include research-only L1.
+    Use existing native interpreters without adding to the L2 registry or daily generation.
     """
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -1141,7 +1486,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
             if property_pair is not None
             else None
         )
-        loan_pair = _year_pair(
+        loan_points = _native_market_points(
             connection,
             sources[_LOAN_SOURCE],
             provider="boj_timeseries",
@@ -1150,6 +1495,10 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
             unit="percent",
             as_of=as_of,
             expected_boj_unit="Percent per annum",
+        )
+        loan_pair = _period_pair(loan_points)
+        credit_conditions = _credit_conditions(
+            connection, sources, as_of=as_of, new_loan_points=loan_points
         )
         new_long_term_loan_rate = (
             NewLongTermLoanRateComparison(
@@ -1176,6 +1525,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         us_real_consumption=real_consumption,
         renovation_orders=renovation,
         us_bank_delinquency=us_delinquency,
+        credit_conditions=credit_conditions,
     )
 
 

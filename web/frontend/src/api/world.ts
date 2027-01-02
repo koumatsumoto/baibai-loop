@@ -165,6 +165,44 @@ function policy(value: unknown, areas: Set<string>, asOf: string, knownAt: strin
     && oneOf(item.meaning, ['upper_limit', 'paid', 'approved', 'actual', 'target', 'statutory_rate'])))
 }
 
+function fxFrames(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
+  if (!Array.isArray(value) || value.length > 13) return false
+  const positive = (n: unknown): n is number => finite(n) && n > 0
+  const months: string[] = []
+  for (const frame of value) {
+    if (!record(frame) || frame.source_id !== 'ecb-fx'
+      || frame.source_url !== 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip'
+      || !isCalendarDay(frame.observed_at) || frame.observed_at > asOf
+      || !isZonedTimestamp(frame.received_at) || Date.parse(frame.received_at) > Date.parse(knownAt)
+      || !digest(frame.adopted_payload_sha256) || !nullable(frame.jpy_per_eur, positive)
+      || !Array.isArray(frame.quotes)) return false
+    if (frame.checked_at !== null && (!isZonedTimestamp(frame.checked_at)
+      || Date.parse(frame.checked_at) < Date.parse(frame.received_at)
+      || Date.parse(frame.checked_at) > Date.parse(knownAt))) return false
+    months.push(frame.observed_at.slice(0, 7))
+    const seenCurrencies = new Set<string>(), seenAreas = new Set<string>()
+    for (const quote of frame.quotes) {
+      if (!record(quote) || typeof quote.currency !== 'string' || !/^[A-Z]{3}$/.test(quote.currency)
+        || quote.currency === 'JPY' || seenCurrencies.has(quote.currency)
+        || !Array.isArray(quote.area_ids) || !quote.area_ids.length
+        || !nullable(quote.currency_per_eur, positive) || !nullable(quote.jpy_per_currency, positive)
+        || (quote.currency === 'EUR' && quote.currency_per_eur !== 1)) return false
+      seenCurrencies.add(quote.currency)
+      for (const area of quote.area_ids) {
+        if (typeof area !== 'string' || area === 'JP' || !areas.has(area) || seenAreas.has(area)) return false
+        seenAreas.add(area)
+      }
+      const expected = positive(frame.jpy_per_eur) && positive(quote.currency_per_eur)
+        ? frame.jpy_per_eur / quote.currency_per_eur : null
+      if (quote.jpy_per_currency !== expected) return false
+    }
+    if (!seenCurrencies.has('EUR') || seenAreas.size !== areas.size - 1) return false
+  }
+  if (months.some((month, i) => i > 0 && month <= months[i - 1]!)) return false
+  const monthNumber = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5))
+  return months.length < 2 || monthNumber(months.at(-1)!) - monthNumber(months[0]!) <= 12
+}
+
 export function parseWorldView(value: unknown): WorldView {
   if (!record(value) || value.schema_version !== 1 || !digest(value.generation)
     || !isCalendarDay(value.as_of) || !isZonedTimestamp(value.known_at) || !isZonedTimestamp(value.published_at)
@@ -196,6 +234,7 @@ export function parseWorldView(value: unknown): WorldView {
     || (value.trade !== undefined && (!Array.isArray(value.trade) || !value.trade.every(item => trade(item, areas, asOf, knownAt))))
     || (value.trade_indices !== undefined && (!Array.isArray(value.trade_indices) || !value.trade_indices.every(item => tradeIndex(item, areas, asOf, knownAt))))
     || (value.tic !== undefined && (!Array.isArray(value.tic) || !value.tic.every(item => tic(item, areas, asOf, knownAt))))
+    || (value.fx !== undefined && !fxFrames(value.fx, areas, asOf, knownAt))
     || (record(value.market_observation) && value.market_observation.as_of !== asOf)) {
     throw new TypeError('Invalid world observation')
   }

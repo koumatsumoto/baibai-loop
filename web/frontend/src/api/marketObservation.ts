@@ -1,4 +1,4 @@
-import { isCalendarDay, isZonedTimestamp } from '../lib/format'
+import { formatJstDateTime, isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { counts, digest, nullable, record, text } from './valueChecks'
 
 function marketPoint(value: unknown): boolean {
@@ -106,6 +106,56 @@ function usBankDelinquency(value: unknown): boolean {
   return valid && quarters.length > 0 && Math.max(...quarters) - Math.min(...quarters) <= 21
 }
 
+const CREDIT_CONDITIONS = [
+  'boj-stock-short-loan-rate', 'boj-stock-long-loan-rate', 'boj-tankan-sme-funding-position',
+  'boj-tankan-sme-lending-attitude', 'fred-drtscilm',
+] as const
+
+function creditConditions(value: unknown, asOf: string, newLoan: unknown): boolean {
+  if (!record(value) || !Array.isArray(value.series) || value.series.length !== CREDIT_CONDITIONS.length) return false
+  const month = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
+  const point = (raw: unknown): raw is { observed_at: string, received_at: string, value: number } =>
+    record(raw) && marketPoint(raw) && typeof raw.observed_at === 'string' && raw.observed_at.endsWith('-01')
+    && raw.observed_at <= asOf && formatJstDateTime(raw.received_at as string).slice(0, 10) <= asOf
+  const samePoint = (a: unknown, b: unknown) => point(a) && point(b) && a.observed_at === b.observed_at
+    && a.value === b.value && Date.parse(a.received_at) === Date.parse(b.received_at)
+  const valid = value.series.every((row, index) => {
+    if (!record(row) || row.series_id !== CREDIT_CONDITIONS[index]) return false
+    const isRate = index < 2
+    const isSloos = index === 4
+    const offset = isSloos ? 3 : 12
+    if (row.unit !== (isRate ? 'annual_percent' : 'percentage_points') || row.comparison_months !== offset
+      || !nullable(row.collection_checked_at, isZonedTimestamp) || !nullable(row.collection_sha256, digest)
+      || (row.collection_checked_at === null) !== (row.collection_sha256 === null)
+      || (!isSloos && row.collection_checked_at !== null)) return false
+    const checked = typeof row.collection_checked_at === 'string' ? row.collection_checked_at : null
+    if (checked && formatJstDateTime(checked).slice(0, 10) > asOf) return false
+    const periodPoint = (raw: unknown) => point(raw)
+      && (isRate || (isSloos ? /-(01|04|07|10)-01$/ : /-(03|06|09|12)-01$/).test(raw.observed_at)
+        && raw.value >= -100 && raw.value <= 100)
+      && (!checked || Date.parse(raw.received_at) <= Date.parse(checked))
+    if (!nullable(row.latest, periodPoint) || !nullable(row.comparison, periodPoint)) return false
+    if (!point(row.latest)) return row.comparison === null && row.change_pp === null
+    if (!point(row.comparison)) return row.comparison === null && row.change_pp === null
+    return month(row.latest.observed_at) - month(row.comparison.observed_at) === offset
+      && (!isSloos || checked !== null || Date.parse(row.latest.received_at) === Date.parse(row.comparison.received_at))
+      && row.change_pp === row.latest.value - row.comparison.value
+  })
+  if (!valid || !value.series.some(row => record(row) && point(row.latest))) return false
+  const common = value.common_loan_rates
+  if (common === null) return true
+  if (!record(common) || common.unit !== 'annual_percent' || !point(common.new_long_term) || !point(common.stock_long_term)
+    || !nullable(common.stock_short_term, point)
+    || common.new_long_term.observed_at !== common.stock_long_term.observed_at
+    || (point(common.stock_short_term) && common.stock_short_term.observed_at !== common.new_long_term.observed_at)
+    || common.new_minus_stock_long_pp !== common.new_long_term.value - common.stock_long_term.value) return false
+  const retained = (p: unknown, latest: unknown) => point(p) && point(latest) && p.observed_at <= latest.observed_at
+    && (p.observed_at !== latest.observed_at || samePoint(p, latest))
+  return record(newLoan) && retained(common.new_long_term, newLoan.latest)
+    && record(value.series[1]) && retained(common.stock_long_term, value.series[1].latest)
+    && (common.stock_short_term === null || record(value.series[0]) && retained(common.stock_short_term, value.series[0].latest))
+}
+
 export function marketObservation(value: unknown): boolean {
   if (!record(value) || !isCalendarDay(value.as_of) || !digest(value.economic_sha256)
     || !Array.isArray(value.series)) return false
@@ -126,5 +176,6 @@ export function marketObservation(value: unknown): boolean {
       && isZonedTimestamp(item.collection_checked_at) && digest(item.collection_sha256))
     && (value.renovation_orders === undefined || nullable(value.renovation_orders, renovationOrders))
     && (value.us_bank_delinquency === undefined || nullable(value.us_bank_delinquency, usBankDelinquency))
+    && (value.credit_conditions === undefined || nullable(value.credit_conditions, item => creditConditions(item, value.as_of as string, value.new_long_term_loan_rate)))
 }
 

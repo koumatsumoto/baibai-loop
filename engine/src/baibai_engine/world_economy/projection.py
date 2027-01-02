@@ -28,6 +28,10 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldTradeIndex,
     WorldTradeObservation,
 )
+from baibai_engine.machine_analysis.observations.world_economy.fx import (
+    WorldFxFrame,
+    read_fx_frames,
+)
 from baibai_engine.machine_analysis.observations.world_economy.profile import (
     WORLD_AREAS,
     WORLD_SOURCE_PROFILE,
@@ -157,6 +161,7 @@ def build_world_view(
     trade: Sequence[WorldTradeObservation] = (),
     trade_indices: Sequence[WorldTradeIndex] = (),
     tic: Sequence[WorldTicObservation] = (),
+    fx: Sequence[WorldFxFrame] = (),
 ) -> WorldView:
     """Reduce already verified facts, without fetching or adopting a new source."""
     observed_macro = _recent_macro(macro)
@@ -191,6 +196,7 @@ def build_world_view(
             )
         ),
         tic=tuple(sorted(tic, key=lambda row: (row.period_start, row.source_line))),
+        fx=tuple(sorted(fx, key=lambda frame: frame.observed_at)),
         policies=tuple(
             sorted(policies, key=lambda event: (event.published_on, event.event_id), reverse=True)
         ),
@@ -257,6 +263,10 @@ def prepare_world_view(
                 verify_world_receipt(document, digest, event.receipt)
                 if event.published_on <= as_of:
                     policies.append(event)
+    with closing(open_read_only_connection(path)) as connection:
+        connection.execute("BEGIN")
+        validate_current_schema(connection)
+        fx = read_fx_frames(connection, as_of=as_of, known_at=known_at)
     return build_world_view(
         as_of=as_of,
         known_at=known_at,
@@ -268,4 +278,5 @@ def prepare_world_view(
         trade=trade,
         trade_indices=trade_indices,
         tic=tic,
+        fx=fx,
     )

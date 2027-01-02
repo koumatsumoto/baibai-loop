@@ -1,5 +1,5 @@
 import type { ExistingHousingSeriesId, HousingStartsPeriod, MarketObservation, MarketPoint, MarketSeries, MarketSeriesId, MarketSeriesUnit, RenovationOrdersSeriesId, UsBankDelinquencyObservation } from '../api/types'
-import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
+import { formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
 import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -227,6 +227,62 @@ function NewLoanRate({ observation }: { observation: NonNullable<MarketObservati
   </div>
 }
 
+type CreditCondition = NonNullable<MarketObservation['credit_conditions']>['series'][number]
+type CreditConditions = NonNullable<MarketObservation['credit_conditions']>
+const CREDIT_LABELS = {
+  'boj-stock-short-loan-rate': '貸出残高・短期',
+  'boj-stock-long-loan-rate': '貸出残高・長期',
+  'boj-tankan-sme-funding-position': '資金繰りDI（楽−苦）',
+  'boj-tankan-sme-lending-attitude': '貸出態度DI（緩い−厳しい）',
+  'fred-drtscilm': '銀行の融資基準厳格化DI',
+} as const satisfies Record<CreditCondition['series_id'], string>
+
+function CreditValue({ row }: { row: CreditCondition }) {
+  const point = row.latest
+  return <div className="grid min-w-0 gap-0.5">
+    <dt className="type-meta text-muted-foreground">{CREDIT_LABELS[row.series_id]}</dt>
+    <dd>{point ? <NumericText className="type-heading" text={row.unit === 'annual_percent' ? formatPct(point.value) : formatSignedChange(point.value, 'pp')} /> : <span className="type-meta text-muted-foreground">未観測</span>}</dd>
+    {point && <dd className="type-meta text-muted-foreground"><time dateTime={point.observed_at}>{monthLabel(point.observed_at)}</time>
+      {row.change_pp !== null && <> · {row.comparison_months === 3 ? '前回差' : '前年差'} <NumericText text={formatSignedChange(row.change_pp, 'pp')} /></>}
+    </dd>}
+  </div>
+}
+
+function JapanCredit({ observation }: { observation: CreditConditions }) {
+  const stockRates = observation.series.filter(row => row.unit === 'annual_percent')
+  const tankan = observation.series.filter(row => row.series_id.startsWith('boj-tankan-'))
+  const common = observation.common_loan_rates
+  return <>
+    {stockRates.some(row => row.latest !== null) && <div className="grid gap-2 border-t pt-2">
+      <h4 className="type-heading">国内銀行の貸出残高金利</h4>
+      <dl className="grid grid-cols-2 gap-3">{stockRates.map(row => <CreditValue key={row.series_id} row={row} />)}</dl>
+      {common && <div className="grid gap-2 rounded-lg bg-surface-subtle p-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <span className="type-meta text-muted-foreground">同月比較 · <time dateTime={common.new_long_term.observed_at}>{monthLabel(common.new_long_term.observed_at)}</time></span>
+          <span className="type-meta text-muted-foreground">新規長期−残高長期 <NumericText className="type-heading text-foreground" text={formatSignedChange(common.new_minus_stock_long_pp, 'pp')} /></span>
+        </div>
+        <dl className="grid grid-cols-3 gap-2 type-meta">{([
+          ['新規長期', common.new_long_term], ['残高長期', common.stock_long_term], ['残高短期', common.stock_short_term],
+        ] as const).map(([label, point]) => <div key={label} className="grid gap-0.5 min-w-0">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd>{point ? <NumericText className="type-body font-medium" text={formatPct(point.value)} /> : <span className="text-muted-foreground">未観測</span>}</dd>
+        </div>)}</dl>
+      </div>}
+    </div>}
+    {tankan.some(row => row.latest !== null) && <div className="grid gap-2 border-t pt-2">
+      <h4 className="type-heading">中小企業の資金調達（日銀短観）</h4>
+      <dl className="grid grid-cols-2 gap-3">{tankan.map(row => <CreditValue key={row.series_id} row={row} />)}</dl>
+    </div>}
+  </>
+}
+
+function CreditSourceReceipts({ rows }: { rows: readonly CreditCondition[] }) {
+  return <>{rows.map(row => row.latest && <p key={row.series_id}>
+    {row.series_id === 'fred-drtscilm' ? 'FRB・SLOOS（FRED DRTSCILM）' : '日銀・' + CREDIT_LABELS[row.series_id]}：最新観測の保存受領 <time dateTime={row.latest.received_at}>{formatJstDateTime(row.latest.received_at)}</time>
+    {row.collection_checked_at && <>、完全確認 <time dateTime={row.collection_checked_at}>{formatJstDateTime(row.collection_checked_at)}</time></>}
+  </p>)}</>
+}
+
 const US_BANK_DELINQUENCY_LABELS = {
   'fred-drblacbs': '商工業向け貸出',
   'fred-drcclacbs': 'クレジットカード貸出',
@@ -270,7 +326,9 @@ export function JapanMarketObservationCard({ observation }: { observation: Marke
   const unemployment = seriesFor(observation, 'jp.unemployment')
   const domesticSeries = [consumption, call, jgb, confidence, wages, unemployment]
   const hasRates = call.points.length > 0 || jgb.points.length > 0
-  const { housing_starts: housing, existing_housing_volume: existingVolume, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison, renovation_orders: renovation } = observation
+  const { housing_starts: housing, existing_housing_volume: existingVolume, residential_price: property, new_long_term_loan_rate: loans, household_consumption: householdComparison, renovation_orders: renovation, credit_conditions: credit } = observation
+  const jpCredit = credit?.series.filter(row => row.series_id !== 'fred-drtscilm')
+  const hasCredit = jpCredit?.some(row => row.latest !== null) ?? false
   const householdLatest = householdComparison && latest(householdComparison.household)
   const existingVolumeVisible = existingVolume?.series.some(item => item.latest !== null) ?? false
   const housingReceipt = housing && [...housing.latest.months, ...(housing.previous_year?.months ?? [])]
@@ -278,7 +336,7 @@ export function JapanMarketObservationCard({ observation }: { observation: Marke
   const renovationReceipt = renovation?.series.flatMap(item => [item.latest, item.previous_year])
     .flatMap(point => point ? [point.received_at] : [])
     .reduce((latest, receipt) => Date.parse(receipt) > Date.parse(latest) ? receipt : latest)
-  if (!housing && !existingVolumeVisible && !property && !loans && !renovation && domesticSeries.every(item => item.points.length === 0)) return null
+  if (!housing && !existingVolumeVisible && !property && !loans && !renovation && !hasCredit && domesticSeries.every(item => item.points.length === 0)) return null
   return <SectionCard title="国内景気の観測" description={<span className="type-meta">観測基準日 <time dateTime={observation.as_of}>{observation.as_of}</time></span>} hint={<div className="grid gap-2">
     <p>保存原典から作った固定観測です。観測期間・公表時期は系列ごとに異なり、基準日までの実績が揃うことや当時の公表版の再現を意味しません。景気悪化などの想定と実績を分け、これらの値は予測や買付判断ではありません。</p>
     <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は全国の新設戸数の確報・原数値を、最後に観測できた月までの連続3か月と前年同期で合計します。欠測は補わず、成約価格や中古住宅の取引量ではありません。</p>
@@ -288,6 +346,7 @@ export function JapanMarketObservationCard({ observation }: { observation: Marke
     <p>無担保コールO/Nと10年国債利回りは月内の最終観測値です。最新月は途中までの場合があります。無担保コールO/Nは実効金利で、日銀の誘導目標そのものではありません。欠測値は補いません。</p>
     {property && <p>BIS住宅価格指数（FRED）は全国・名目・非季調（2010年＝100）の四半期値です。公表が遅れるため、表示された四半期の比較であり現在の価格ではありません。2008年第2四半期以降の同じ定義を使い、東京固有の価格や取引量とは区別します。</p>}
     {loans && <p>日銀の国内銀行・新規長期貸出約定平均金利は1年以上の円建て新規実行額による加重平均の年率です。書替を含み、企業・家計などが混在します。個社の借換条件、既存借入の適用金利とは異なり、観測済みの月だけを比較します。</p>}
+    {hasCredit && <p>貸出残高金利は国内銀行の契約上の短期・長期別の年率で、残存期間別の個社借入金利ではありません。新規長期との金利差は同じ観測月だけを比較します。日銀短観の中小企業DIは資金繰り（楽−苦）・金融機関の貸出態度（緩い−厳しい）の回答割合の差で、貸出実績や承認率ではありません。</p>}
     <p>消費者態度指数は二人以上世帯の季節調整値。実質賃金は現金給与総額の季節調整指数で、失業率も季節調整値です。実消費と同じ量や同じ期間の観測ではありません。</p>
     {domesticSeries.map((item) => {
       const point = latest(item)
@@ -299,6 +358,8 @@ export function JapanMarketObservationCard({ observation }: { observation: Marke
     {renovationReceipt && <p>国交省・建築物リフォーム・リニューアル調査：表示期間中の最終保存受領 <time dateTime={renovationReceipt}>{formatJstDateTime(renovationReceipt)}</time></p>}
     {property && <p>BIS・住宅価格指数：最新観測の保存受領 <time dateTime={property.latest.received_at}>{formatJstDateTime(property.latest.received_at)}</time></p>}
     {loans && <p>日銀・新規長期貸出約定平均金利：最新観測の保存受領 <time dateTime={loans.latest.received_at}>{formatJstDateTime(loans.latest.received_at)}</time></p>}
+    {hasCredit && jpCredit && <CreditSourceReceipts rows={jpCredit} />}
+    {credit?.common_loan_rates && <p>同月比較の保存受領：新規長期 <time>{formatJstDateTime(credit.common_loan_rates.new_long_term.received_at)}</time>、残高長期 <time>{formatJstDateTime(credit.common_loan_rates.stock_long_term.received_at)}</time>{credit.common_loan_rates.stock_short_term && <>、残高短期 <time>{formatJstDateTime(credit.common_loan_rates.stock_short_term.received_at)}</time></>}。</p>}
     <p>保存受領は初回公表時刻ではなく、公表後の改定を含む場合があります。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4 divide-y">
@@ -310,13 +371,14 @@ export function JapanMarketObservationCard({ observation }: { observation: Marke
         <div className="grid grid-cols-2 gap-3"><Value label="実質賃金指数" series={wages} /><Value label="失業率" series={unemployment} rate /></div>
       </div>}
       {(housing || existingVolumeVisible || property || renovation) && <div className="grid min-w-0 gap-3 pb-3"><p className="type-meta text-muted-foreground">企業で確認：開発・仲介と補修・維持の売上構成、受注・回収・在庫</p><Housing observation={housing} />{existingVolume && <ExistingHousingVolume observation={existingVolume} />}{property && <ResidentialPrice observation={property} />}{renovation && <RenovationOrders observation={renovation} />}</div>}
-      {(hasRates || loans) && <div className="grid min-w-0 gap-2">
+      {(hasRates || loans || hasCredit) && <div className="grid min-w-0 gap-2">
         <div><h3 className="type-heading">金利</h3><p className="type-meta text-muted-foreground">企業で確認：変動借入、固定満期・借換時期、利息と必要投資後の現金</p></div>
         {hasRates && <>
           <div className="grid grid-cols-2 gap-3"><Value label="無担保コールO/N" series={call} rate daily color="bg-chart-1" /><Value label="10年国債利回り" series={jgb} rate daily color="bg-chart-3" /></div>
           <LineChart series={[call, jgb]} name="短期実効金利と10年国債利回りの観測推移" unit="percent" />
         </>}
         {loans && <NewLoanRate observation={loans} />}
+        {hasCredit && credit && <JapanCredit observation={credit} />}
       </div>}
     </div>
   </SectionCard>
@@ -331,10 +393,17 @@ export function UsFundingObservationCard({ observation }: { observation: MarketO
   const fx = seriesFor(observation, 'usd_jpy')
   const series = [lower, upper, treasury, hy, ccc, fx]
   const consumption = observation.us_real_consumption
-  if (!consumption && series.every(item => item.points.length === 0)) return null
+  const sloos = observation.credit_conditions?.series.find(row => row.series_id === 'fred-drtscilm')
+  const hasSloos = sloos?.latest != null
+  const hasCreditSpreads = [hy, ccc].some(item => item.points.length > 0)
+  if (!consumption && !hasSloos && series.every(item => item.points.length === 0)) return null
   return <SectionCard title="米国景気・資金調達の観測" description={<span className="type-meta">観測基準日 <time dateTime={observation.as_of}>{observation.as_of}</time> · 実際の観測日は各値に表示</span>} padded hint={<div className="grid gap-2">
     <p>FFは政策目標レンジ、国債は市場利回り。債券OASは国債に対するオプション調整後スプレッドで、CCC以下とHY全体では構成が異なります。個社借入金利・民間融資の損失を示すものではありません。</p>
     <p>為替はECB同一日の参考レートから得た円/ドル。実際の約定・将来予測ではありません。いずれも月内の最終観測値で、観測日が異なる場合は同時点の比較ではありません。</p>
+    {hasSloos && sloos && <>
+      <p>FRBの融資担当者調査（<a className="underline" href="https://fred.stlouisfed.org/series/DRTSCILM" target="_blank" rel="noreferrer">SLOOS</a>）は大企業・中堅企業向け商工業融資の基準を厳格化した国内銀行の純割合（厳格化−緩和）です。正の値は厳格化、日銀短観の正の貸出態度DIとは方向が逆です。表示月は原表四半期座標で、貸出実績や企業の借入金利ではありません。</p>
+      <CreditSourceReceipts rows={[sloos]} />
+    </>}
     {series.map(sourceReceipt)}
     {consumption && <p>BEA・<a className="underline" href="https://fred.stlouisfed.org/series/PCEC96" target="_blank" rel="noreferrer">実質個人消費（FRED）</a>：季調済み年率・2017年連鎖価格（十億ドル）。同じ完全取得確認の採用原値、同じ月の前年値だけを比較します。完全確認 <time dateTime={consumption.collection_checked_at}>{formatJstDateTime(consumption.collection_checked_at)}</time>。最新値の実保存受領 <time dateTime={consumption.latest.received_at}>{formatJstDateTime(consumption.latest.received_at)}</time>。</p>}
   </div>}>
@@ -352,10 +421,13 @@ export function UsFundingObservationCard({ observation }: { observation: MarketO
         <Value label="10年国債利回り" series={treasury} rate daily color="bg-chart-3" />
         <LineChart series={[upper, treasury]} name="米FF目標上限と10年国債利回りの観測推移" unit="percent" />
       </div>}
-      {[hy, ccc].some(item => item.points.length > 0) && <div className="grid gap-2 pb-3">
+      {(hasCreditSpreads || hasSloos) && <div className="grid gap-2 pb-3">
         <div><h3 className="type-heading">企業信用</h3><p className="type-meta text-muted-foreground">企業で確認：借換必要額、固定・変動金利、利払・税・投資・元本後の普通株主現金</p></div>
-        <div className="grid grid-cols-2 gap-3"><Value label="HY全体 OAS" series={hy} rate daily color="bg-chart-1" /><Value label="CCC以下 OAS" series={ccc} rate daily color="bg-chart-3" /></div>
-        <LineChart series={[hy, ccc]} name="米国HY全体とCCC以下の信用スプレッド観測推移" unit="percent" />
+        {hasCreditSpreads && <>
+          <div className="grid grid-cols-2 gap-3"><Value label="HY全体 OAS" series={hy} rate daily color="bg-chart-1" /><Value label="CCC以下 OAS" series={ccc} rate daily color="bg-chart-3" /></div>
+          <LineChart series={[hy, ccc]} name="米国HY全体とCCC以下の信用スプレッド観測推移" unit="percent" />
+        </>}
+        {hasSloos && sloos && <dl className="border-t pt-2"><CreditValue row={sloos} /></dl>}
       </div>}
       {fx.points.length > 0 && <div className="grid gap-2">
         <div><h3 className="type-heading">USD/JPY</h3><p className="type-meta text-muted-foreground">企業で確認：受取・支払通貨、価格転嫁・ヘッジ。円換算の見返りは別に比べる</p></div>

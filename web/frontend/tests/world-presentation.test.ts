@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import type { WorldTicObservation, WorldView } from '../src/api/types'
+import type { WorldFxFrame, WorldTicObservation, WorldView } from '../src/api/types'
+import { WorldFxPanel } from '../src/components/WorldFxPanel'
 import { WorldCapitalCard, WorldCountryDetail, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
 import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
@@ -74,6 +75,52 @@ const ignore = () => {}
 const rendered = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TooltipProvider, null, node)))
 
 describe('world observation presentation', () => {
+  it('uses the selected native same-day JPY reference, exact earlier months and no unsupported-currency replacement', () => {
+    // Synthetic reference rows only; all original currency coordinates retained.
+    const scope = {
+      AED: ['AE'], AUD: ['AU'], BRL: ['BR'], CAD: ['CA'], CHF: ['CH'], CNY: ['CN'],
+      EUR: ['DE', 'EA', 'FR', 'IE', 'IT', 'NL'], GBP: ['GB'], HKD: ['HK'], IDR: ['ID'], INR: ['IN'],
+      KRW: ['KR'], MXN: ['MX'], MYR: ['MY'], PHP: ['PH'], SAR: ['SA'], SGD: ['SG'],
+      THB: ['TH'], TWD: ['TW'], USD: ['US'], VND: ['VN'], ZAR: ['ZA'],
+    }
+    const frame = (observed_at: string, yen: number, foreign: Record<string, number>): WorldFxFrame => ({
+      source_id: 'ecb-fx', source_url: 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip', observed_at,
+      received_at: '2030-12-03T00:00:00Z', checked_at: null, adopted_payload_sha256: receipt.body_sha256, jpy_per_eur: yen,
+      quotes: Object.entries(scope).map(([currency, area_ids]) => {
+        const rate = currency === 'EUR' ? 1 : foreign[currency] ?? null
+        return { currency, area_ids, currency_per_eur: rate, jpy_per_currency: rate === null ? null : yen / rate }
+      }),
+    })
+    const earlier = frame('2029-12-31', 100, { INR: 100, IDR: 10000, USD: 1 })
+    const third = frame('2030-09-30', 110, { INR: 100, IDR: 10000, USD: 1 })
+    const newest = frame('2030-12-02', 120, { INR: 100, IDR: 12000, USD: 1 })
+    const witness = { ...view, fx: [earlier, third, newest] }
+    const panel = (id: string, source = witness) => rendered(createElement(WorldFxPanel, { view: source, areaId: id }))
+    const india = panel('IN')
+    expect(india).toContain('参考レート · ')
+    expect(india).toContain('INR（1通貨単位）')
+    expect(india).toContain('2030-12-02')
+    expect(india).toContain('2030-09-30')
+    expect(india).toContain('2029-12-31')
+    expect(india).toContain('+9.<span class="numeric-fraction">1</span>%')
+    expect(india).toContain('+20.<span class="numeric-fraction">0</span>%')
+    expect(panel('ID')).toContain('IDR（1通貨単位）')
+    expect(panel('ID')).toContain('0.<span class="numeric-fraction">0100</span>')
+    expect(panel('AE')).toContain('AED（1通貨単位）')
+    expect(panel('AE')).toContain('未観測')
+    expect(panel('DE')).toContain('EUR（1通貨単位）')
+    expect(panel('EA')).toContain('EUR（1通貨単位）')
+    expect(panel('JP')).toContain('円は比較基準です。')
+    expect(panel('JP')).not.toContain('JPY（1通貨単位）')
+    const gap = { ...witness, fx: [earlier, frame('2030-08-30', 102, { INR: 100 }), newest] }
+    expect(panel('IN',gap)).toContain('未比較')
+    expect(panel('IN',gap)).not.toContain('2030-08-30')
+    const old = rendered(createElement(WorldContent, { view, area: 'IN', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
+    expect(old).not.toContain('為替（円換算）')
+    const full = rendered(createElement(WorldContent, { view: witness, area: 'IN', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
+    expect(full).toContain('為替（円換算）')
+    expect(full).toContain('/strategy?area=IN')
+  })
   it('maps every country to actual Natural Earth geometry or the source tiny-area point and keeps EA separate', () => {
     const geometry = [...Object.keys(WORLD_COUNTRY_PATHS), ...Object.keys(WORLD_SMALL_AREAS)]
     expect(geometry.sort()).toEqual(areas.filter(row => row.kind === 'country').map(row => row.area_id).sort())
