@@ -8,7 +8,7 @@ from datetime import date
 from hashlib import sha256
 from typing import Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from baibai_engine.machine_analysis.observations.world_economy.contracts import (
     Digest,
@@ -17,6 +17,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldObservation,
     WorldPolicyEvent,
     WorldReceipt,
+    WorldTradeObservation,
     previous_quarter,
     quarter_start,
 )
@@ -57,6 +58,8 @@ class WorldContent(BaseModel):
     macro: tuple[WorldObservation, ...]
     capital: tuple[WorldCapitalFlow, ...]
     policies: tuple[WorldPolicyEvent, ...]
+    # An unobserved trade panel is absent, not an empty claim about transactions.
+    trade: tuple[WorldTradeObservation, ...] = Field(default=(), exclude_if=lambda rows: not rows)
     market_observation: MarketObservation | None
 
     def content_sha256(self) -> str:
@@ -68,8 +71,8 @@ class WorldContent(BaseModel):
         )
         # A new receipt of identical bytes is a freshness confirmation, not
         # new economic content. Keep the actual clock in the transmitted view.
-        for group in ("macro", "capital", "policies"):
-            for row in content[group]:
+        for group in ("macro", "capital", "policies", "trade"):
+            for row in content.get(group, ()):
                 if row["receipt"] is not None:
                     row["receipt"].pop("received_at")
         if self.market_observation is not None:
@@ -83,6 +86,7 @@ class WorldContent(BaseModel):
             *(row.receipt for row in self.macro if row.receipt is not None),
             *(row.receipt for row in self.capital),
             *(row.receipt for row in self.policies),
+            *(row.receipt for row in self.trade),
         )
 
     @model_validator(mode="after")
@@ -99,6 +103,20 @@ class WorldContent(BaseModel):
                 raise ValueError(
                     "world observation scope contains duplicate or unknown coordinates"
                 )
+        trade_keys = {
+            (
+                row.reporter_area_id,
+                row.partner_code,
+                row.direction,
+                row.commodity_id,
+                row.period_start,
+            )
+            for row in self.trade
+        }
+        if len(trade_keys) != len(self.trade) or any(
+            row.reporter_area_id not in allowed for row in self.trade
+        ):
+            raise ValueError("world trade scope contains duplicate or unknown coordinates")
         return self
 
 
@@ -120,6 +138,9 @@ class WorldView(WorldContent):
             any(row.period_end > self.as_of for row in self.macro)
             or any(row.period_end > self.as_of for row in self.capital)
             or any(event.published_on > self.as_of for event in self.policies)
+            or any(
+                row.period_end > self.as_of or row.published_on > self.as_of for row in self.trade
+            )
         ):
             raise ValueError("world view includes an observation after its period cutoff")
         if self.common_quarter != default_quarter(self.macro, as_of=self.as_of):

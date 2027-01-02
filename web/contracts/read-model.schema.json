@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 36,
+  "schemaVersion": 37,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -3744,6 +3744,186 @@
       "title": "WorldReceipt",
       "type": "object"
     },
+    "WorldTradeObservation": {
+      "additionalProperties": false,
+      "description": "One official monthly principal-commodity trade observation, not company sales.",
+      "properties": {
+        "reporter_area_id": {
+          "const": "JP",
+          "title": "Reporter Area Id",
+          "type": "string"
+        },
+        "partner_code": {
+          "enum": [
+            "WORLD",
+            "US",
+            "CN",
+            "KR",
+            "EU",
+            "ASIA",
+            "ASEAN",
+            "MIDDLE_EAST"
+          ],
+          "title": "Partner Code",
+          "type": "string"
+        },
+        "partner_label": {
+          "minLength": 1,
+          "title": "Partner Label",
+          "type": "string"
+        },
+        "partner_kind": {
+          "enum": [
+            "country",
+            "aggregate"
+          ],
+          "title": "Partner Kind",
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "export",
+            "import"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "commodity_id": {
+          "minLength": 1,
+          "title": "Commodity Id",
+          "type": "string"
+        },
+        "commodity_label": {
+          "minLength": 1,
+          "title": "Commodity Label",
+          "type": "string"
+        },
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "published_on": {
+          "format": "date",
+          "title": "Published On",
+          "type": "string"
+        },
+        "edition_status": {
+          "enum": [
+            "detailed",
+            "provisional",
+            "fixed",
+            "revised"
+          ],
+          "title": "Edition Status",
+          "type": "string"
+        },
+        "value_basis": {
+          "enum": [
+            "FOB",
+            "CIF"
+          ],
+          "title": "Value Basis",
+          "type": "string"
+        },
+        "value_million_jpy": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value Million Jpy"
+        },
+        "quantity": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Quantity"
+        },
+        "quantity_unit": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Quantity Unit"
+        },
+        "value_yoy_percent": {
+          "anyOf": [
+            {
+              "minimum": -100,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value Yoy Percent"
+        },
+        "quantity_yoy_percent": {
+          "anyOf": [
+            {
+              "minimum": -100,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Quantity Yoy Percent"
+        },
+        "definition": {
+          "minLength": 1,
+          "title": "Definition",
+          "type": "string"
+        },
+        "receipt": {
+          "$ref": "#/$defs/WorldReceipt"
+        }
+      },
+      "required": [
+        "reporter_area_id",
+        "partner_code",
+        "partner_label",
+        "partner_kind",
+        "direction",
+        "commodity_id",
+        "commodity_label",
+        "period_start",
+        "period_end",
+        "published_on",
+        "edition_status",
+        "value_basis",
+        "value_million_jpy",
+        "quantity",
+        "quantity_unit",
+        "value_yoy_percent",
+        "quantity_yoy_percent",
+        "definition",
+        "receipt"
+      ],
+      "title": "WorldTradeObservation",
+      "type": "object"
+    },
     "WorldView": {
       "additionalProperties": false,
       "properties": {
@@ -3796,6 +3976,14 @@
             "$ref": "#/$defs/WorldPolicyEvent"
           },
           "title": "Policies",
+          "type": "array"
+        },
+        "trade": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/WorldTradeObservation"
+          },
+          "title": "Trade",
           "type": "array"
         },
         "market_observation": {

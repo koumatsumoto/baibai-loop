@@ -19,6 +19,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldPolicyEvent,
     WorldPolicyFact,
     WorldReceipt,
+    WorldTradeObservation,
 )
 from baibai_engine.opportunities.model import OpportunityAssessment
 from baibai_engine.storage.objects.r2 import LakePublishError
@@ -43,7 +44,7 @@ DOCUMENT = SourceDocument(
 )
 
 
-def project(path, *, as_of, known_at, published_at, growth=1.0, complete=True):
+def project(path, *, as_of, known_at, published_at, growth=1.0, complete=True, trade=()):
     [(family, document)] = list(read_world_documents(path, as_of=as_of, known_at=known_at))
     assert family == "macro"
     assert document == DOCUMENT
@@ -126,6 +127,7 @@ def project(path, *, as_of, known_at, published_at, growth=1.0, complete=True):
         capital=capital,
         policies=policies,
         market_observation=None,
+        trade=trade,
     )
 
 
@@ -191,6 +193,104 @@ def test_independent_world_publish_and_noop_keep_exact_previous_receipts(stores,
     direct = read_current(serving, clock=lambda: later)
     assert direct.serving == changed.serving
     assert direct.receipt.checked_canonical is None
+
+
+def test_trade_extension_is_one_existing_view_publication_and_real_assessment_source(
+    stores, tmp_path, capsys
+):
+    private, serving, _, _ = stores
+    before = publish(stores, tmp_path)
+    assert b'"trade"' not in before.serving.payload
+    observation = WorldTradeObservation(
+        reporter_area_id="JP",
+        partner_code="US",
+        partner_label="U.S.A.",
+        partner_kind="country",
+        direction="export",
+        commodity_id="passenger_cars",
+        commodity_label="Passenger cars",
+        period_start=date(2026, 11, 1),
+        period_end=date(2026, 11, 30),
+        published_on=date(2026, 12, 25),
+        edition_status="detailed",
+        value_basis="FOB",
+        value_million_jpy=100,
+        quantity=20,
+        quantity_unit="NO",
+        value_yoy_percent=1.5,
+        quantity_yoy_percent=None,
+        definition="synthetic official source",
+        receipt=WorldReceipt.from_document(
+            SourceDocument(
+                source_id="world_jp_customs_trade",
+                request_key="2026-11-30",
+                source_url="https://example.org/trade",
+                content_type="text/xml",
+                fetched_at=KNOWN,
+                payload=b"synthetic separate trade source",
+                metadata={},
+            )
+        ),
+    )
+
+    missing = WorldTradeObservation.model_validate(
+        observation.model_dump(mode="python")
+        | {
+            "commodity_id": "missing",
+            "value_million_jpy": None,
+            "quantity": None,
+            "quantity_unit": None,
+            "value_yoy_percent": None,
+            "quantity_yoy_percent": None,
+        }
+    )
+
+    def with_trade(path, **kwargs):
+        return project(path, **kwargs, trade=[observation, missing])
+
+    expanded = publish(stores, tmp_path, with_trade)
+    assert expanded.receipt.bind(expanded.serving.payload).trade == (missing, observation)
+    assert expanded.receipt.generation != before.receipt.generation
+    item = world_assessment_input(
+        expanded.serving.payload, expanded.receipt, as_of=AS_OF, known_at=KNOWN
+    )
+    assert item.series_ids == ("world_jp_customs_trade", SOURCE)
+    view_path = tmp_path / "trade-view.json"
+    receipt_path = tmp_path / "trade-receipt.json"
+    view_path.write_bytes(expanded.serving.payload)
+    receipt_path.write_text(expanded.receipt.model_dump_json())
+    args = [
+        "world-input",
+        "--view",
+        str(view_path),
+        "--receipt",
+        str(receipt_path),
+        "--asof",
+        AS_OF.isoformat(),
+        "--known-at",
+        KNOWN.isoformat(),
+    ]
+    selection = ["--trade", "JP", "US", "export", "passenger_cars", "2026-11-01"]
+    assert assessment_cli([*args, *selection]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["input"]["series_ids"] == ["world_jp_customs_trade"]
+    [selected] = result["selections"]
+    assert selected["kind"] == "trade"
+    assert selected["observation"] == observation.model_dump(mode="json")
+    assert "日本 米国向け輸出・Passenger cars" in selected["evidence"]["label"]
+    assert selected["evidence"]["public_url"] == observation.receipt.source_url
+    for invalid in (
+        ["--trade", "JP", "US", "export", "missing", "2026-11-01"],
+        ["--trade", "JP", "US", "export", "passenger_cars", "2026-12-01"],
+        selection * 2,
+    ):
+        assert assessment_cli([*args, *invalid]) == 1
+        failure = capsys.readouterr()
+        assert "unavailable" in failure.err or "duplicate" in failure.err
+        assert not failure.out
+    assert publish(stores, tmp_path, with_trade).serving == expanded.serving
+    assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]
+    assert private.put_keys == []
 
 
 def test_world_invalid_sources_and_guard_leave_last_good_untouched(stores, tmp_path):

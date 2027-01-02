@@ -41,6 +41,7 @@ from baibai_engine.data_collection.providers.oecd_bop import OecdBopSource
 from baibai_engine.data_collection.providers.spglobal.pmi import SpGlobalPmiSource
 from baibai_engine.data_collection.providers.tsr.bankruptcies import TsrBankruptciesSource
 from baibai_engine.data_collection.providers.university_of_michigan.sentiment import UmichScaSource
+from baibai_engine.data_collection.providers.world_jp_customs_trade import WorldJpCustomsTradeSource
 from baibai_engine.data_collection.providers.world_macro import WorldMacroSource
 from baibai_engine.data_collection.providers.world_policy_official import WorldPolicyOfficialSource
 from baibai_engine.data_collection.providers.yahoo import YahooChartSource
@@ -80,6 +81,7 @@ DOCUMENT_END_PROVIDERS = (
     WorldMacroSource,
     OecdBopSource,
     WorldPolicyOfficialSource,
+    WorldJpCustomsTradeSource,
 )
 DOCUMENT_NO_RANGE_PROVIDERS = (MatsuiMarginSource, TsrBankruptciesSource)
 DOCUMENT_STREAM_END_PROVIDERS = (CicInstallmentSource, MhlwLaborEconomySource)

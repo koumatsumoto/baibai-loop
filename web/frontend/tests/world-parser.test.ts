@@ -43,6 +43,33 @@ describe('world fixed read model', () => {
     expect(model.policies[0]?.status).toBe('announced')
   })
 
+  it('accepts the previous no-trade body and checks actual monthly trade dimensions separately', () => {
+    expect(parseWorldView(world).trade).toBeUndefined()
+    const trade = {
+      reporter_area_id: 'JP', partner_code: 'EU', partner_label: 'EU', partner_kind: 'aggregate',
+      direction: 'export', commodity_id: 'passenger_cars', commodity_label: 'Passenger cars',
+      period_start: '2030-11-01', period_end: '2030-11-30', published_on: '2030-12-25',
+      edition_status: 'detailed', value_basis: 'FOB', value_million_jpy: 123,
+      quantity: 0, quantity_unit: 'NO', value_yoy_percent: 5.5, quantity_yoy_percent: null,
+      definition: 'Synthetic reported nominal million JPY', receipt,
+    } satisfies NonNullable<WorldView['trade']>[number]
+    const additional = { ...world, trade: [trade] }
+    expect(parseWorldView(additional).trade).toEqual([trade])
+    expect(parseWorldView(additional).trade?.[0]?.quantity).toBe(0)
+    for (const invalid of [
+      { ...trade, reporter_area_id: 'US' }, { ...trade, partner_code: 'EA' }, { ...trade, partner_kind: 'country' },
+      { ...trade, value_million_jpy: null }, { ...trade, quantity: null, quantity_yoy_percent: 1 },
+      { ...trade, value_yoy_percent: -101 },
+      { ...trade, value_basis: 'CIF' }, { ...trade, quantity_unit: null },
+      { ...trade, value_million_jpy: -1 }, { ...trade, quantity: 0.5 },
+      { ...trade, period_end: '2030-11-29' }, { ...trade, published_on: '2031-01-01' },
+      { ...trade, receipt: { ...receipt, received_at: '2031-01-01T00:00:00Z' } },
+    ]) {
+      expect(() => parseWorldView({ ...world, trade: [invalid] })).toThrow(TypeError)
+    }
+    expect(() => parseWorldView({ ...world, trade: [trade, trade] })).toThrow(TypeError)
+  })
+
   it('rejects invalid source links/clock, fake missing figures and mixed periods', () => {
     const first = world.macro[0]!
     const rest = world.macro.slice(1)

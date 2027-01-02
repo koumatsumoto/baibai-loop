@@ -52,6 +52,13 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument(
         "--policy", action="append", nargs=2, default=[], metavar=("EVENT_ID", "FACT_LABEL")
     )
+    world.add_argument(
+        "--trade",
+        action="append",
+        nargs=5,
+        default=[],
+        metavar=("REPORTER", "PARTNER", "DIRECTION", "COMMODITY", "START"),
+    )
     return parser
 
 
@@ -99,7 +106,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 json.loads(fixed_body(args.receipt), object_pairs_hook=unique_json_object)
             )
             body = fixed_body(args.view)
-            if args.macro or args.capital or args.policy:
+            if args.macro or args.capital or args.policy or args.trade:
                 result = world_research_input(
                     body,
                     receipt,
@@ -110,6 +117,10 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                         (area, category, start) for area, category, start in args.capital
                     ),
                     policy=tuple((event_id, label) for event_id, label in args.policy),
+                    trade=tuple(
+                        (reporter, partner, direction, commodity, start)
+                        for reporter, partner, direction, commodity, start in args.trade
+                    ),
                 )
             else:
                 result = world_assessment_input(

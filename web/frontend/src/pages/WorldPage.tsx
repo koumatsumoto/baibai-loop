@@ -9,7 +9,8 @@ import type { WorldView } from '../api/types'
 import { LoadingIndicator } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
 import { Button } from '../components/ui/button'
-import { WorldMapCard, WorldCountryDetail, WorldCapitalCard, WorldPolicyCard } from '../components/WorldEconomyCards'
+import { WorldMapCard, WorldCountryDetail, WorldCapitalCard, WorldPolicyCard, WorldMarketObservations } from '../components/WorldEconomyCards'
+import { WorldTradeCard } from '../components/WorldTradeCard'
 import type { GrowthMetric } from '../lib/world-presentation'
 import { STRATEGY_PATH } from '../lib/nav'
 
@@ -27,6 +28,8 @@ export function WorldContent({ view, area, metric, selectArea, selectMetric }: {
   return <>
     <WorldMapCard view={view} area={selected} metric={metric} selectArea={selectArea} selectMetric={selectMetric} />
     <WorldCountryDetail view={view} area={selected} />
+    <WorldTradeCard trade={view.trade} areaId={selected.area_id} />
+    <WorldMarketObservations areaId={selected.area_id} observation={view.market_observation} />
     <WorldCapitalCard view={view} area={selected} />
     <WorldPolicyCard view={view} area={selected} />
     <Link to={STRATEGY_PATH} state={{ pageTop: true }} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">

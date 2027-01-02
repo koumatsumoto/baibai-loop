@@ -719,6 +719,31 @@ export interface WorldReceipt {
   edition?: string | null
 }
 
+/**
+ * One official monthly principal-commodity trade observation, not company sales.
+ */
+export interface WorldTradeObservation {
+  reporter_area_id: 'JP'
+  partner_code: 'WORLD' | 'US' | 'CN' | 'KR' | 'EU' | 'ASIA' | 'ASEAN' | 'MIDDLE_EAST'
+  partner_label: string
+  partner_kind: 'country' | 'aggregate'
+  direction: 'export' | 'import'
+  commodity_id: string
+  commodity_label: string
+  period_start: string
+  period_end: string
+  published_on: string
+  edition_status: 'detailed' | 'provisional' | 'fixed' | 'revised'
+  value_basis: 'FOB' | 'CIF'
+  value_million_jpy: number | null
+  quantity: number | null
+  quantity_unit: string | null
+  value_yoy_percent: number | null
+  quantity_yoy_percent: number | null
+  definition: string
+  receipt: WorldReceipt
+}
+
 export interface WorldView {
   schema_version: 1
   common_quarter: string
@@ -727,6 +752,7 @@ export interface WorldView {
   macro: WorldObservation[]
   capital: WorldCapitalFlow[]
   policies: WorldPolicyEvent[]
+  trade?: WorldTradeObservation[]
   market_observation: MarketObservation | null
   generation: string
   as_of: string

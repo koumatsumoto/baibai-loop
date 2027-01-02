@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldPolicyEvent,
     WorldPolicyFact,
     WorldReceipt,
+    WorldTradeObservation,
     quarter_end,
 )
 from baibai_engine.machine_analysis.observations.world_economy.profile import (
@@ -154,7 +155,9 @@ def _ready(*, receipt=None):
     return macro, capital, policies
 
 
-def _build(macro=(), capital=(), policies=(), *, known_at=KNOWN, published_at=KNOWN, as_of=AS_OF):
+def _build(
+    macro=(), capital=(), policies=(), *, trade=(), known_at=KNOWN, published_at=KNOWN, as_of=AS_OF
+):
     return build_world_view(
         as_of=as_of,
         known_at=known_at,
@@ -163,7 +166,81 @@ def _build(macro=(), capital=(), policies=(), *, known_at=KNOWN, published_at=KN
         capital=capital,
         policies=policies,
         market_observation=None,
+        trade=trade,
     )
+
+
+def _trade(*, receipt=None, **changes):
+    # Synthetic observation, not a claim about the source's real statistics.
+    values = dict(
+        reporter_area_id="JP",
+        partner_code="EU",
+        partner_label="EU",
+        partner_kind="aggregate",
+        direction="export",
+        commodity_id="passenger_cars",
+        commodity_label="Passenger cars",
+        period_start=date(2026, 11, 1),
+        period_end=date(2026, 11, 30),
+        published_on=date(2026, 12, 25),
+        edition_status="detailed",
+        value_basis="FOB",
+        value_million_jpy=123,
+        quantity=40,
+        quantity_unit="NO",
+        value_yoy_percent=5.5,
+        quantity_yoy_percent=None,
+        definition="Reported principal commodity, nominal million JPY, not company sales.",
+        receipt=receipt or _receipt(source_id="world_jp_customs_trade"),
+    )
+    return WorldTradeObservation.model_validate(values | changes)
+
+
+def test_optional_trade_does_not_replace_prior_wire_or_interpret_unobserved_as_zero():
+    original = _build(*_ready())
+    empty = _build(*_ready(), trade=())
+    assert world_view_bytes(original) == world_view_bytes(empty)
+    assert b'"trade"' not in world_view_bytes(empty)
+    assert decode_world_view(world_view_bytes(original)) == original
+    row = _trade()
+    expanded = _build(*_ready(), trade=[row])
+    assert expanded.trade == (row,)
+    assert expanded.generation != original.generation
+    assert expanded.model_dump(exclude={"trade", "generation"}) == original.model_dump(
+        exclude={"trade", "generation"}
+    )
+    assert decode_world_view(world_view_bytes(expanded)) == expanded
+    assert row.receipt in expanded.receipts()
+    assert expanded.trade[0].partner_code == "EU"  # Not the euro area.
+    assert expanded.trade[0].quantity_yoy_percent is None
+    assert _build(trade=[_trade(quantity=0, value_million_jpy=0)]).trade[0].quantity == 0
+    with pytest.raises(ValidationError, match="trade scope"):
+        _build(trade=[row, row])
+    with pytest.raises(ValidationError, match="period cutoff"):
+        _build(trade=[row], as_of=date(2026, 12, 24))
+    with pytest.raises(ValidationError, match="precedes a retained"):
+        _build(trade=[_trade(receipt=_receipt(time=KNOWN + timedelta(hours=1)))])
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"reporter_area_id": "US"},
+        {"partner_code": "EA"},
+        {"value_million_jpy": None, "value_yoy_percent": 1},
+        {"quantity": None, "quantity_yoy_percent": 1},
+        {"value_yoy_percent": -101},
+        {"partner_code": "EU", "partner_kind": "country"},
+        {"value_basis": "CIF"},
+        {"quantity_unit": None},
+        {"value_million_jpy": -1},
+        {"period_end": date(2026, 11, 29)},
+        {"published_on": date(2026, 11, 29)},
+    ],
+)
+def test_trade_source_dimensions_are_not_interchangeable(changes):
+    with pytest.raises(ValidationError):
+        _trade(**changes)
 
 
 def test_complete_pilot_uses_separate_quarters_and_exact_wire():

@@ -1,0 +1,357 @@
+"""Bounded Japan Customs monthly principal-commodity press releases.
+
+The source's press-release categories are not HS tariff classifications.
+Only the approved partner and commodity coordinates are interpreted.
+"""
+
+from __future__ import annotations
+
+import calendar
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import TYPE_CHECKING, Literal
+
+from defusedxml import ElementTree as ET  # type: ignore[import-untyped]
+from defusedxml.common import DefusedXmlException  # type: ignore[import-untyped]
+
+from baibai_engine.data_collection.providers.html import Node, parse_html
+
+if TYPE_CHECKING:
+    from xml.etree.ElementTree import Element  # nosec B405 -- type only
+
+SOURCE_ID = "world_jp_customs_trade"
+INDEX_URL = "https://www.customs.go.jp/toukei/shinbun/happyou_e.htm"
+TERMS_URL = "https://www.customs.go.jp/copyright_e.htm"
+_BASE_URL = "https://www.customs.go.jp/toukei/shinbun/"
+SERIES_ID = "monthly-principal-commodity"
+_MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+_SHORT_MONTHS = {month[:3]: i for i, month in enumerate(_MONTHS, 1)}
+
+TradeDirection = Literal["export", "import"]
+TradeEdition = Literal["detailed", "provisional", "fixed", "revised"]
+TradePartner = Literal["WORLD", "US", "CN", "KR", "EU", "ASIA", "ASEAN", "MIDDLE_EAST"]
+
+# These labels and release descriptions are explicit in the official English
+# index and press-release originals; unknown editions fail closed.
+_EDITIONS: dict[str, tuple[str, TradeEdition, TradeEdition]] = {
+    "Prov.": ("Provisional", "provisional", "provisional"),
+    "D&P": (
+        "Exports:Detailed Data;Imports:Provisional(HS-code Basis)",
+        "detailed",
+        "provisional",
+    ),
+    "Detailed": ("Detailed Data", "detailed", "detailed"),
+    "Fixed": ("Fixed Annual", "fixed", "fixed"),
+}
+PARTNERS: dict[TradePartner, str] = {
+    "WORLD": "WORLD",
+    "US": "USA",
+    "CN": "CHINA",
+    "KR": "R KOREA",
+    "EU": "EU",
+    "ASIA": "ASIA",
+    "ASEAN": "ASEAN",
+    "MIDDLE_EAST": "MIDDLE EAST",
+}
+# Each quantity unit is independently stated in the native table. Some
+# principal commodities (e.g. vehicle parts) have no quantity in a given table.
+EXPORT_COMMODITIES = {
+    "Grand Total": ("total", None),
+    "MOTOR VEHICLES": ("motor_vehicles", "NO"),
+    "(CAR)": ("passenger_cars", "NO"),
+    "PARTS OF MOTOR VEHICLES": ("motor_vehicle_parts", "MT"),
+    "SEMICON MACHINERY ETC": ("semiconductor_machinery", "MT"),
+    "MEDICAL PRODUCTS": ("medical_products", "KG"),
+}
+IMPORT_COMMODITIES = {
+    "Grand Total": ("total", None),
+    "PETROLEUM": ("crude_petroleum", "TKL"),
+    "LNG": ("lng", "TMT"),
+    "LPG": ("lpg", "TMT"),
+    "MEDICAL PRODUCTS": ("medical_products", "KG"),
+}
+DEFINITION = (
+    "Japan Customs (MOF), monthly principal commodities, not seasonally adjusted; "
+    "nominal JPY millions; exports FOB by destination, imports CIF by origin; "
+    "published same-month year-on-year percent; '-' or unreported quantity is null, "
+    "reported zero may be below the display unit; partner aggregates overlap."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MonthlyRelease:
+    period_start: date
+    published_on: date
+    edition_code: str
+    url: str
+
+    @property
+    def period_end(self) -> date:
+        return self.period_start.replace(
+            day=calendar.monthrange(self.period_start.year, self.period_start.month)[1]
+        )
+
+    @property
+    def edition(self) -> str:
+        return f"Japan Customs {self.period_start:%Y-%m} ({self.edition_code})"
+
+
+@dataclass(frozen=True, slots=True)
+class TradeRow:
+    partner_code: TradePartner
+    partner_label: str
+    direction: TradeDirection
+    commodity_id: str
+    commodity_label: str
+    edition_status: TradeEdition
+    value_million_jpy: int | None
+    quantity: int | None
+    quantity_unit: str | None
+    value_yoy_percent: float | None
+    quantity_yoy_percent: float | None
+    definition: str
+
+
+def _month_number(raw: str) -> int:
+    month = _SHORT_MONTHS.get(raw)
+    if month is None:
+        raise ValueError("Japan Customs month name differs")
+    return month
+
+
+def _month_text(first: date) -> str:
+    return f"{_MONTHS[first.month - 1]} {first.year}"
+
+
+def _published_text(day: date) -> str:
+    return f"{_MONTHS[day.month - 1]} {day.day}, {day.year}"
+
+
+def _children(node: Node, tag: str) -> list[Node]:
+    return [child for child in node.children if isinstance(child, Node) and child.tag == tag]
+
+
+def _validate_release(release: MonthlyRelease) -> None:
+    first = release.period_start
+    if (
+        first.day != 1
+        or release.published_on < release.period_end
+        or release.edition_code not in _EDITIONS
+        or not re.fullmatch(
+            rf"{re.escape(_BASE_URL)}trade-st_e/{first.year}/{first:%Y%m}[0-9]e\.xml",
+            release.url,
+        )
+    ):
+        raise ValueError("unsupported or inconsistent Japan Customs monthly release")
+
+
+def select_monthly_release(index: bytes, *, end: date) -> MonthlyRelease:
+    """Select the latest completed month in the official monthly index.
+
+    The live index describes current editions only; it is not a historical
+    vintage archive. Never fall back to an older month because a newer eligible
+    row has an unsupported edition or a missing XML link.
+    """
+    tables = [
+        node
+        for node in parse_html(index.decode("utf-8-sig")).walk()
+        if node.tag == "table"
+        and any(
+            child.text().strip() == "１．Monthly and Yearly" for child in _children(node, "caption")
+        )
+    ]
+    if len(tables) != 1:
+        raise ValueError("Japan Customs monthly press index differs")
+    candidates: dict[date, tuple[date, str, list[Node]]] = {}
+    for row in tables[0].walk():
+        if row.tag != "tr":
+            continue
+        cells = _children(row, "td")
+        if not cells:
+            continue
+        period = re.fullmatch(r"([A-Z][a-z]{2})\.(\d{4})", cells[0].text().strip())
+        if period is None:
+            continue  # Annual/half-year rows are not monthly observations.
+        first = date(int(period[2]), _month_number(period[1]), 1)
+        if first.replace(day=calendar.monthrange(first.year, first.month)[1]) > end:
+            continue
+        if len(cells) < 2:
+            raise ValueError("Japan Customs monthly release row lacks an update date")
+        updated = re.fullmatch(
+            r"([A-Z][a-z]{2})\.(\d{1,2})\.(\d{4})\(([^)]+)\)",
+            cells[1].text().strip(),
+        )
+        if updated is None:
+            raise ValueError("Japan Customs monthly update date differs")
+        published = date(int(updated[3]), _month_number(updated[1]), int(updated[2]))
+        if published > end:
+            continue
+        if first in candidates:
+            raise ValueError("duplicate Japan Customs monthly release")
+        candidates[first] = (published, updated[4], cells)
+    if not candidates:
+        raise ValueError("no eligible Japan Customs monthly release")
+    first = max(candidates)
+    published, edition_code, cells = candidates[first]
+    links = [
+        node
+        for cell in cells[2:]
+        for node in cell.walk()
+        if node.tag == "a" and node.text().strip() == "XML"
+    ]
+    if len(links) != 1 or links[0].attrs.get("title") != f"{first:%Y.%m}":
+        raise ValueError("latest Japan Customs monthly release has no unique XML link")
+    href = links[0].attrs.get("href", "")
+    if not href.startswith("./"):
+        raise ValueError("Japan Customs XML URL differs")
+    release = MonthlyRelease(first, published, edition_code, _BASE_URL + href[2:])
+    _validate_release(release)
+    return release
+
+
+def _field(node: Element, tag: str) -> str:
+    members = node.findall(tag)
+    if len(members) != 1:
+        raise ValueError(f"Japan Customs original lacks a unique {tag} field")
+    return (members[0].text or "").strip()
+
+
+def _integer(raw: str) -> int | None:
+    if raw in ("", "-"):
+        return None
+    if not re.fullmatch(r"(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)", raw, re.ASCII):
+        raise ValueError("invalid Japan Customs reported amount or quantity")
+    return int(raw.replace(",", ""))
+
+
+def _percent(raw: str) -> float | None:
+    # ZENZO denotes a previously zero denominator; '*' denotes a multiplier
+    # rather than an ordinary percent. Neither is a numeric percent.
+    if raw in ("", "-", "ZENZO") or re.fullmatch(r"\*\d+(?:\.\d+)?", raw, re.ASCII):
+        return None
+    if not re.fullmatch(r"-?\d+(?:\.\d+)?", raw, re.ASCII):
+        raise ValueError("invalid Japan Customs year-on-year percent")
+    value = float(raw)
+    if not -100 <= value < float("inf"):
+        raise ValueError("nonfinite or impossible Japan Customs year-on-year percent")
+    return value
+
+
+def _section_title(direction: TradeDirection, label: str) -> str:
+    prefix = "Exports" if direction == "export" else "Imports"
+    geography = "" if label == "WORLD" else " by Area(Country)"
+    return f"{prefix} by Principal Commodity{geography}({label})"
+
+
+def read_trade_rows(body: bytes, *, release: MonthlyRelease) -> tuple[TradeRow, ...]:
+    """Validate source identity and interpret only the approved full monthly tables."""
+    _validate_release(release)
+    try:
+        root = ET.fromstring(body, forbid_dtd=True)
+    except (ET.ParseError, DefusedXmlException) as exc:
+        raise ValueError("invalid Japan Customs XML original") from exc
+    if root.tag != "hodoxml":
+        raise ValueError("Japan Customs XML root differs")
+    headers = root.findall("sogakutsuki")
+    description, export_edition, import_edition = _EDITIONS[release.edition_code]
+    first = release.period_start
+    month = _month_text(first)
+    if (
+        len(headers) != 1
+        or _field(headers[0], "kohyoymd") != _published_text(release.published_on)
+        or _field(headers[0], "taishoymtonen") != month
+        or _field(headers[0], "taishoymzennen") != _month_text(first.replace(year=first.year - 1))
+        or _field(headers[0], "title") != f"Value of Exports and Imports {month} ({description})"
+    ):
+        raise ValueError("Japan Customs original month/date/edition differs from release index")
+    sections: dict[str, Element] = {}
+    for section in root.findall("shuyochiikikunihin"):
+        title = _field(section, "title")
+        if title in sections:
+            raise ValueError("duplicate Japan Customs principal commodity table")
+        sections[title] = section
+    rows: list[TradeRow] = []
+    directions: tuple[TradeDirection, ...] = ("export", "import")
+    for direction in directions:
+        commodities = EXPORT_COMMODITIES if direction == "export" else IMPORT_COMMODITIES
+        edition = export_edition if direction == "export" else import_edition
+        for partner, label in PARTNERS.items():
+            section = sections.get(_section_title(direction, label))
+            if section is None or _field(section, "taishokikan") != month:
+                raise ValueError("Japan Customs selected monthly principal commodity table missing")
+            seen: set[str] = set()
+            for item in section.findall("shuyochiikikunihininfo"):
+                commodity_label = _field(item, "shuyoshohin")
+                if commodity_label not in commodities:
+                    continue
+                if commodity_label in seen:
+                    raise ValueError("duplicate Japan Customs selected principal commodity")
+                seen.add(commodity_label)
+                commodity_id, expected_unit = commodities[commodity_label]
+                unit = _field(item, "tani") or None
+                if unit is not None and unit != expected_unit:
+                    raise ValueError("Japan Customs selected commodity quantity unit differs")
+                quantity = _integer(_field(item, "suryo"))
+                value = _integer(_field(item, "kagaku"))
+                quantity_raw = _field(item, "suryonobiritsu")
+                value_raw = _field(item, "kagakunobiritsu")
+                quantity_yoy, value_yoy = _percent(quantity_raw), _percent(value_raw)
+                if (
+                    (quantity is not None and unit is None)
+                    or (quantity is None and quantity_yoy is not None)
+                    or (value is None and value_yoy is not None)
+                ):
+                    raise ValueError("Japan Customs growth or quantity lacks its native operand")
+                markers = [
+                    f"{name} YoY marker {raw}"
+                    for name, raw in (("quantity", quantity_raw), ("value", value_raw))
+                    if raw == "ZENZO" or raw.startswith("*")
+                ]
+                rows.append(
+                    TradeRow(
+                        partner,
+                        label,
+                        direction,
+                        commodity_id,
+                        commodity_label,
+                        edition,
+                        value,
+                        quantity,
+                        unit,
+                        value_yoy,
+                        quantity_yoy,
+                        DEFINITION + ("; " + "; ".join(markers) if markers else ""),
+                    )
+                )
+            if seen != commodities.keys():
+                raise ValueError("Japan Customs selected principal commodity coverage differs")
+    for direction in directions:
+        totals = headers[0].findall(direction)
+        if len(totals) != 1:
+            raise ValueError("Japan Customs original lacks its monthly total")
+        amount = _integer(_field(totals[0], "sogakutonen"))
+        yoy = _percent(_field(totals[0], "nobiritsu"))
+        total = next(
+            row
+            for row in rows
+            if row.direction == direction
+            and row.partner_code == "WORLD"
+            and row.commodity_id == "total"
+        )
+        if amount is None or (amount, yoy) != (total.value_million_jpy, total.value_yoy_percent):
+            raise ValueError("Japan Customs header and WORLD total differ")
+    return tuple(rows)

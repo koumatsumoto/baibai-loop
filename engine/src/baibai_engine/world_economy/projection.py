@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldObservation,
     WorldPolicyEvent,
     WorldReceipt,
+    WorldTradeObservation,
 )
 from baibai_engine.machine_analysis.observations.world_economy.profile import (
     WORLD_AREAS,
@@ -151,6 +152,7 @@ def build_world_view(
     capital: Sequence[WorldCapitalFlow],
     policies: Sequence[WorldPolicyEvent],
     market_observation: MarketObservation | None,
+    trade: Sequence[WorldTradeObservation] = (),
 ) -> WorldView:
     """Reduce already verified facts, without fetching or adopting a new source."""
     observed_macro = _recent_macro(macro)
@@ -161,6 +163,18 @@ def build_world_view(
         areas=WORLD_AREAS,
         macro=observed_macro,
         capital=observed_capital,
+        trade=tuple(
+            sorted(
+                trade,
+                key=lambda row: (
+                    row.reporter_area_id,
+                    row.partner_code,
+                    row.direction,
+                    row.commodity_id,
+                    row.period_start,
+                ),
+            )
+        ),
         policies=tuple(
             sorted(policies, key=lambda event: (event.published_on, event.event_id), reverse=True)
         ),
@@ -186,10 +200,12 @@ def prepare_world_view(
     from baibai_engine.machine_analysis.observations.world_economy.policy import (
         parse_policy_document,
     )
+    from baibai_engine.machine_analysis.observations.world_economy.trade import parse_trade_document
 
     macro: list[WorldObservation] = []
     capital: list[WorldCapitalFlow] = []
     policies: list[WorldPolicyEvent] = []
+    trade: list[WorldTradeObservation] = []
     for family, document in read_world_documents(path, as_of=as_of, known_at=known_at):
         digest = sha256(document.payload).hexdigest()
         if family == "macro":
@@ -202,6 +218,11 @@ def prepare_world_view(
                 verify_world_receipt(document, digest, flow.receipt)
                 if flow.period_end <= as_of:
                     capital.append(flow)
+        elif family == "trade":
+            for row in parse_trade_document(document):
+                verify_world_receipt(document, digest, row.receipt)
+                if row.period_end <= as_of and row.published_on <= as_of:
+                    trade.append(row)
         else:
             for event in parse_policy_document(document):
                 verify_world_receipt(document, digest, event.receipt)
@@ -215,4 +236,5 @@ def prepare_world_view(
         capital=capital,
         policies=policies,
         market_observation=read_market_observation(path, as_of=as_of),
+        trade=trade,
     )
