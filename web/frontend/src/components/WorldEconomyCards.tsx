@@ -170,10 +170,10 @@ export function WorldMarketObservations({ areaId, observation }: { areaId: strin
 }
 
 function historyNote(row: Observation | undefined) {
-  const gdpSource = row?.receipt?.source_id
-  const provisionalGdp = (gdpSource === 'world_oecd_g20_gdp' || gdpSource === 'world_oecd_extra_gdp')
+  const sourceId = row?.receipt?.source_id
+  const provisionalDirect = (sourceId === 'world_oecd_g20_gdp' || sourceId === 'world_oecd_extra_gdp' || sourceId === 'world_bis_headline_cpi')
     && row?.definition.includes('source observation status P')
-  if (knownValue(row) !== null && (provisionalProduction(row) || provisionalTradeVolume(row) || provisionalGdp)) return '暫定値を含む'
+  if (knownValue(row) !== null && (provisionalProduction(row) || provisionalTradeVolume(row) || provisionalDirect)) return '暫定値を含む'
   if (row?.receipt?.source_id === 'world_oecd_g20_trade_volume' && row.status === 'missing'
     && row.definition.includes('source-estimated value excluded')) return '推計値のため比較なし'
   return householdConsumptionNote(row) ?? retailObservationNote(row)
@@ -216,7 +216,7 @@ export function WorldHistoryView({ view, areaId, metric, selectMetric }: {
       <figure className="grid min-w-0 gap-2">
         <figcaption className="flex flex-wrap justify-between gap-x-2 type-meta text-muted-foreground">
           <span>{period(points[0]!.period)}〜{period(points.at(-1)!.period)}{trend.anchor?.receipt && ' · 同一受領版'}
-            {areaId === 'EA' && <> · {trend.quarterly ? 'EA21' : 'EA20'}</>}</span>
+            {areaId === 'EA' && <> · {metric === 'headline_cpi_yoy' ? 'EA（BIS集計）' : trend.quarterly ? 'EA21' : 'EA20'}</>}</span>
           <span>観測 {trend.count}/{points.length}{trend.quarterly ? '期' : 'か月'}</span>
         </figcaption>
         {points.at(-1)?.row && <div className="flex flex-wrap items-baseline justify-between gap-2">

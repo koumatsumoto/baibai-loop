@@ -473,6 +473,39 @@ describe('world observation presentation', () => {
     expect(html('world_oecd_g20_gdp')).toContain('○ 暫定値を含む')
     expect(html('synthetic')).not.toContain('暫定値を含む')
   })
+  it('shows the retained monthly headline CPI trend without filling gaps or inferring euro-area membership', () => {
+    // Synthetic source-shaped rows; actual CPI coordinates and original receipts are preserved.
+    const cpiReceipt = { ...receipt, source_id: 'world_bis_headline_cpi', edition: 'BIS:WS_LONG_CPI(1.0)' }
+    const point = (area: string, start: string, end: string, value: number | null, status = 'A'): Observation => ({
+      ...observation(area, 'headline_cpi_yoy', value, start, end), frequency: 'monthly', receipt: cpiReceipt,
+      definition: 'BIS consumer prices, year-on-year change; source observation status ' + status,
+    })
+    const macro = [
+      ...view.macro, point('US', '2030-08-01', '2030-08-31', 3.1),
+      point('US', '2030-09-01', '2030-09-30', 3.7), point('US', '2030-10-01', '2030-10-31', null, 'M'),
+      point('US', '2030-11-01', '2030-11-30', 3.6),
+      point('EA', '2030-10-01', '2030-10-31', 4), point('EA', '2030-11-01', '2030-11-30', 3.7, 'P'),
+    ]
+    const data = parseWorldView({ ...view, macro })
+    const chart = (areaId: string, metric: 'headline_cpi_yoy' | 'real_gdp_qoq' = 'headline_cpi_yoy') =>
+      rendered(createElement(WorldHistoryView, { view: data, areaId, metric, selectMetric: ignore }))
+    expect(chart('JP', 'real_gdp_qoq')).toContain('<option value="headline_cpi_yoy">物価・前年同月比</option>')
+    const us = chart('US')
+    expect(macroHistory(data, 'US', 'headline_cpi_yoy')?.points.map(row => row.value)).toEqual([3.1, 3.7, null, 3.6])
+    expect(us).toContain('2030/08〜2030/11 · 同一受領版')
+    expect(us).toContain('観測 3/4か月')
+    expect(us).toMatch(/2030\/10<\/th><td[^>]*><span[^>]*>未確認/)
+    const path = us.match(/<path d="([^"]+)" class="stroke-chart-1 fill-none"/)?.[1] ?? ''
+    expect(path.match(/M/g)).toHaveLength(2)
+    expect(path.match(/L/g)).toHaveLength(1)
+    expect(us).toContain('BIS:WS_LONG_CPI(1.0)')
+    const ea = chart('EA')
+    expect(ea).toContain('同一受領版 · EA（BIS集計）')
+    expect(ea).not.toContain('EA20')
+    expect(ea).not.toContain('EA21')
+    expect(ea).toContain('○ 暫定値を含む')
+    expect(chart('ID')).toContain('この指標の観測期は未収録です。')
+  })
   it('keeps a selected 60-month actual-calendar history with explicit missing, estimated and other-receipt gaps', () => {
     const retailReceipt = { ...receipt, source_id: 'world_oecd_retail_volume' }
     const dates = (month: number) => {

@@ -174,6 +174,7 @@ export const HISTORY_METRICS = [
   ['実質民間消費', HOUSEHOLD_CONSUMPTION_METRICS],
   ['輸出入', ['real_exports_qoq', 'real_exports_yoy', 'real_imports_qoq', 'real_imports_yoy']],
   ['生産・小売', ['industrial_production_yoy', 'manufacturing_production_yoy', 'retail_trade_volume_yoy']],
+  ['物価', ['headline_cpi_yoy']],
 ] as const
 export type HistoryMetric = typeof HISTORY_METRICS[number][1][number]
 
