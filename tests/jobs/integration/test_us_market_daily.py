@@ -25,7 +25,7 @@ from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
 from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
-from baibai_engine.investment_judgment.us_research import retained_sip_daily_close
+from baibai_engine.machine_analysis.observations.prices.us_sip_close import retained_sip_daily_close
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )

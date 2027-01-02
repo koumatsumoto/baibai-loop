@@ -29,11 +29,13 @@ from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     check_acquisition_deadline,
 )
-from baibai_engine.investment_judgment.us_research import (
+from baibai_engine.machine_analysis.observations.prices.us_price_session import (
+    require_us_price_session,
+)
+from baibai_engine.machine_analysis.observations.prices.us_sip_close import (
     SIPDailyCloseZeroVolume,
     sip_daily_close_fields,
 )
-from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError, R2OperationStopped

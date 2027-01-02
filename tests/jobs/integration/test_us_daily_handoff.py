@@ -28,10 +28,10 @@ from baibai_engine.data_collection.receipts.fixed_us import (
     read_calendar_proof_file,
     read_fixed_alpaca_capture,
 )
-from baibai_engine.investment_judgment.us_research import sip_daily_close_fields
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
+from baibai_engine.machine_analysis.observations.prices.us_sip_close import sip_daily_close_fields
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     encode_current_listing_master,
 )
