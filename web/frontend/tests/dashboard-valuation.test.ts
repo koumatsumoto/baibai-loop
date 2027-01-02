@@ -150,8 +150,8 @@ describe('Dashboard valuation display', () => {
 
   it('shows pending buy and sell orders without treating sell proceeds as reserved cash', () => {
     const reservations: ReservationView[] = [
-      { reservation_id: 'buy', side: 'buy', ticker: '1111', company_name: '合成注文企業', sector: '情報・通信業', remaining_quantity: 200, price_guard_yen: '1000', reserved_yen: 200000, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
-      { reservation_id: 'sell', side: 'sell', ticker: '2222', company_name: null, sector: '情報・通信業', remaining_quantity: 100, price_guard_yen: '900', reserved_yen: 0, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
+      { reservation_id: 'buy', side: 'buy', ticker: '1111', company_name: '合成注文企業', sector: '情報・通信業', remaining_quantity: 200, price_guard_yen: '1000', reserved_yen: 200000, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '2026-10-16', route_label: '取引所（自動振分）' },
+      { reservation_id: 'sell', side: 'sell', ticker: '2222', company_name: null, sector: '情報・通信業', remaining_quantity: 100, price_guard_yen: '900', reserved_yen: 0, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '2026-10-16', route_label: '取引所（自動振分）' },
     ]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations, generatedAt: '2026-10-16T06:00:00Z' })),
@@ -166,7 +166,7 @@ describe('Dashboard valuation display', () => {
     expect(sell).not.toContain('合成注文企業')
     expect(html).toContain('￥200,000')
     expect(html).not.toContain('￥90,000')
-    expect(html.match(/今週中/g)).toHaveLength(2)
+    expect(html.match(/2026-10-16/g)).toHaveLength(2)
     expect(html.match(/取引所（自動振分）/g)).toHaveLength(2)
   })
 
@@ -175,7 +175,7 @@ describe('Dashboard valuation display', () => {
     const sale: ReservationView = {
       reservation_id: 'partial-sale', side: 'sell', ticker: '2331', company_name: null, sector: 'サービス業',
       remaining_quantity: 100, price_guard_yen: '1000', reserved_yen: 0,
-      expires_at: '2026-07-20T15:30:00+09:00', expiry_label: '本日中', route_label: null,
+      expires_at: '2026-07-20T15:30:00+09:00', expiry_label: '2026-07-20', route_label: null,
     }
     const orders = (reservations: ReservationView[]) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(PendingOrdersCard, {
       reservations, generatedAt: '2026-07-20T12:00:00+09:00',
@@ -200,9 +200,9 @@ describe('Dashboard valuation display', () => {
       expires_at: null, expiry_label: '今週中', route_label: null,
     }
     const reservations = [
-      { ...base, reservation_id: 'passed', ticker: '1111', expires_at: '2026-10-16T06:29:59Z' },
-      { ...base, reservation_id: 'at-cutoff', ticker: '6666', expires_at: '2026-10-16T06:30:00Z' },
-      { ...base, reservation_id: 'future', ticker: '2222', expires_at: '2026-10-16T06:31:00Z' },
+      { ...base, reservation_id: 'passed', ticker: '1111', expires_at: '2026-10-16T06:29:59Z', expiry_label: '2026-10-16' },
+      { ...base, reservation_id: 'at-cutoff', ticker: '6666', expires_at: '2026-10-16T06:30:00Z', expiry_label: '2026-10-16' },
+      { ...base, reservation_id: 'future', ticker: '2222', expires_at: '2026-10-16T06:31:00Z', expiry_label: '2026-10-16' },
       { ...base, reservation_id: 'label-only', ticker: '3333' },
       { ...base, reservation_id: 'materialized-date', ticker: '4444', expiry_label: '2026-10-16', expires_at: '2026-10-15T16:30:00Z' },
       { ...base, reservation_id: 'no-deadline', ticker: '5555', expiry_label: null },
@@ -228,8 +228,11 @@ describe('Dashboard valuation display', () => {
     expect(row('5555')).not.toContain('期限経過・結果未確認')
     for (const ticker of ['1111', '2222', '3333']) {
       expect(row(ticker)).toContain('￥100,000')
-      expect(row(ticker)).toContain('今週中')
     }
+    for (const ticker of ['1111', '6666', '2222']) {
+      expect(row(ticker)).toContain('>2026-10-16<')
+    }
+    expect(row('3333')).toContain('今週中')
   })
 
   it('shows complete assets, unrealized P&L and allocation without system timestamps', () => {
