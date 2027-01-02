@@ -234,6 +234,8 @@ uv run baibai-jobs snapshots mirror \
 
 Lake外の独立native原本は、確認済みの固定入力・原本受領から必要なkey、SHA-256、byte数を列挙した私有plan（`{"format":"native-mirror-plan-v1","entries":[{"key":"…","sha256":"…","bytes":123}]}`）だけを `uv run baibai-jobs mirror-native-inputs --plan "$PLAN" --plan-sha256 "$PLAN_SHA256" --mirror "$NATIVE_MIRROR" --bucket baibai-stores` で取得する。元のbyte数が不明な場合だけ `bytes:null` と提供元契約で確認した `max_bytes` を指定する。正常な既存本文は照合して再利用し、異なる本文を上書きしない。更新された同名のhead/checkpointは旧本文と非一致なら拒否する。全mirrorを複製せず、変更された同名ファイルだけを別の一時作業先で同じplan・SHA-256・byte数の条件で取得し、旧版を必要とする固定調査や読取・生成を閉じてから明示的に切り替える。immutable原本は同じ永続mirrorで共有する。取得済みの同一公開版・固定入力を再調査するときは全mirror・hydrate・pullを繰り返さない。Machineは現行pointerの組・memberのkey/ETag/byte数と受入時の手元SHAを照合し、Lake releaseだけの一致で同じRunsとみなさない。独立した経済DBは現行ETag・byte数・本文SHAと受入済みの手元を別途照合し、multipart ETagをMD5とみなさない。未反映のApp作業DBは上書きしない。閉じた不要な派生DBは、現行の確認済み正本・必要な固定原本・受領証跡を残し、作業中・未反映のデータがないことを確認してから明示整理する。同一本文だけでなく再生成可能で不要になった旧作業版も対象にできる。この取得操作での削除やR2の任意原本削除は行わない。
 
+新しいJPのRuns世代を受け入れた直後に、その世代の `inputs.edinet.descriptor.selection_sha256` で固定選択を、選択内の `list_sha256`・`archive_sha256` で固定一覧・archive索引を照合する（`fixed-inputs/edinet/v1/{selections,lists,archives}/<SHA>.json`）。選択時刻だけの変更でも別keyが必要になるため、Lake mirrorの成功だけでEDINET原本読取可能とはみなさない。既存本文はSHA-256を照合して再利用し、不足する不変メタデータだけを上のnative planで増分取得する。個社のZIPも同じ固定索引・採用済み原本の識別から必要なものだけ確認し、不足時だけ取得する。現行headで代用せず、提供元や同じ受入済み世代の原本を再取得しない。
+
 固定したreleaseの値を調べるには、[`snapshots hydrate`](src/baibai_jobs/publication/snapshot_write_cli.py)へそのIDと同じmanifestのSHA-256を**両方**渡す。
 現在の正本の取得はportfolio用も含め、収録された全データセットを同じ現行契約で受け入れる。固定releaseを直接指定して展開する場合も、展開対象の契約に旧wireを補完しない。旧原本と公開済みobjectの識別子・内容は保持し、版の切替が必要なときだけ個別の明示移行を行う。
 
