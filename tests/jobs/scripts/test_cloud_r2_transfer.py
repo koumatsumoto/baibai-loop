@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -190,6 +192,9 @@ def test_application_push_records_its_own_put_generation(tmp_path: Path) -> None
     assert "--key baibai.sqlite " in head
     assert "--key baibai.sqlite " in put
     assert '--if-match "etag-stable"' in put
+    assert "--metadata " not in put
+    assert "--content-md5 " not in put
+    assert "--content-type " not in put
     assert (tmp_path / "r2-generations/baibai.sqlite.etag").read_text() == '"etag-put-1"\n'
 
 
@@ -1379,6 +1384,20 @@ def test_indicator_push_publishes_reconciled_receipt_vintage(tmp_path, cloud_cha
     )
     if reuse_copy:
         assert pinned.read_bytes() == canonical
+    (upload,) = _remote_writes(log)
+    args = upload.split()
+    frozen_body = remote.read_bytes()
+    expected_sha = hashlib.sha256(frozen_body).hexdigest()
+    expected_md5 = base64.b64encode(
+        hashlib.md5(frozen_body, usedforsecurity=False).digest()
+    ).decode()
+    assert args[args.index("--content-type") + 1] == "application/vnd.sqlite3"
+    assert args[args.index("--content-md5") + 1] == expected_md5
+    assert json.loads(args[args.index("--metadata") + 1]) == {
+        "sha256": expected_sha,
+        "content-md5": expected_md5,
+        "integrity": "content-md5-v1",
+    }
     with closing(initialize_database(remote)) as connection:
         snapshot = next(read_snapshots(connection, day, day, source_id="fred-test"))
         assert snapshot.records == ({"value": "A"},)
