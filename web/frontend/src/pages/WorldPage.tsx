@@ -13,7 +13,7 @@ import { WorldMapCard, WorldCountryDetail, WorldCapitalCard, WorldPolicyCard, Wo
 import { WorldTradeCard } from '../components/WorldTradeCard'
 import { WorldFxPanel } from '../components/WorldFxPanel'
 import type { GrowthMetric } from '../lib/world-presentation'
-import { strategyAreaHref } from '../lib/nav'
+import { strategyAreaHref, strategyNavigationState } from '../lib/nav'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
@@ -34,7 +34,7 @@ export function WorldContent({ view, area, metric, selectArea, selectMetric }: {
     <WorldTradeCard trade={view.trade} indices={view.trade_indices} areaId={selected.area_id} />
     <WorldCapitalCard view={view} area={selected} />
     <WorldPolicyCard view={view} area={selected} />
-    <Link to={strategyAreaHref(selected.area_id)} state={{ pageTop: true }} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">
+    <Link to={strategyAreaHref(selected.area_id)} state={strategyNavigationState({ area: selected.area_id, metric })} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">
       <span className="flex items-center gap-2"><Workflow aria-hidden="true" className="size-4 shrink-0 text-primary-ink" />戦略を見る</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" />
     </Link>
   </>

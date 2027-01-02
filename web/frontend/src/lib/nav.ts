@@ -1,5 +1,8 @@
 import { matchPath, type Location, type NavigationType } from 'react-router'
 
+import { WORLD_AREA_IDS } from './world-area-ids'
+import type { GrowthMetric } from './world-presentation'
+
 // Run history and step logs stay on GitHub; the serving Worker does not fetch them.
 export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
@@ -23,6 +26,33 @@ export function strategyAreaHref(area: string) {
   const country = etfCountry(area)
   return country ? STRATEGY_PATH + '?area=' + country : STRATEGY_PATH
 }
+type WorldAreaId = typeof WORLD_AREA_IDS[number]
+export type WorldReturnContext = { area: WorldAreaId, metric: GrowthMetric }
+
+// Return context is navigation state, not a strategy/ETF selection or an arbitrary URL.
+export function readWorldReturn(state: unknown): WorldReturnContext | undefined {
+  if (state === null || typeof state !== 'object' || !('worldReturn' in state)) return undefined
+  const value = state.worldReturn
+  if (value === null || typeof value !== 'object' || !('area' in value) || !('metric' in value)) return undefined
+  const area = WORLD_AREA_IDS.find(id => id === value.area)
+  if (!area || (value.metric !== 'real_gdp_qoq' && value.metric !== 'real_gdp_yoy')) return undefined
+  return { area, metric: value.metric }
+}
+
+export function strategyNavigationState(context?: { area: string, metric: GrowthMetric }) {
+  const worldReturn = readWorldReturn({ worldReturn: context })
+  return worldReturn ? { pageTop: true, worldReturn } : { pageTop: true }
+}
+
+export function worldReturnHref(context?: WorldReturnContext, country?: EtfCountry) {
+  const params = new URLSearchParams()
+  const area = context?.area ?? country
+  if (area && area !== 'JP') params.set('area', area)
+  if (context?.metric === 'real_gdp_yoy') params.set('metric', 'yoy')
+  const query = params.toString()
+  return query ? WORLD_PATH + '?' + query : WORLD_PATH
+}
+
 export const EXECUTION_HISTORY_PATH = `${PORTFOLIO_PATH}/executions`
 export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
 

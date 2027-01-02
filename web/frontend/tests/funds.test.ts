@@ -1,6 +1,6 @@
-import { createElement } from 'react'
+import { Children, createElement, isValidElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { MemoryRouter } from 'react-router'
+import { Link, MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
 import { ApiError, UnpublishedViewError } from '../src/api/client'
@@ -10,7 +10,7 @@ import { TooltipProvider } from '../src/components/ui/tooltip'
 import { FundResearch } from '../src/pages/FundPage'
 import { StrategyLab, StrategyMap } from '../src/pages/StrategyPage'
 import { WorldContent } from '../src/pages/WorldPage'
-import { etfResearchHref, strategyAreaHref } from '../src/lib/nav'
+import { etfCountry, etfResearchHref, readWorldReturn, strategyAreaHref } from '../src/lib/nav'
 
 const asOf = '2030-12-31'
 const known = '2030-12-31T05:00:00Z'
@@ -113,6 +113,8 @@ describe('independent ETF research', () => {
         { area_id: 'JP', name: '日本', kind: 'country' },
         { area_id: 'IN', name: 'インド', kind: 'country' },
         { area_id: 'ID', name: 'インドネシア', kind: 'country' },
+        { area_id: 'US', name: '米国', kind: 'country' },
+        { area_id: 'DE', name: 'ドイツ', kind: 'country' },
       ],
     }
     const strategy: StrategyView = {
@@ -145,6 +147,22 @@ describe('independent ETF research', () => {
     expect(generic).toContain('href="/opportunities/etf"')
     expect(generic).not.toContain('/opportunities/etf?country=')
     expect(render(createElement(StrategyLab, { view: strategy }))).not.toContain('/opportunities/etf')
+    for (const area of ['US', 'DE', 'IN', 'ID', 'JP'] as const) {
+      // Inspect the existing Link's navigation props, not the browser or a new visible field.
+      const content = WorldContent({ view: world, area, metric: 'real_gdp_yoy', selectArea: ignore, selectMetric: ignore })
+      const forward = Children.toArray(content.props.children).find(child =>
+        isValidElement<{ to: string, state: unknown }>(child) && child.type === Link)
+      if (!isValidElement<{ to: string, state: unknown }>(forward)) throw Error('missing World strategy link')
+      expect(forward.props.to).toBe(strategyAreaHref(area))
+      const worldReturn = readWorldReturn(forward.props.state)
+      expect(worldReturn).toEqual({ area, metric: 'real_gdp_yoy' })
+      const country = etfCountry(area)
+      const map = render(createElement(StrategyMap, { view: strategy, country, worldReturn }))
+      const href = area === 'JP' ? '/world?metric=yoy' : '/world?area=' + area + '&amp;metric=yoy'
+      expect(map).toContain('href="' + href + '"')
+      expect(map).toContain('href="' + etfResearchHref(country) + '"')
+      if (!country) expect(map).not.toContain('/opportunities/etf?country=')
+    }
   })
 
   it('validates receipt identities and does not accept unsupported raw quotes, future or private sources', () => {
