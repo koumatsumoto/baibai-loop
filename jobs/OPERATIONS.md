@@ -1307,6 +1307,7 @@ uv run --offline --no-sync baibai-engine strategy build \
 `--base-artifact` は個別の入力・試案・探索比較・価格観測・レビュー指定と混用しない。戦略マップだけが変わった場合は `--market-observation` を省略し、旧正本の観測をそのまま使う。同じschemaの観測更新で旧戦略マップに戻さない。schemaの切替や固定比較の変更では従来の明示入力を使う。マップ・観測のschemaだけを切り替える場合は、照合済み旧privateの固定入力・試案・探索比較入力・価格観測入力・レビューから新しいartifactを生成し、比較結果・入力SHA・レビューが一致することを確認してから旧wireのSHAとETagを条件に置き換える。現行のレポート集合へ自動追随させない。通常の戦略再発行でも現行の観測入力を引き継ぎ、変更のない表示を更新理由にしない。
 
 円現金比較自体を変更しない明示入力での再生成（schema切替・別比較の追加・レビュー反映を含む）では、既刊または下書きの `yen_cash_input` を `--yen-cash-input` で引き継いで同じ比較結果を確認し、既刊の対応するレビューも保持する。
+固定価格の[円現金比較](../docs/reference/screening-runtime.md)も保持する明示再生成では、同じ `historical_price_cash_comparison.assumptions` を `--price-cash-assumptions` で渡し、独立の `price_cash` レビューを引き継ぐ（通常の `--base-artifact` 更新は元の比較・査読を保持し、既刊の仮定や汎用 `--reviews` を置き換えない）。
 
 [市場環境判断](../.agents/skills/market-context-assessment/SKILL.md)を更新したときは、同じ受付確認済みApp作業コピーから戦略表示を準備する。固定比較を維持する通常の `strategy build --base-artifact ...` に `--market-context-db "$APP_DB" --market-context-asof "$ASOF" --market-context-known-at "$KNOWN_AT"` をすべて指定し、実受付が締切以前の最新の判断と比較結果を照合する。対象の判断が未受付・不在なら準備を停止する。指定しないマップ更新では前の判断を保持する。固定比較を全入力から再構築する場合は、既存判断を引き継ぐため同じ3引数を明示する（base指定がないため自動保持しない）。表示は日時・根拠・反証・次の個社調査に限り、Appの判断を発行・変更せず、原本の再取得や株式の採否変更を行わない。
 

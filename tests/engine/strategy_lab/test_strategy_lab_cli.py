@@ -21,7 +21,12 @@ from baibai_engine.strategy_lab.artifact import (
     decode_artifact,
     publish_strategy_view,
 )
-from baibai_engine.strategy_lab.comparison import StrategyPolicy, StrategyProposal, compare_strategy
+from baibai_engine.strategy_lab.comparison import (
+    StrategyCost,
+    StrategyPolicy,
+    StrategyProposal,
+    compare_strategy,
+)
 from baibai_engine.strategy_lab.definition import (
     StrategyMap,
     current_strategy_map,
@@ -29,6 +34,7 @@ from baibai_engine.strategy_lab.definition import (
 )
 from baibai_engine.strategy_lab.discovery_method import compare_discovery_method
 from baibai_engine.strategy_lab.historical_price import (
+    HistoricalPriceCashAssumptions,
     HistoricalPriceInput,
     observe_historical_prices,
 )
@@ -562,6 +568,111 @@ def test_base_map_refresh_uses_current_definition_with_or_without_new_observatio
         market_observation=market if replace_observation else old_market,
     )
     assert output.read_bytes() == artifact_bytes(expected)
+
+
+def test_explicit_cash_benchmark_adds_only_its_result_and_review(tmp_path, capsys):
+    fixed = HistoricalPriceInput.model_validate(_input())
+    raw = observe_historical_prices(fixed)
+    old_review = review_for(raw)
+    base = build_strategy_artifact(
+        current_strategy_map(),
+        None,
+        None,
+        price_observation_input=fixed,
+        reviews=StrategyReviews(policy=None, discovery=None, price_observation=old_review),
+    )
+    base_path, assumptions_path, draft_path, review_path, final_path, refresh_path = (
+        tmp_path / name for name in ("base", "assumptions", "draft", "review", "final", "refresh")
+    )
+    base_bytes = artifact_bytes(base)
+    base_path.write_bytes(base_bytes)
+    assumptions = HistoricalPriceCashAssumptions(
+        cash_annual_return=Decimal(".006"),
+        cost=StrategyCost(buy_fraction=Decimal(".003"), sell_fraction=Decimal(".003")),
+    )
+    assumptions_path.write_text(assumptions.model_dump_json())
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(base_path),
+                "--price-cash-assumptions",
+                str(assumptions_path),
+                "--out",
+                str(draft_path),
+            ]
+        )
+        == 0
+    )
+    draft = decode_artifact(draft_path.read_bytes())
+    assert draft.historical_price_cash_comparison is not None
+    assert draft.reviews == base.reviews
+    assert draft.model_dump(exclude={"generation", "historical_price_cash_comparison"}) == (
+        base.model_dump(exclude={"generation", "historical_price_cash_comparison"})
+    )
+    with pytest.raises(ValueError, match="requires a review for each comparison"):
+        publish_strategy_view(draft, now=fixed.lineage.outcome_fixed_at)
+    review_path.write_text(old_review.model_dump_json())
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(draft_path),
+                "--price-cash-review",
+                str(review_path),
+                "--out",
+                str(final_path),
+            ]
+        )
+        == 2
+    )
+    assert not final_path.exists()
+    new_review = review_for(draft.historical_price_cash_comparison)
+    review_path.write_text(new_review.model_dump_json())
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(draft_path),
+                "--price-cash-review",
+                str(review_path),
+                "--out",
+                str(final_path),
+            ]
+        )
+        == 0
+    )
+    final = decode_artifact(final_path.read_bytes())
+    assert final.price_observation == raw
+    assert final.price_observation_input == fixed
+    assert final.reviews.price_observation == old_review
+    assert final.reviews.price_cash == new_review
+    assert final.historical_price_cash_comparison == draft.historical_price_cash_comparison
+    public = artifact_bytes(publish_strategy_view(final, now=fixed.lineage.outcome_fixed_at))
+    assert b'"historical_price_cash_comparison"' in public
+    assert b'"first_open"' not in public
+    assert main(["build", "--base-artifact", str(final_path), "--out", str(refresh_path)]) == 0
+    assert refresh_path.read_bytes() == final_path.read_bytes()
+    assert base_path.read_bytes() == base_bytes
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(final_path),
+                "--price-cash-assumptions",
+                str(assumptions_path),
+                "--out",
+                str(tmp_path / "replace"),
+            ]
+        )
+        == 2
+    )
+    assert not (tmp_path / "replace").exists()
+    assert "strategy preparation failed" in capsys.readouterr().err
 
 
 def test_base_artifact_rejects_mixed_inputs_old_schema_and_serving_view(tmp_path, capsys):

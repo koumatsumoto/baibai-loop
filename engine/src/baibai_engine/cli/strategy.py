@@ -66,6 +66,16 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--price-observation-input", type=Path, help="fixed private HistoricalPriceInput JSON"
     )
+    build.add_argument(
+        "--price-cash-assumptions",
+        type=Path,
+        help="explicit assumptions for a new cash benchmark on the same fixed price input",
+    )
+    build.add_argument(
+        "--price-cash-review",
+        type=Path,
+        help="add only the new comparison-bound review to a private base artifact",
+    )
     build.add_argument("--yen-cash-input", type=Path, help="fixed private YenCashInput JSON")
     build.add_argument(
         "--market-observation", type=Path, help="fixed private MarketObservation JSON"
@@ -114,12 +124,16 @@ def _observe_market(args: argparse.Namespace) -> None:
 def _build(args: argparse.Namespace) -> None:
     from baibai_engine.strategy_lab.artifact import (
         StrategyReviews,
+        TrialReview,
         artifact_bytes,
         build_strategy_artifact,
         decode_artifact,
     )
     from baibai_engine.strategy_lab.discovery_method import DiscoveryMethodInput
-    from baibai_engine.strategy_lab.historical_price import read_historical_price_input
+    from baibai_engine.strategy_lab.historical_price import (
+        HistoricalPriceCashAssumptions,
+        read_historical_price_input,
+    )
     from baibai_engine.strategy_lab.market_observation import read_market_observation_input
     from baibai_engine.strategy_lab.source import read_strategy_input
     from baibai_engine.strategy_lab.yen_cash import YenCashInput
@@ -127,6 +141,15 @@ def _build(args: argparse.Namespace) -> None:
     reviews: StrategyReviews | None
     retained_market = None
     market_assessment = None
+    price_cash = (
+        HistoricalPriceCashAssumptions.model_validate(
+            json.loads(
+                args.price_cash_assumptions.read_bytes(), object_pairs_hook=unique_json_object
+            )
+        )
+        if args.price_cash_assumptions is not None
+        else None
+    )
     if args.base_artifact is not None:
         if any(
             value is not None
@@ -149,7 +172,24 @@ def _build(args: argparse.Namespace) -> None:
             base.price_observation_input,
             base.reviews,
         )
+        if base.historical_price_cash_comparison is not None:
+            if price_cash is not None:
+                raise ValueError("a base artifact cannot replace its historical cash benchmark")
+            price_cash = base.historical_price_cash_comparison.assumptions
+        if args.price_cash_review is not None:
+            if price_cash is None or reviews.price_cash is not None:
+                raise ValueError(
+                    "historical cash benchmark review requires an unreviewed comparison"
+                )
+            review = TrialReview.model_validate(
+                json.loads(
+                    args.price_cash_review.read_bytes(), object_pairs_hook=unique_json_object
+                )
+            )
+            reviews = reviews.model_copy(update={"price_cash": review})
     else:
+        if args.price_cash_review is not None:
+            raise ValueError("a separate historical cash review requires a base artifact")
         fixed = read_strategy_input(args.input)
         proposal = (
             initial_research_proposal()
@@ -210,6 +250,7 @@ def _build(args: argparse.Namespace) -> None:
         fixed,
         discovery_input=discovery,
         price_observation_input=observation,
+        price_cash_assumptions=price_cash,
         yen_cash_input=yen_cash,
         reviews=reviews,
         market_observation=read_market_observation_input(args.market_observation)

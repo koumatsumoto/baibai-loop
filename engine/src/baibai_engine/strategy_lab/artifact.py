@@ -27,8 +27,11 @@ from baibai_engine.strategy_lab.discovery_method import (
     compare_discovery_method,
 )
 from baibai_engine.strategy_lab.historical_price import (
+    HistoricalPriceCashAssumptions,
+    HistoricalPriceCashComparison,
     HistoricalPriceInput,
     HistoricalPriceObservation,
+    compare_historical_price_cash,
     observe_historical_prices,
 )
 from baibai_engine.strategy_lab.market_assessment import StrategyMarketAssessment
@@ -48,6 +51,7 @@ def comparison_sha256(
         StrategyComparison
         | DiscoveryMethodComparison
         | HistoricalPriceObservation
+        | HistoricalPriceCashComparison
         | YenCashComparison
     ),
 ) -> str:
@@ -74,6 +78,7 @@ class StrategyReviews(BaseModel):
     policy: TrialReview | None
     discovery: TrialReview | None
     price_observation: TrialReview | None
+    price_cash: TrialReview | None = Field(default=None, exclude_if=lambda value: value is None)
     yen_cash: TrialReview | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -91,6 +96,9 @@ class _StrategyContent(BaseModel):
     experiment: StrategyComparison | None
     discovery_comparison: DiscoveryMethodComparison | None
     price_observation: HistoricalPriceObservation | None
+    historical_price_cash_comparison: HistoricalPriceCashComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     yen_cash_comparison: YenCashComparison | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -118,10 +126,17 @@ class _StrategyContent(BaseModel):
                 or source.report_count != self.source_receipt.selected_report_count
             ):
                 raise ValueError("strategy comparison differs from its fixed source receipt")
+        price_cash = self.historical_price_cash_comparison
+        if price_cash is not None and (
+            self.price_observation is None
+            or not price_cash.matches_observation(self.price_observation)
+        ):
+            raise ValueError("historical cash comparison differs from its fixed price observation")
         for comparison, review in (
             (self.experiment, self.reviews.policy),
             (self.discovery_comparison, self.reviews.discovery),
             (self.price_observation, self.reviews.price_observation),
+            (self.historical_price_cash_comparison, self.reviews.price_cash),
             (self.yen_cash_comparison, self.reviews.yen_cash),
         ):
             if review is not None and (
@@ -196,6 +211,12 @@ class StrategyArtifact(_StrategyContent):
             raise ValueError("historical price observation requires its fixed reduced input")
         if fixed is not None and observe_historical_prices(fixed) != observation:
             raise ValueError("historical price observation differs from its fixed-input result")
+        price_cash = self.historical_price_cash_comparison
+        if price_cash is not None and (
+            fixed is None
+            or compare_historical_price_cash(fixed, price_cash.assumptions) != price_cash
+        ):
+            raise ValueError("historical cash comparison differs from its fixed-input result")
         return self
 
     @model_validator(mode="after")
@@ -236,6 +257,7 @@ class StrategyView(_StrategyContent):
                 (self.experiment, self.reviews.policy),
                 (self.discovery_comparison, self.reviews.discovery),
                 (self.price_observation, self.reviews.price_observation),
+                (self.historical_price_cash_comparison, self.reviews.price_cash),
                 (self.yen_cash_comparison, self.reviews.yen_cash),
             )
         ):
@@ -271,6 +293,7 @@ def build_strategy_artifact(
     *,
     discovery_input: DiscoveryMethodInput | None = None,
     price_observation_input: HistoricalPriceInput | None = None,
+    price_cash_assumptions: HistoricalPriceCashAssumptions | None = None,
     yen_cash_input: YenCashInput | None = None,
     reviews: StrategyReviews | None = None,
     market_observation: MarketObservation | None = None,
@@ -305,6 +328,12 @@ def build_strategy_artifact(
     }
     if yen_cash_input is not None:
         content["yen_cash_comparison"] = compare_yen_cash(yen_cash_input).model_dump(mode="json")
+    if price_cash_assumptions is not None:
+        if price_observation_input is None:
+            raise ValueError("historical cash comparison requires the fixed price input")
+        content["historical_price_cash_comparison"] = compare_historical_price_cash(
+            price_observation_input, price_cash_assumptions
+        ).model_dump(mode="json")
     if market_assessment is not None:
         content["market_assessment"] = market_assessment.model_dump(mode="json")
     return StrategyArtifact.model_validate(

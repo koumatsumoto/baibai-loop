@@ -139,6 +139,32 @@ function priceObservation(value: unknown): boolean {
         : [group.p25, group.median, group.p75].every(decimal)))
 }
 
+function historicalPriceCashComparison(value: unknown, observation: unknown): boolean {
+  if (!record(value) || !record(observation) || !record(value.assumptions)
+    || !record(value.assumptions.cost) || !record(observation.source)
+    || !Array.isArray(observation.groups) || !Array.isArray(value.groups)) return false
+  const { source, groups } = observation
+  const { assumptions } = value
+  return value.input_sha256 === observation.input_sha256 && digest(value.input_sha256)
+    && counts(value, ['period_days'])
+    && isCalendarDay(source.first_session) && isCalendarDay(source.last_session)
+    && value.period_days === (Date.parse(source.last_session) - Date.parse(source.first_session)) / 86400000
+    && decimal(assumptions.cash_annual_return)
+    && record(assumptions.cost)
+    && decimal(assumptions.cost.buy_fraction) && decimal(assumptions.cost.sell_fraction)
+    && decimal(value.cash_period_return) && decimal(value.minimum_price_return)
+    && value.groups.length === OBSERVED_LANES.length
+    && value.groups.every((group, index) => {
+      const raw = groups[index]
+      if (!record(group) || !record(raw) || group.lane !== OBSERVED_LANES[index]
+        || group.lane !== raw.lane || !counts(group, ['cash_meets_observed', 'possible_cash_meets_population_max'])
+        || !counts(raw, ['observed', 'unresolved'])) return false
+      return Number(group.cash_meets_observed) <= Number(raw.observed)
+        && group.possible_cash_meets_population_max === Number(group.cash_meets_observed) + Number(raw.unresolved)
+        && (raw.observed === 0 ? group.median_cash_excess === null : decimal(group.median_cash_excess))
+    })
+}
+
 function trialReview(value: unknown): boolean {
   return record(value) && digest(value.comparison_sha256)
     && ['conclusion', 'reason', 'next_action'].every(key => text(value[key]))
@@ -182,6 +208,9 @@ export function parseStrategyView(value: unknown): StrategyView {
     || (value.experiment === null ? value.reviews.policy !== null : !trialReview(value.reviews.policy))
     || (value.discovery_comparison === null ? value.reviews.discovery !== null : !trialReview(value.reviews.discovery))
     || (value.price_observation === null ? value.reviews.price_observation !== null : !trialReview(value.reviews.price_observation))
+    || (value.historical_price_cash_comparison == null ? value.reviews.price_cash != null
+      : !historicalPriceCashComparison(value.historical_price_cash_comparison, value.price_observation)
+        || !trialReview(value.reviews.price_cash))
     || (value.yen_cash_comparison == null ? value.reviews.yen_cash != null
       : !yenCashComparison(value.yen_cash_comparison) || !trialReview(value.reviews.yen_cash))
     || (value.experiment === null ? value.source_receipt !== null || value.input_seed_sha256 !== null
