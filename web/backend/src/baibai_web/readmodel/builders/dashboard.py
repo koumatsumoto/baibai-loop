@@ -78,14 +78,11 @@ def build_dashboard(
             price_guard_yen=str(item.price_guard_yen),
             reserved_yen=item.reserved_yen,
             expires_at=item.expires_at,
-            # A relative broker label loses its meaning once the known deadline has elapsed.
+            # A saved view must not shift a known deadline when the calendar advances.
             expiry_label=(
                 reservation_last_valid_day(item.expires_at).isoformat()
                 if item.expires_at is not None
-                and (
-                    item.expiry_label is None
-                    or (item.expires_at <= now and item.expiry_label in ("今週中", "本日中"))
-                )
+                and (item.expiry_label is None or item.expiry_label in ("今週中", "本日中"))
                 else item.expiry_label
             ),
             route_label=item.route_label,
