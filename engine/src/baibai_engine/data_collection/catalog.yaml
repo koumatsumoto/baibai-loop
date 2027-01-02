@@ -550,6 +550,12 @@ sources:
     provider_series_id: HSN1F
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=HSN1F
     acquisition: on_demand
+  fred-ic1312:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: IC1312
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=IC1312
+    acquisition: on_demand
   fred-ic4wsa:
     frequency: weekly
     provider: fred_csv
@@ -1030,6 +1036,18 @@ sources:
     provider: world_macro
     acquisition: on_demand
     source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_INDSERV,4.3/AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+USA+ZAF+EA20+CHE+IRL+NLD.M.TOVM.IX.G47.Y._Z._Z.N
+  world_nbs_cn_property:
+    frequency: monthly
+    provider: world_nbs_cn_property
+    provider_series_id: national_real_estate_development_table_1
+    acquisition: on_demand
+    source_url: https://www.stats.gov.cn/sj/zxfb/202612/t20261215_1966081.html
+  world_bis_cn_property_prices:
+    frequency: quarterly
+    provider: world_bis_cn_property_prices
+    provider_series_id: BIS:WS_SPP(1.0):CN
+    acquisition: on_demand
+    source_url: https://data.bis.org/static/bulk/WS_SPP_csv_flat.zip
   world_us_tic_monthly:
     frequency: monthly
     provider: world_us_tic_monthly

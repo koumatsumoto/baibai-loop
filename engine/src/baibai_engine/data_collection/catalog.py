@@ -33,6 +33,8 @@ DOCUMENT_PROVIDERS = frozenset(
         "meti_commerce_channels",
         "meti_ita_food_demand",
         "meti_plastic_film",
+        "world_nbs_cn_property",
+        "world_bis_cn_property_prices",
         *WORLD_DOCUMENT_PROVIDERS,
     }
 )

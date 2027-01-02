@@ -777,3 +777,75 @@ def test_native_refresh_cli_reports_each_source_failure(tmp_path, monkeypatch, c
     assert report.strip().splitlines()[-1] == (
         "error: refresh failed for 2 of 2 sources: mof-jgbcm-all, fed-h15"
     )
+
+
+def test_explicit_retained_china_property_read_uses_source_specific_scope(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+    from contextlib import closing
+    from datetime import UTC, date, datetime, timedelta
+    from hashlib import sha256
+
+    from tests.engine.data_collection.providers import test_world_bis_cn_property as bis_fixture
+    from tests.engine.data_collection.providers import test_world_nbs_property as nbs_fixture
+
+    from baibai_engine.data_collection.acquisition.policy import (
+        acquisition_groups,
+        selected_sources,
+    )
+    from baibai_engine.data_collection.catalog import load_sources
+    from baibai_engine.data_collection.providers.world_bis_cn_property import (
+        accepted_document as bis_document,
+    )
+    from baibai_engine.data_collection.providers.world_nbs_property import (
+        accepted_document as nbs_document,
+    )
+    from baibai_engine.data_collection.receipts.native_sources.documents import store_document
+    from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+
+    received = datetime(2027, 1, 2, tzinfo=UTC)
+    nbs = nbs_document(nbs_fixture._body(), url=nbs_fixture.SOURCE_URL, received_at=received)
+    bis = bis_document(
+        bis_fixture._body(), received_at=received, completed_through=date(2026, 12, 31)
+    )
+    db = tmp_path / "property.sqlite"
+    with closing(initialize_database(db)) as connection, connection:
+        assert store_document(connection, nbs)
+        assert store_document(connection, bis)
+    for document in (nbs, bis):
+        assert load_sources()[document.source_id].acquisition == "on_demand"
+        assert document.source_id not in selected_sources("world")
+        assert document.source_id not in acquisition_groups()
+    digest = sha256(db.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        acquisition, "refresh_sources", lambda *a, **kw: pytest.fail("unexpected acquisition")
+    )
+
+    def read(document, cutoff, *flags):
+        return economic_main(
+            ["read", document.source_id, "--db", str(db), "--cutoff", cutoff.isoformat(), *flags]
+        )
+
+    assert read(nbs, received - timedelta(seconds=1), "--latest-retained") == 1
+    assert "no retained" in capsys.readouterr().err
+    assert read(bis, received - timedelta(seconds=1), "--latest-retained") == 1
+    assert "no retained" in capsys.readouterr().err
+    for document in (nbs, bis):
+        assert read(document, received, "--latest-retained") == 0
+        output = json.loads(capsys.readouterr().out)
+        assert output["scope"] == "retained_native_property_document"
+        assert output["body_sha256"] == sha256(document.payload).hexdigest()
+        assert output["fetched_at"] == received.isoformat(timespec="microseconds")
+        assert output["metadata"] == document.metadata
+        if document is nbs:
+            assert output["request_key"] == "2026-11-30"
+            assert output["metadata"]["period_start"] == "2026-01-01"
+            assert len(output["rows"]) == 6
+        else:
+            assert output["request_key"] == "current"
+            assert len(output["rows"]) == 12
+            assert sum(not row["comparison_eligible"] for row in output["rows"]) == 2
+        assert read(document, received, "--published-on", "2026-11-30") == 1
+        assert "--latest-retained" in capsys.readouterr().err
+    assert sha256(db.read_bytes()).hexdigest() == digest
