@@ -320,3 +320,108 @@ def test_export_requires_current_canonical_and_fresh_destination(tmp_path, case)
         connection.execute("PRAGMA user_version=12")
     with pytest.raises(store.EconomicSchemaError, match="expected 13"):
         _export(canonical, tmp_path / "invalid.sqlite", case)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [CASES[0], CASES[-1], ("economic-fred_csv", "", None, None)],
+    ids=["pmi-metadata", "day-coverage", "empty-fred"],
+)
+def test_equivalent_native_input_different_sqlite_wire_reuses_fixed_stage(
+    tmp_path, case, monkeypatch
+):
+    group, source, receipt_format, _ = case
+    canonical = tmp_path / "canonical.sqlite"
+    if source:
+        _seed(canonical, source)
+    else:
+        with closing(store.initialize_database(canonical)):
+            pass
+    remote = MemoryR2Store()
+    # A valid SQLite layout written by another environment need not have our bytes.
+    export_name = (
+        "export_pmi_input"
+        if group == "economic-spglobal_pmi"
+        else "export_day_input"
+        if receipt_format
+        else "export_economic_receipts"
+    )
+    native_export = getattr(inputs, export_name)
+
+    def different_wire(source_path, target, **kwargs):
+        native_export(source_path, target, **kwargs)
+        with closing(sqlite3.connect(target)) as connection:
+            connection.execute("PRAGMA page_size=8192")
+            connection.execute("VACUUM")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(inputs, export_name, different_wire)
+        first = _publish(remote, canonical, case, "first")
+    previous_pointer = remote.values[inputs.input_key(group)]
+    old_manifest = _manifest(remote, group, "first")
+    old_key = old_manifest["planning_key" if receipt_format else "receipt_key"]
+    fresh = tmp_path / "fresh.sqlite"
+    if receipt_format:
+        _export(canonical, fresh, case)
+    else:
+        export_receipts(canonical, fresh, source_ids=[], since=datetime.min.replace(tzinfo=UTC))
+    assert fresh.read_bytes() != remote.values[old_key].body
+    remote.put_keys.clear()
+    remote.get_keys.clear()
+    assert _publish(remote, canonical, case, "second") == first
+    assert remote.values[inputs.input_key(group)] == previous_pointer
+    assert not remote.put_keys
+    assert not remote.delete_keys
+    assert remote.get_keys.count(old_key) == 1
+    chosen = tmp_path / "chosen.sqlite"
+    selected = inputs.load_input(remote, group, chosen, tmp_path / "chosen", expected_stage=first)
+    assert selected["canonical_generations"] == {"economic_etag": "first"}
+    assert chosen.read_bytes() == remote.values[old_key].body
+
+    if source:
+        # A real change to a source run is not a physical-layout-only mismatch.
+        with closing(store.open_connection(canonical)) as connection, connection:
+            store.record_source_run(
+                connection,
+                source_id=source,
+                start=DAY,
+                end=DAY,
+                started_at=WHEN,
+                status="ok",
+                record_count=1,
+            )
+        assert _publish(remote, canonical, case, "changed") == f"{group}-changed"
+        assert old_key in remote.delete_keys
+    else:
+        # A manifest with extra fields is not the previously valid wire contract.
+        old_manifest["unexpected"] = True
+        remote.store_object(
+            f"coordination/source-inputs/{first}/handoff.json",
+            json.dumps(old_manifest).encode(),
+        )
+        assert _publish(remote, canonical, case, "changed") == f"{group}-changed"
+
+
+def test_scoped_input_equivalence_rejects_types_and_unexpected_tables(tmp_path):
+    from baibai_engine.data_collection.receipts.native_sources.planning_inputs import (
+        same_scoped_input,
+    )
+
+    paths = [tmp_path / name for name in ("one.sqlite", "two.sqlite")]
+    for path in paths:
+        with closing(store.initialize_database(path)) as connection, connection:
+            store_snapshot(
+                connection,
+                source_id="test",
+                observed_at=DAY,
+                fetched_at=WHEN,
+                records=[{"original": "a"}],
+            )
+    assert same_scoped_input(*paths, group="economic-fred_csv")
+    with closing(sqlite3.connect(paths[1])) as connection, connection:
+        connection.execute("UPDATE economic_source_records SET payload=CAST(payload AS TEXT)")
+    assert not same_scoped_input(*paths, group="economic-fred_csv")
+    with closing(sqlite3.connect(paths[1])) as connection, connection:
+        connection.execute("UPDATE economic_source_records SET payload=CAST(payload AS BLOB)")
+        connection.execute("CREATE TABLE unexpected (value TEXT)")
+    assert not same_scoped_input(*paths, group="economic-fred_csv")

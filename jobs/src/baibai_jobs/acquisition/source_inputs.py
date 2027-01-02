@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -26,9 +27,12 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import (
     export_receipts as export_economic_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.planning_inputs import (
+    IncompatiblePlanningInput,
     export_day_input,
     has_day_input,
+    same_scoped_input,
 )
+from baibai_engine.data_collection.receipts.native_sources.store import EconomicSchemaError
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.json import put_private, read_private
 from baibai_engine.storage.objects.r2 import (
@@ -37,6 +41,7 @@ from baibai_engine.storage.objects.r2 import (
     ObjectStore,
     RemoteObject,
 )
+from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_jobs.acquisition.economic_input_retirement import (
     EconomicRetirementDeferred,
     outstanding_retirement,
@@ -211,10 +216,12 @@ def publish_input(
             except (ValueError, TypeError):
                 # Unusable old metadata must not prevent publishing a fresh input.
                 pass
+        confirmed_previous = None
         if prior is not None and "retired" in old_pointer:
             prior_directory = economic_readback.with_suffix(".prior")
 
             def confirm_current() -> None:
+                nonlocal confirmed_previous
                 if not isinstance(old_stage, str):
                     raise LakePublishError("economic cleanup needs the selected generation")
                 _confirm_economic_input(
@@ -225,6 +232,7 @@ def publish_input(
                     generations=old_pointer["canonical_generations"],
                     measure_phase=measure_phase,
                 )
+                confirmed_previous = prior_directory
 
             try:
                 pending = outstanding_retirement(reader, group, old_pointer)
@@ -245,6 +253,78 @@ def publish_input(
                     before_delete=store.before_put,
                 ):
                     raise EconomicRetirementDeferred(accepted_stage=None)
+        if current_stage is not None and predecessor is not None and reusable is not None:
+            # Keep the same manifest shape as the exact-byte reuse gate.
+            expected_fields = {"result", "receipt_sha256", "receipt_bytes"}
+            if "planning_key" in reusable:
+                expected_fields.update(("planning_key", "receipt_format"))
+            else:
+                expected_fields.add("receipt_key")
+            if reusable.keys() != expected_fields:
+                current_stage = None
+        if current_stage is not None and predecessor is not None:
+            # SQLite versions/page layouts can change bytes without changing any
+            # acquisition input. The old wire still needs its own exact readback.
+            fresh_sha = sha256_file(path)
+            old_body = predecessor.body
+            if fresh_sha != old_body.sha256:
+                previous = confirmed_previous
+                if previous is None:
+                    remote = reader.head(old_body.key)
+                    if (
+                        remote is not None
+                        and remote.size == old_body.size
+                        and remote.metadata.get("sha256") == old_body.sha256
+                    ):
+                        try:
+                            _confirm_economic_input(
+                                reader,
+                                group,
+                                economic_readback,
+                                stage=current_stage,
+                                generations=old_pointer["canonical_generations"],
+                                measure_phase=measure_phase,
+                            )
+                        except (ScopedInputMissing, IncompatiblePlanningInput, EconomicSchemaError):
+                            # Missing or obsolete planning data cannot be reused.
+                            # No transport or integrity error is swallowed.
+                            pass
+                        else:
+                            previous = economic_readback
+                if previous is not None:
+                    previous_body = previous / "receipts.sqlite"
+                    if (
+                        previous_body.stat().st_size != old_body.size
+                        or sha256_file(previous_body) != old_body.sha256
+                    ):
+                        raise LakePublishError(
+                            "economic scoped input body changed during comparison"
+                        )
+                equivalent = previous is not None and same_scoped_input(
+                    previous / "receipts.sqlite", path, group=group
+                )
+                if measure_phase is not None and sys.stderr is not None:
+                    reason = (
+                        "same_scope"
+                        if equivalent
+                        else "different_scope"
+                        if previous is not None
+                        else "unavailable_previous"
+                    )
+                    with suppress(OSError, ValueError):
+                        print(
+                            f"economic input wire comparison: group={group} outcome={reason} "
+                            f"previous_sha256={old_body.sha256} fresh_sha256={fresh_sha}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                if equivalent:
+                    if previous != economic_readback:
+                        assert previous is not None
+                        economic_readback.mkdir(parents=True, exist_ok=True)
+                        for name in ("receipts.sqlite", "result.json"):
+                            shutil.copyfile(previous / name, economic_readback / name)
+                    return current_stage
         stage_id = save_handoff(
             store,
             stage_id,
