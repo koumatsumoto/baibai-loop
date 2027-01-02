@@ -260,7 +260,8 @@ pull_indicators() {
 
 push_key_if_version() {
   local key="$1" expected_version="$2" check_only="${3:-false}" current_version
-  local body started snapshot_seconds uploaded_version put_status
+  local body started snapshot_seconds uploaded_version put_status digest content_md5 metadata
+  local -a integrity=()
   current_version="$(remote_version "${key}")"
   if [[ "${current_version}" != "${expected_version}" ]]; then
     printf 'refusing store push: %s changed on R2 during the merge. ' "${key}" >&2
@@ -280,14 +281,29 @@ push_key_if_version() {
       "${stores_bucket}" "${key}"
     return 0
   fi
+  if [[ "${key}" == "indicators.sqlite" ]]; then
+    # Use the same frozen snapshot integrity contract as native economic PUTs.
+    # Hash before the final lease check; never publish the caller's mutable DB.
+    digest="$(sha256sum < "${body}")"
+    digest="${digest%% *}"
+    content_md5="$(openssl dgst -md5 -binary "${body}" | base64 -w0)"
+    if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ || ! "${content_md5}" =~ ^[A-Za-z0-9+/]{22}==$ ]]; then
+      printf 'invalid indicators snapshot checksum\n' >&2
+      return 1
+    fi
+    metadata="$(printf '{"sha256":"%s","content-md5":"%s","integrity":"content-md5-v1"}' \
+      "${digest}" "${content_md5}")"
+    integrity=(--content-type application/vnd.sqlite3 --content-md5 "${content_md5}" --metadata "${metadata}")
+    verify_publication_lease
+  fi
   started="${SECONDS}"
-  if [[ "${key}" == "indicators.sqlite" ]]; then verify_publication_lease; fi
   # If-Match closes the race through the snapshot and upload. Do not let the AWS
   # CLI retry this write if the first PUT completed but its response was lost.
   uploaded_version="$(AWS_MAX_ATTEMPTS=1 aws s3api put-object \
     --bucket "${stores_bucket}" \
     --key "${key}" \
     --body "${body}" \
+    "${integrity[@]}" \
     --if-match "${expected_version}" \
     --endpoint-url "${endpoint}" \
     --query ETag --output text)" || {
