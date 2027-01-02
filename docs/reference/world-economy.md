@@ -24,6 +24,8 @@
 
 年次の国内需要調査では [World Bank WDI GDP](https://databank.worldbank.org/metadataglossary/world-development-indicators/series/NY.GDP.MKTP.KD.ZG) と [家計・NPISH最終消費支出](https://databank.worldbank.org/metadataglossary/world-development-indicators/series/NE.CON.PRVT.KD.ZG) の実質前年比（2015年価格米ドル基準、%）を独立して読む。 `world_wdi_asean_annual` はTH/PH/VN・2017–2025年の54座標だけを[公式API v2](https://datahelpdesk.worldbank.org/knowledgebase/articles/898581)で明示取得するon-demand原本。 `baibai-jobs acquire-economic read world_wdi_asean_annual --db <固定SQLite> --latest-retained --cutoff <実受領時刻上限>` で最新受領版の年指標・原値/状態・注記・原本SHAを読む。2026年12月16日版は全54値が公表されているが状態欄は空であり、直接実測を保証しない。予測・不明状態・欠測は使用可能値にしない。版の日付は各年の公表日でなく、後年改訂を含む。Worldの四半期比較・日次group・自動取得には入れず、年次範囲の拡張は公式metadataを確認して明示する。保存済み原本は既存の[on-demand初回履歴統合](../../jobs/OPERATIONS.md)を使い、World groupのstageを経由しない。出典 The World Bank: World Development Indicators: country official statistics, OECD National Accounts and World Bank staff estimates、[CC BY 4.0追加条件](https://www.worldbank.org/ext/en/legal/terms-conditions/datasets)に従う。国別年次統計を企業売上・消費数量・四半期成長に直接変換しない。
 
+別途実受領・SHA・URLを確認済みの同一WDI原本を再取得せず採用する場合だけ、`baibai-jobs acquire-economic accept-wdi-annual --raw <原本> --raw-sha256 <原本SHA> --source-url '<同一公式固定URL>' --received-at <実受領UTC> --output-dir <未作成私有directory>` を使う。受領時刻は実取得の記録を渡し、操作時刻を代入しない。新規私有 `receipts.sqlite` に原本1件のみを既存native ownerで格納して読戻し、閉じたDBのSHA・原本受領時計（元の精度とSQLiteの精度を区別）を確認した `result.json` がある場合だけsource-only packetとして既存の統合手順に渡す。既存DBの更新・stage・ネットワーク通信はしない。
+
 L1は再利用する構造化原本と必要な明示公式文書に限り、ニュース巡回・本文DBは作らない。外部事象の影響は[既存のカタリスト調査](stock-assessment.md#recent-news-research)で検証し、複数業種に実質的に波及する場合のみ既存の市場環境判断へ反映する。点数・銘柄採用・売買へ自動反映しない。
 
 ## 配信境界
