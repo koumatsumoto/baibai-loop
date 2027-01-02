@@ -374,6 +374,32 @@ def test_explicit_history_month_keeps_current_edition_and_publication_cutoff() -
         )
 
 
+def test_explicit_history_month_accepts_only_same_native_title() -> None:
+    # The official March 2026 monthly index has the title "2026.3".
+    index = _HISTORY_INDEX.replace(
+        b"<tr><td>Oct.2026",
+        b'<tr><td>Mar.2026</td><td>May.28.2026(Detailed)</td><td><a title="2026.3" '
+        b'href="./trade-st_e/2026/2026036e.xml">XML</a></td></tr><tr><td>Oct.2026',
+    )
+    release = MonthlyRelease(
+        date(2026, 3, 1),
+        date(2026, 5, 28),
+        "Detailed",
+        "https://www.customs.go.jp/toukei/shinbun/trade-st_e/2026/2026036e.xml",
+    )
+    for variant in (index, index.replace(b'title="2026.3"', b'title="2026.03"')):
+        assert (
+            select_monthly_release(variant, end=date(2027, 1, 2), period_start=release.period_start)
+            == release
+        )
+    with pytest.raises(ValueError, match="no unique XML link"):
+        select_monthly_release(
+            index.replace(b'title="2026.3"', b'title="2026.4"'),
+            end=date(2027, 1, 2),
+            period_start=release.period_start,
+        )
+
+
 def test_read_exact_trade_history_without_index_reconstruction(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

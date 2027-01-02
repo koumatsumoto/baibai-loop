@@ -224,7 +224,9 @@ def select_monthly_release(
         for node in cell.walk()
         if node.tag == "a" and node.text().strip() == "XML"
     ]
-    if len(links) != 1 or links[0].attrs.get("title") != f"{first:%Y.%m}":
+    # The official index uses both YYYY.MM and YYYY.M for the same month.
+    titles = {f"{first:%Y.%m}", f"{first.year}.{first.month}"}
+    if len(links) != 1 or links[0].attrs.get("title") not in titles:
         raise ValueError("selected Japan Customs monthly release has no unique XML link")
     href = links[0].attrs.get("href", "")
     if not href.startswith("./"):
