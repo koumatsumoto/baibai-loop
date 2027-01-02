@@ -30,8 +30,22 @@ from baibai_engine.cli.investment_judgment import build_parser as jp_research_pa
         ),
         (
             us_research_parser,
-            ("retained-close", "sec-filing", "draft-digest", "save", "render"),
-            ("proposal-digest", "proposal-save", "proposal-show"),
+            (
+                "retained-close",
+                "captured-close",
+                "sec-filing",
+                "sec-filing-facts",
+                "calendar-proof",
+            ),
+            (
+                "draft-digest",
+                "save",
+                "render",
+                "check-render",
+                "proposal-digest",
+                "proposal-save",
+                "proposal-show",
+            ),
         ),
     ],
 )

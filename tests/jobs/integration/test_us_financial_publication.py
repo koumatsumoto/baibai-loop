@@ -24,7 +24,6 @@ from baibai_engine.investment_judgment.workflow.us_issuer_evidence import (
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     _reported_annual_cash_detail,
     read_us_discovery_context,
-    require_saved_us_candidate,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
 from baibai_engine.machine_analysis.generation.query import read_generation
@@ -1397,17 +1396,6 @@ def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitti
     assert [row["symbol"] for row in normal["candidates"]] == [has_gap["symbol"]]
     for key in ("generation_id", "screening_selection_id", "selection_sha256"):
         assert gaps[key] == normal[key]
-    with pytest.raises(ValueError, match="does not describe the selected"):
-        require_saved_us_candidate(
-            path,
-            generation_id=gaps["generation_id"],
-            selection_id=gaps["screening_selection_id"],
-            selection_sha256=gaps["selection_sha256"],
-            session=fixed.technical.price_session,
-            known_at=datetime.now(UTC),
-            listing=(not_admitted["primary_mic"], not_admitted["symbol"]),
-            issuer_cik=sec_fixture._CIK,
-        )
     assert sha256(path.read_bytes()).digest() == before
 
 
@@ -1572,18 +1560,6 @@ def test_reported_annual_cash_is_only_a_compact_us_input_inspection(
         else:
             assert detail["prior"]["operating_cash_flow_after_ppe"] == prior
             assert detail["prior"]["revenue_usd"] == 100
-        # Even an available annual-cash inspection is not a formal candidate receipt.
-        with pytest.raises(ValueError, match="does not describe the selected"):
-            require_saved_us_candidate(
-                path,
-                generation_id=view["generation_id"],
-                selection_id=view["screening_selection_id"],
-                selection_sha256=view["selection_sha256"],
-                session=ready.technical.price_session,
-                known_at=datetime.now(UTC),
-                listing=(subject["primary_mic"], subject["symbol"]),
-                issuer_cik=sec_fixture._CIK,
-            )
     after = _read(path)
     assert after["candidates"] == normal["candidates"]
     assert after["selection_sha256"] == normal["selection_sha256"]
@@ -2146,17 +2122,6 @@ def test_positive_annual_cash_does_not_require_resolved_revenue(tmp_path, preced
     assert detail["revenue_usd"] is detail["revenue_concept"] is None
     assert detail["revenue_unavailable_reason"] == reason
     assert detail["prior"]["operating_cash_flow_after_ppe"] == 11
-    with pytest.raises(ValueError, match="does not describe the selected"):
-        require_saved_us_candidate(
-            path,
-            generation_id=view["generation_id"],
-            selection_id=view["screening_selection_id"],
-            selection_sha256=view["selection_sha256"],
-            session=ready.technical.price_session,
-            known_at=datetime.now(UTC),
-            listing=(subject["primary_mic"], subject["symbol"]),
-            issuer_cik=sec_fixture._CIK,
-        )
     model = read_generation(normal["generation_id"], path=path, market="US").result(
         "company_financials", target.instrument_id
     )
@@ -2378,25 +2343,15 @@ def test_published_input_gap_compares_release_clock_against_the_actual_short_clo
 
 
 @pytest.mark.parametrize(
-    ("reason", "rebound", "error"),
+    ("reason", "rebound", "corrupt"),
     [
-        (
-            "remove_required_financial",
-            True,
-            "US financial candidate differs from its saved SEC model",
-        ),
-        (
-            "replace_optional_technical",
-            False,
-            "US candidate differs from its saved technical evidence",
-        ),
-        ("technical_only", True, None),
-        ("financial_only", False, None),
+        ("remove_required_financial", True, True),
+        ("replace_optional_technical", False, True),
+        ("technical_only", True, False),
+        ("financial_only", False, False),
     ],
 )
-def test_cli_and_report_admission_use_same_saved_candidate_evidence(
-    tmp_path, capsys, mocker, reason, rebound, error
-):
+def test_cli_verifies_saved_candidate_models(tmp_path, capsys, mocker, reason, rebound, corrupt):
     ready = _financial_input()
     target = ready.technical.rows[0].target
     if reason == "technical_only":
@@ -2415,7 +2370,7 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
     create_snapshot(writer, restored, compact=True)
     # Reopen the same index and clock after a constituent model went missing
     # or differed. The selection fingerprint alone cannot prove its models.
-    if error is not None:
+    if corrupt:
         with closing(connect(restored)) as conn, conn:
             key = (source["generation_id"], target.instrument_id)
             if reason == "remove_required_financial":
@@ -2461,34 +2416,12 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
         now=evidence_cutoff,
     )
     assert plan.call_count == 1
-    if error is None:
+    if not corrupt:
         assert status == 0
         assert loads(capsys.readouterr().out)["candidates"] == [expected]
     else:
         assert status == 3
         assert loads(capsys.readouterr().out)["status"] == "invalid_source"
-
-    def admit(issuer=sec_fixture._CIK):
-        require_saved_us_candidate(
-            restored,
-            generation_id=source["generation_id"],
-            selection_id=source["screening_selection_id"],
-            selection_sha256=source["selection_sha256"],
-            session=ready.technical.price_session,
-            known_at=evidence_cutoff,
-            listing=target.listing_key,
-            issuer_cik=issuer,
-        )
-
-    if error is None:
-        admit()
-        assert plan.call_count == 2
-        if reason == "financial_only":
-            with pytest.raises(ValueError, match="issuer differs"):
-                admit("0000000001")
-    else:
-        with pytest.raises(ValueError, match=error):
-            admit()
 
 
 @pytest.mark.parametrize("from_prepared", [False, True], ids=["new", "saved"])

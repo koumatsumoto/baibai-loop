@@ -14,11 +14,11 @@ from httpx2 import ByteStream, MockTransport, Response
 from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
 from tools.experiments import us_research_close_capture as job
 from tools.experiments.us_research_report import _daily_close_proof
+from tools.experiments.us_research_report import main as research_cli
 
 from baibai_engine.data_collection.providers.alpaca import BARS_URL, DailyBarsQuery
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.data_collection.receipts.fixed_us import read_calendar_proof_file
-from baibai_engine.investment_judgment.us_research import sip_daily_close_fields
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
 
@@ -225,18 +225,33 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
     assert ("end_at" in spec) == (wire_end is not None)
     if wire_end is not None:
         assert spec["end_at"] == wire_end.isoformat()
-    draft = SimpleNamespace(
-        expected_session_et=_DAY, session_close_at=session.close_at, cutoff_at=observed_at
+    capture, committed = _daily_close_proof(
+        manifest, session_et=_DAY, session_close_at=session.close_at, cutoff_at=observed_at
     )
-    capture, _ = _daily_close_proof(draft, manifest)
+    assert not committed
     assert capture.query.end_at == wire_end
-    observed = sip_daily_close_fields(
-        capture,
-        ticker="TEST",
-        session_et=_DAY,
-        session_close_at=session.close_at,
-        cutoff_at=observed_at,
+    assert (
+        research_cli(
+            [
+                "captured-close",
+                "--capture",
+                str(manifest),
+                "--calendar-proof",
+                str(tmp_path / "calendar.json"),
+                "--session",
+                str(_DAY),
+                "--venue",
+                "XNYS",
+                "--ticker",
+                "TEST",
+                "--cutoff",
+                observed_at.isoformat(),
+            ],
+            now=observed_at,
+        )
+        == 0
     )
+    observed = json.loads(capsys.readouterr().out)
     assert observed["price_usd"] == "12.7890"
     assert observed["native_response_sha256"] == sha256(_PRICE).hexdigest()
 
@@ -244,23 +259,35 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
         # Offset spelling may change; the original canonical request and source do not.
         spec["end_at"] = wire_end.astimezone(ZoneInfo("America/New_York")).isoformat()
         manifest.write_bytes(canonical_json(spec).encode())
-        assert _daily_close_proof(draft, manifest)[0] == capture
+        assert (
+            _daily_close_proof(
+                manifest, session_et=_DAY, session_close_at=session.close_at, cutoff_at=observed_at
+            )[0]
+            == capture
+        )
 
-        draft.cutoff_at = observed_at - timedelta(microseconds=1)
         with pytest.raises(ValueError, match="not a complete raw SIP capture"):
-            _daily_close_proof(draft, manifest)
-        draft.cutoff_at = observed_at
+            _daily_close_proof(
+                manifest,
+                session_et=_DAY,
+                session_close_at=session.close_at,
+                cutoff_at=observed_at - timedelta(microseconds=1),
+            )
 
         spec["end_at"] = wire_end.replace(tzinfo=None).isoformat()
         manifest.write_bytes(canonical_json(spec).encode())
         with pytest.raises(ValueError, match="exact transfer time"):
-            _daily_close_proof(draft, manifest)
+            _daily_close_proof(
+                manifest, session_et=_DAY, session_close_at=session.close_at, cutoff_at=observed_at
+            )
 
         spec["end_at"] = wire_end.isoformat()
         spec["pages"][0]["received_at"] = (observed_at - timedelta(seconds=1)).isoformat()
         manifest.write_bytes(canonical_json(spec).encode())
         with pytest.raises(ValueError, match="fixed session and receipt window"):
-            _daily_close_proof(draft, manifest)
+            _daily_close_proof(
+                manifest, session_et=_DAY, session_close_at=session.close_at, cutoff_at=observed_at
+            )
 
 
 @pytest.mark.parametrize(

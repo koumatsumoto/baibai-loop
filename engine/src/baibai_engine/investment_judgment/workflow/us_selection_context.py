@@ -1,4 +1,4 @@
-"""Read and verify explicitly selected US discovery candidates from a pinned Runs."""
+"""Read US discovery candidates and their model evidence from a pinned Runs."""
 
 from collections import Counter
 from contextlib import closing
@@ -11,10 +11,8 @@ from zoneinfo import ZoneInfo
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
-from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
-    read_latest_us_discovery_id_from_connection,
     read_us_discovery_selection_from_connection,
     reported_us_technical_adjusted_close,
     validate_saved_us_candidate_models,
@@ -37,11 +35,8 @@ from baibai_engine.machine_analysis.generation.query import (
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
-    SecReportedBalanceFacts,
     SecRevenueAmbiguity,
-    sec_filing_index_url,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.machine_analysis.screening.discovery_contract import REPORTED_CASH_GENERATION
 from baibai_engine.machine_analysis.screening.us_financial_projection import USFinancialOperands
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
@@ -532,172 +527,3 @@ def _read_reported_annual_cash(
                 ):
                     details[subject] = detail
     return details, {"common_price_ready": len(scope), "financial_models_read": models_read}
-
-
-def _earliest_sec_filing_citation(
-    issuer_cik: str, accession: str, citations: tuple[tuple[str, datetime], ...]
-) -> datetime | None:
-    # A canonical document path supplies only the known accession's acceptance
-    # floor, not proof that the cited file or financial claim was verified.
-    matching = []
-    for source, at in citations:
-        try:
-            query = SecFilingDocumentQuery(issuer_cik, accession, source.rsplit("/", 1)[-1])
-        except ValueError:
-            continue
-        if source == query.url:
-            matching.append(at)
-    return min(matching, default=None)
-
-
-def _check_selected_filing_clock(
-    issuer_cik: str,
-    raw: JsonValue,
-    citations: tuple[tuple[str, datetime], ...],
-) -> None:
-    # A fragment locates text inside the same exact selected SEC archive document.
-    citations = tuple((source.partition("#")[0], at) for source, at in citations)
-    if not isinstance(raw, dict) or raw.get("issuer_cik") != issuer_cik:
-        return
-    accession = raw.get("periodic_accession")
-    if not isinstance(accession, str):
-        return
-    observations = (
-        ISSUER_OBSERVATIONS_ADAPTER.validate_python(raw)
-        if raw.get("year_end_release") is not None or raw.get("preceding_annual_cash") is not None
-        else None
-    )
-    if observations is not None and (release := observations.year_end_release) is not None:
-        release_sources = (
-            sec_filing_index_url(issuer_cik, release.release_accession),
-            release.exhibit_url,
-        )
-        if any(source in release_sources and at < release.accepted_at for source, at in citations):
-            raise ValueError("SEC filing citation precedes EDGAR acceptance")
-    # A preceding annual source used in the cash research is independently
-    # pinned. Its known EDGAR acceptance is also a floor for a same-filing citation.
-    if observations is not None and (preceding := preceding_annual_scope(observations)):
-        annual, prior_accession, _ = preceding
-        prior_url = sec_filing_index_url(issuer_cik, prior_accession)
-        prior_observed = _earliest_sec_filing_citation(issuer_cik, prior_accession, citations)
-        if prior_observed is not None:
-            prior_source = next(
-                fact
-                for row in annual
-                for fact in (row.current, row.prior)
-                if isinstance(fact, SecIssuerUsdObservation)
-            )
-            witness = prior_source.publicly_observed_by
-            if (
-                witness is not None
-                and witness.index_url == prior_url
-                and prior_observed < prior_source.filing.accepted_at
-            ):
-                raise ValueError("SEC filing citation precedes EDGAR acceptance")
-    url = sec_filing_index_url(issuer_cik, accession)
-    observed = _earliest_sec_filing_citation(issuer_cik, accession, citations)
-    if observed is None:
-        return
-    if observations is None:
-        observations = ISSUER_OBSERVATIONS_ADAPTER.validate_python(raw)
-    periodic = observations.periodic
-    if not isinstance(periodic, tuple):
-        return
-    columns = (column for pair in periodic for column in (pair.current, pair.prior))
-    for column in columns:
-        for fact in column.candidates if isinstance(column, SecRevenueAmbiguity) else (column,):
-            if not isinstance(fact, SecIssuerUsdObservation):
-                continue
-            filing = fact.filing
-            if (filing.issuer_cik, filing.accession) == (issuer_cik, accession):
-                if observed < filing.accepted_at:
-                    raise ValueError("SEC filing citation precedes EDGAR acceptance")
-                return
-
-    # A short comparative fiscal year may leave no comparable columns while
-    # retaining the selected 10-K's independent balance or DEI share evidence.
-    # Only its exact current filing/index witness supplies the acceptance floor.
-    for evidence in (observations.reported_balance_facts, observations.reported_common_shares):
-        if evidence is None:
-            continue
-        filing = evidence.filing
-        witness = evidence.publicly_observed_by
-        if (
-            (filing.issuer_cik, filing.accession) != (issuer_cik, accession)
-            or (witness.issuer_cik, witness.accession, witness.report_end, witness.index_url)
-            != (issuer_cik, accession, observations.periodic_period_end, url)
-            or (
-                isinstance(evidence, SecReportedBalanceFacts)
-                and evidence.measurement_date != observations.periodic_period_end
-            )
-            or not filing.receipt_id
-            or not evidence.companyfacts_receipt_id
-            or not witness.receipt_id
-            or filing.accepted_at.utcoffset() is None
-        ):
-            continue
-        if observed < filing.accepted_at:
-            raise ValueError("SEC filing citation precedes EDGAR acceptance")
-        return
-
-
-def require_saved_us_candidate(
-    path: Path,
-    *,
-    generation_id: str,
-    selection_id: str,
-    selection_sha256: str,
-    session: date,
-    selection_session: date | None = None,
-    checked_at: datetime | None = None,
-    known_at: datetime,
-    listing: ListingKey,
-    issuer_cik: str,
-    financial_citations: tuple[tuple[str, datetime], ...] = (),
-) -> str:
-    """Verify the signed selection. Only the latest known selection may bridge a price-day lag."""
-    with closing(connect_read_only(path)) as connection:
-        connection.execute("BEGIN")
-        saved = read_us_discovery_selection_from_connection(
-            connection,
-            selection_id=selection_id,
-            as_of=session,
-            known_at=known_at,
-            expected_generation_id=generation_id,
-        )
-        if (
-            saved is None
-            or saved.selection_id != selection_id
-            or saved.price_session != (selection_session or session).isoformat()
-            or saved.sha256 != selection_sha256
-        ):
-            raise ValueError("report differs from its fixed US screening publication")
-        if selection_session is not None and selection_session != session:
-            # The original evidence must be knowable at the report cutoff. A later
-            # publication in the supplied Runs may supersede it before a new save.
-            latest_id = read_latest_us_discovery_id_from_connection(
-                connection, as_of=session, known_at=checked_at or known_at
-            )
-            if latest_id != selection_id:
-                raise ValueError("a newer US screening publication supersedes the delayed basis")
-        # The selected row owns the model key. The current target list is not an
-        # authority over the issuer, class or price observations already collected.
-        matches = [item for item in saved.result.rows if (item.primary_mic, item.symbol) == listing]
-        if len(matches) != 1 or not matches[0].admits_research:
-            raise ValueError("report does not describe the selected US screening candidate")
-        row = matches[0]
-        models = read_research_slice(
-            connection,
-            saved.metadata,
-            targets=(row.instrument_id,),
-            stock_model_ids=_CANDIDATE_MODEL_IDS,
-        )
-        _, financial = validate_saved_us_candidate_models(models, row)
-        if financial is not None:
-            if financial.payload.get("issuer_cik") != issuer_cik:
-                raise ValueError("report issuer differs from its selected SEC evidence")
-            if financial_citations:
-                _check_selected_filing_clock(
-                    issuer_cik, financial.payload.get("issuer_observations"), financial_citations
-                )
-        return row.instrument_id
