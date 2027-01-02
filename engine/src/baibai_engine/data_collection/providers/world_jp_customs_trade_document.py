@@ -257,17 +257,17 @@ def _section_title(direction: TradeDirection, label: str) -> str:
     return f"{prefix} by Principal Commodity{geography}({label})"
 
 
-def read_trade_rows(body: bytes, *, release: MonthlyRelease) -> tuple[TradeRow, ...]:
-    """Validate source identity and interpret only the approved full monthly tables."""
+def read_monthly_release_root(body: bytes, *, release: MonthlyRelease) -> Element:
+    """Read the original once and validate its monthly source identity."""
     _validate_release(release)
     try:
-        root = ET.fromstring(body, forbid_dtd=True)
+        root: Element = ET.fromstring(body, forbid_dtd=True)
     except (ET.ParseError, DefusedXmlException) as exc:
         raise ValueError("invalid Japan Customs XML original") from exc
     if root.tag != "hodoxml":
         raise ValueError("Japan Customs XML root differs")
     headers = root.findall("sogakutsuki")
-    description, export_edition, import_edition = _EDITIONS[release.edition_code]
+    description, _, _ = _EDITIONS[release.edition_code]
     first = release.period_start
     month = _month_text(first)
     if (
@@ -278,12 +278,27 @@ def read_trade_rows(body: bytes, *, release: MonthlyRelease) -> tuple[TradeRow, 
         or _field(headers[0], "title") != f"Value of Exports and Imports {month} ({description})"
     ):
         raise ValueError("Japan Customs original month/date/edition differs from release index")
+    return root
+
+
+def read_trade_rows(body: bytes, *, release: MonthlyRelease) -> tuple[TradeRow, ...]:
+    """Validate source identity and interpret the approved principal-commodity tables."""
+    return read_trade_rows_from_root(
+        read_monthly_release_root(body, release=release), release=release
+    )
+
+
+def read_trade_rows_from_root(root: Element, *, release: MonthlyRelease) -> tuple[TradeRow, ...]:
+    """Read principal commodities from the already validated monthly release root."""
+    header = root.findall("sogakutsuki")[0]
+    _, export_edition, import_edition = _EDITIONS[release.edition_code]
+    month = _month_text(release.period_start)
     sections: dict[str, Element] = {}
-    for section in root.findall("shuyochiikikunihin"):
-        title = _field(section, "title")
+    for table in root.findall("shuyochiikikunihin"):
+        title = _field(table, "title")
         if title in sections:
             raise ValueError("duplicate Japan Customs principal commodity table")
-        sections[title] = section
+        sections[title] = table
     rows: list[TradeRow] = []
     directions: tuple[TradeDirection, ...] = ("export", "import")
     for direction in directions:
@@ -340,7 +355,7 @@ def read_trade_rows(body: bytes, *, release: MonthlyRelease) -> tuple[TradeRow, 
             if seen != commodities.keys():
                 raise ValueError("Japan Customs selected principal commodity coverage differs")
     for direction in directions:
-        totals = headers[0].findall(direction)
+        totals = header.findall(direction)
         if len(totals) != 1:
             raise ValueError("Japan Customs original lacks its monthly total")
         amount = _integer(_field(totals[0], "sogakutonen"))

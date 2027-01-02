@@ -63,7 +63,7 @@ describe('Japan principal-commodity trade observation', () => {
   })
   it('shows Japan source scope, actual amount and independently signed quantity changes, not a country forecast', () => {
     const japan = card('JP', rows)
-    expect(japan).toContain('日本の品目別貿易')
+    expect(japan).toContain('日本の貿易')
     expect(japan).toContain('aria-label="日本の貿易の取引先"')
     expect(japan).toContain('EU（集計）')
     expect(japan).not.toContain('value="KR"')
@@ -98,6 +98,6 @@ describe('Japan principal-commodity trade observation', () => {
     expect(html).not.toContain('>0.<span class="numeric-fraction">0</span>%')
     expect(html).toContain('速報値 · CIF')
     const emptyScope = tradeScope(rows, 'JP', 'EU', 'import')!
-    expect(render(createElement(WorldTradeRows, { scope: emptyScope, direction: 'import' }))).toContain('この期間・方向の貿易資料は未収録です。')
+    expect(render(createElement(WorldTradeRows, { scope: emptyScope, direction: 'import' }))).toContain('この期間・方向の品目別貿易資料は未収録です。')
   })
 })

@@ -19,11 +19,13 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldPolicyEvent,
     WorldPolicyFact,
     WorldReceipt,
+    WorldTradeIndex,
     WorldTradeObservation,
 )
 from baibai_engine.opportunities.model import OpportunityAssessment
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.world_economy.projection import build_world_view, read_world_documents
+from baibai_engine.world_economy.view import world_view_bytes
 from baibai_jobs.publication.lease import acquire
 from baibai_jobs.publication.world import WORLD_VIEW_KEY, publish_current, read_current
 
@@ -44,7 +46,9 @@ DOCUMENT = SourceDocument(
 )
 
 
-def project(path, *, as_of, known_at, published_at, growth=1.0, complete=True, trade=()):
+def project(
+    path, *, as_of, known_at, published_at, growth=1.0, complete=True, trade=(), trade_indices=()
+):
     [(family, document)] = list(read_world_documents(path, as_of=as_of, known_at=known_at))
     assert family == "macro"
     assert document == DOCUMENT
@@ -128,6 +132,7 @@ def project(path, *, as_of, known_at, published_at, growth=1.0, complete=True, t
         policies=policies,
         market_observation=None,
         trade=trade,
+        trade_indices=trade_indices,
     )
 
 
@@ -201,6 +206,7 @@ def test_trade_extension_is_one_existing_view_publication_and_real_assessment_so
     private, serving, _, _ = stores
     before = publish(stores, tmp_path)
     assert b'"trade"' not in before.serving.payload
+    assert b'"trade_indices"' not in before.serving.payload
     observation = WorldTradeObservation(
         reporter_area_id="JP",
         partner_code="US",
@@ -245,11 +251,47 @@ def test_trade_extension_is_one_existing_view_publication_and_real_assessment_so
         }
     )
 
+    index = WorldTradeIndex(
+        reporter_area_id="JP",
+        partner_code="WORLD",
+        partner_label="World",
+        partner_kind="aggregate",
+        direction="import",
+        period_start=date(2026, 11, 1),
+        period_end=date(2026, 11, 30),
+        published_on=date(2026, 12, 25),
+        base_year=2020,
+        observation_status="provisional",
+        value_index=155.3,
+        quantity_index=97.5,
+        price_index=158.4,
+        value_yoy_percent=5.9,
+        quantity_yoy_percent=-2.0,
+        price_yoy_percent=8.1,
+        definition="synthetic trade index, not actual money or unit price",
+        receipt=observation.receipt,
+    )
+    missing_index = WorldTradeIndex.model_validate(
+        index.model_dump(mode="python")
+        | {
+            "direction": "export",
+            "value_index": None,
+            "quantity_index": None,
+            "price_index": None,
+            "value_yoy_percent": None,
+            "quantity_yoy_percent": None,
+            "price_yoy_percent": None,
+        }
+    )
+
     def with_trade(path, **kwargs):
-        return project(path, **kwargs, trade=[observation, missing])
+        return project(
+            path, **kwargs, trade=[observation, missing], trade_indices=[index, missing_index]
+        )
 
     expanded = publish(stores, tmp_path, with_trade)
     assert expanded.receipt.bind(expanded.serving.payload).trade == (missing, observation)
+    assert expanded.receipt.bind(expanded.serving.payload).trade_indices == (missing_index, index)
     assert expanded.receipt.generation != before.receipt.generation
     item = world_assessment_input(
         expanded.serving.payload, expanded.receipt, as_of=AS_OF, known_at=KNOWN
@@ -288,6 +330,42 @@ def test_trade_extension_is_one_existing_view_publication_and_real_assessment_so
         failure = capsys.readouterr()
         assert "unavailable" in failure.err or "duplicate" in failure.err
         assert not failure.out
+    index_selection = ["--trade-index", "JP", "WORLD", "import", "2026-11-01"]
+    assert assessment_cli([*args, *index_selection]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["input"]["series_ids"] == ["world_jp_customs_trade"]
+    [selected] = result["selections"]
+    assert selected["kind"] == "trade_index"
+    assert selected["observation"] == index.model_dump(mode="json")
+    assert "日本 世界からの輸入・貿易指数（2020年=100）" in selected["evidence"]["label"]
+    assert selected["evidence"]["public_url"] == index.receipt.source_url
+    for invalid in (
+        ["--trade-index", "JP", "WORLD", "export", "2026-11-01"],
+        ["--trade-index", "JP", "WORLD", "import", "2026-12-01"],
+        index_selection * 2,
+    ):
+        assert assessment_cli([*args, *invalid]) == 1
+        failure = capsys.readouterr()
+        assert "unavailable" in failure.err or "duplicate" in failure.err
+        assert not failure.out
+    for rows, expected in (
+        ([index], ("world_jp_customs_trade", SOURCE)),
+        ([missing_index], (SOURCE,)),
+    ):
+        index_view = project(
+            tmp_path / "canonical.sqlite",
+            as_of=AS_OF,
+            known_at=KNOWN,
+            published_at=KNOWN,
+            trade_indices=rows,
+        )
+        index_serving = VerifiedMemoryR2Store()
+        index_serving.store_object(WORLD_VIEW_KEY, world_view_bytes(index_view))
+        fixed = read_current(index_serving, clock=lambda: KNOWN)
+        only = world_assessment_input(
+            fixed.serving.payload, fixed.receipt, as_of=AS_OF, known_at=KNOWN
+        )
+        assert only.series_ids == expected
     assert publish(stores, tmp_path, with_trade).serving == expanded.serving
     assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]
     assert private.put_keys == []

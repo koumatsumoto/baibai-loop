@@ -59,6 +59,14 @@ def world_assessment_input(
             for row in view.trade
             if row.value_million_jpy is not None or row.quantity is not None
         }
+        | {
+            row.receipt.source_id
+            for row in view.trade_indices
+            if any(
+                level is not None
+                for level in (row.value_index, row.quantity_index, row.price_index)
+            )
+        }
     )
     return _assessment_input(view, receipt, sources)
 
@@ -104,6 +112,7 @@ def world_research_input(
     capital: tuple[tuple[str, str, str], ...] = (),
     policy: tuple[tuple[str, str], ...] = (),
     trade: tuple[tuple[str, str, str, str, str], ...] = (),
+    trade_index: tuple[tuple[str, str, str, str], ...] = (),
 ) -> dict[str, object]:
     """Select exact observations; no inferred company exposure or valuation.
 
@@ -112,9 +121,9 @@ def world_research_input(
     for the explicitly requested fact.
     """
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
-    if not (macro or capital or policy or trade):
+    if not (macro or capital or policy or trade or trade_index):
         raise ValueError("world research input requires an explicit observation or policy fact")
-    if any(len(keys) != len(set(keys)) for keys in (macro, capital, policy, trade)):
+    if any(len(keys) != len(set(keys)) for keys in (macro, capital, policy, trade, trade_index)):
         raise ValueError("duplicate world research selection")
     areas = {area.area_id: area.name for area in view.areas}
     sources: set[str] = set()
@@ -196,6 +205,45 @@ def world_research_input(
                 "kind": "trade",
                 "observation": transaction.model_dump(mode="json"),
                 "evidence": _evidence(label, transaction.receipt),
+            }
+        )
+    for index_key in trade_index:
+        index_rows = [
+            row
+            for row in view.trade_indices
+            if (row.reporter_area_id, row.partner_code, row.direction, row.period_start.isoformat())
+            == index_key
+        ]
+        if len(index_rows) != 1 or all(
+            level is None
+            for level in (
+                index_rows[0].value_index,
+                index_rows[0].quantity_index,
+                index_rows[0].price_index,
+            )
+        ):
+            raise ValueError(f"world trade index observation is unavailable: {index_key}")
+        index_row = index_rows[0]
+        sources.add(index_row.receipt.source_id)
+        partner = (
+            "世界"
+            if index_row.partner_code == "WORLD"
+            else areas.get(index_row.partner_code, index_row.partner_label)
+        )
+        direction = (
+            f"{partner}向け輸出" if index_row.direction == "export" else f"{partner}からの輸入"
+        )
+        label = _period(
+            f"{areas[index_row.reporter_area_id]} {direction}・貿易指数"
+            f"（{index_row.base_year}年=100）",
+            index_row.period_start,
+            index_row.period_end,
+        )
+        selections.append(
+            {
+                "kind": "trade_index",
+                "observation": index_row.model_dump(mode="json"),
+                "evidence": _evidence(label, index_row.receipt),
             }
         )
     for event_id, fact_label in policy:

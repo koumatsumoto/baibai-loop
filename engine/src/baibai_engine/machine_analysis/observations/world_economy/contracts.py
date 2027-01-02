@@ -243,6 +243,47 @@ class WorldTradeObservation(_Record):
         return self
 
 
+class WorldTradeIndex(_Record):
+    """Published monthly trade index series, not a product unit price or nominal amount."""
+
+    reporter_area_id: Literal["JP"]
+    partner_code: Literal["WORLD", "US", "CN", "EU", "ASIA"]
+    partner_label: Text
+    partner_kind: Literal["country", "aggregate"]
+    direction: Literal["export", "import"]
+    period_start: date
+    period_end: date
+    published_on: date
+    base_year: Literal[2020]
+    observation_status: Literal["reported", "provisional"]
+    value_index: Annotated[float, Field(ge=0)] | None
+    quantity_index: Annotated[float, Field(ge=0)] | None
+    price_index: Annotated[float, Field(ge=0)] | None
+    value_yoy_percent: Annotated[float, Field(ge=-100)] | None
+    quantity_yoy_percent: Annotated[float, Field(ge=-100)] | None
+    price_yoy_percent: Annotated[float, Field(ge=-100)] | None
+    definition: Text
+    receipt: WorldReceipt
+
+    @model_validator(mode="after")
+    def source_dimensions(self) -> Self:
+        _period(self.period_start, self.period_end, "monthly")
+        if self.published_on < self.period_end:
+            raise ValueError("trade index publication is earlier than its completed month")
+        if (self.partner_kind == "country") != (self.partner_code in {"US", "CN"}):
+            raise ValueError("trade index geography differs from its reported partner kind")
+        if any(
+            level is None and change is not None
+            for level, change in (
+                (self.value_index, self.value_yoy_percent),
+                (self.quantity_index, self.quantity_yoy_percent),
+                (self.price_index, self.price_yoy_percent),
+            )
+        ):
+            raise ValueError("trade index year-on-year change requires its reported level")
+        return self
+
+
 class WorldPolicyFact(_Record):
     label: Text
     value: float

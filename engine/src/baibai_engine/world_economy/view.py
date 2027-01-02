@@ -17,6 +17,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldObservation,
     WorldPolicyEvent,
     WorldReceipt,
+    WorldTradeIndex,
     WorldTradeObservation,
     previous_quarter,
     quarter_start,
@@ -60,6 +61,7 @@ class WorldContent(BaseModel):
     policies: tuple[WorldPolicyEvent, ...]
     # An unobserved trade panel is absent, not an empty claim about transactions.
     trade: tuple[WorldTradeObservation, ...] = Field(default=(), exclude_if=lambda rows: not rows)
+    trade_indices: tuple[WorldTradeIndex, ...] = Field(default=(), exclude_if=lambda rows: not rows)
     market_observation: MarketObservation | None
 
     def content_sha256(self) -> str:
@@ -71,7 +73,7 @@ class WorldContent(BaseModel):
         )
         # A new receipt of identical bytes is a freshness confirmation, not
         # new economic content. Keep the actual clock in the transmitted view.
-        for group in ("macro", "capital", "policies", "trade"):
+        for group in ("macro", "capital", "policies", "trade", "trade_indices"):
             for row in content.get(group, ()):
                 if row["receipt"] is not None:
                     row["receipt"].pop("received_at")
@@ -87,6 +89,7 @@ class WorldContent(BaseModel):
             *(row.receipt for row in self.capital),
             *(row.receipt for row in self.policies),
             *(row.receipt for row in self.trade),
+            *(row.receipt for row in self.trade_indices),
         )
 
     @model_validator(mode="after")
@@ -117,6 +120,12 @@ class WorldContent(BaseModel):
             row.reporter_area_id not in allowed for row in self.trade
         ):
             raise ValueError("world trade scope contains duplicate or unknown coordinates")
+        index_keys = {
+            (row.reporter_area_id, row.partner_code, row.direction, row.period_start)
+            for row in self.trade_indices
+        }
+        if len(index_keys) != len(self.trade_indices):
+            raise ValueError("world trade index scope contains duplicate coordinates")
         return self
 
 
@@ -140,6 +149,10 @@ class WorldView(WorldContent):
             or any(event.published_on > self.as_of for event in self.policies)
             or any(
                 row.period_end > self.as_of or row.published_on > self.as_of for row in self.trade
+            )
+            or any(
+                row.period_end > self.as_of or row.published_on > self.as_of
+                for row in self.trade_indices
             )
         ):
             raise ValueError("world view includes an observation after its period cutoff")

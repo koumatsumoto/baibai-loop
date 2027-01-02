@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldPolicyEvent,
     WorldPolicyFact,
     WorldReceipt,
+    WorldTradeIndex,
     WorldTradeObservation,
     quarter_end,
 )
@@ -156,7 +157,15 @@ def _ready(*, receipt=None):
 
 
 def _build(
-    macro=(), capital=(), policies=(), *, trade=(), known_at=KNOWN, published_at=KNOWN, as_of=AS_OF
+    macro=(),
+    capital=(),
+    policies=(),
+    *,
+    trade=(),
+    trade_indices=(),
+    known_at=KNOWN,
+    published_at=KNOWN,
+    as_of=AS_OF,
 ):
     return build_world_view(
         as_of=as_of,
@@ -167,6 +176,7 @@ def _build(
         policies=policies,
         market_observation=None,
         trade=trade,
+        trade_indices=trade_indices,
     )
 
 
@@ -241,6 +251,67 @@ def test_optional_trade_does_not_replace_prior_wire_or_interpret_unobserved_as_z
 def test_trade_source_dimensions_are_not_interchangeable(changes):
     with pytest.raises(ValidationError):
         _trade(**changes)
+
+
+def _trade_index(*, receipt=None, **changes):
+    values = dict(
+        reporter_area_id="JP",
+        partner_code="WORLD",
+        partner_label="WORLD",
+        partner_kind="aggregate",
+        direction="import",
+        period_start=date(2026, 11, 1),
+        period_end=date(2026, 11, 30),
+        published_on=date(2026, 12, 25),
+        base_year=2020,
+        observation_status="provisional",
+        value_index=210.0,
+        quantity_index=103.0,
+        price_index=204.0,
+        value_yoy_percent=25.5,
+        quantity_yoy_percent=4.1,
+        price_yoy_percent=20.3,
+        definition="Synthetic source-defined indexes, 2020=100.",
+        receipt=receipt or _receipt(source_id="world_jp_customs_trade"),
+    )
+    return WorldTradeIndex.model_validate(values | changes)
+
+
+def test_trade_index_is_separate_optional_actual_value_and_quantity_with_same_receipt():
+    trade = _trade()
+    before = _build(*_ready(), trade=[trade])
+    index = _trade_index(receipt=trade.receipt)
+    after = _build(*_ready(), trade=[trade], trade_indices=[index])
+    assert b'"trade_indices"' not in world_view_bytes(before)
+    assert decode_world_view(world_view_bytes(before)) == before
+    assert after.trade == before.trade
+    assert after.trade_indices == (index,)
+    assert after.generation != before.generation
+    assert index.receipt in after.receipts()
+    assert decode_world_view(world_view_bytes(after)) == after
+    with pytest.raises(ValidationError, match="duplicate coordinates"):
+        _build(trade=[trade], trade_indices=[index, index])
+    with pytest.raises(ValidationError, match="period cutoff"):
+        _build(trade_indices=[index], as_of=date(2026, 12, 24))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"base_year": 2015},
+        {"reporter_area_id": "US"},
+        {"partner_code": "EA"},
+        {"partner_code": "KR"},
+        {"observation_status": "fixed"},
+        {"value_index": None},
+        {"quantity_index": -1},
+        {"price_yoy_percent": -101},
+        {"published_on": date(2026, 11, 29)},
+    ],
+)
+def test_trade_index_source_dimensions_and_actual_levels(changes):
+    with pytest.raises(ValidationError):
+        _trade_index(**changes)
 
 
 def test_complete_pilot_uses_separate_quarters_and_exact_wire():
