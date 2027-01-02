@@ -202,6 +202,47 @@ class WorldCapitalFlow(_Record):
         return self
 
 
+class WorldTradeObservation(_Record):
+    """One official monthly principal-commodity trade observation, not company sales."""
+
+    reporter_area_id: Literal["JP"]
+    partner_code: Literal["WORLD", "US", "CN", "KR", "EU", "ASIA", "ASEAN", "MIDDLE_EAST"]
+    partner_label: Text
+    partner_kind: Literal["country", "aggregate"]
+    direction: Literal["export", "import"]
+    commodity_id: Text
+    commodity_label: Text
+    period_start: date
+    period_end: date
+    published_on: date
+    edition_status: Literal["detailed", "provisional", "fixed", "revised"]
+    value_basis: Literal["FOB", "CIF"]
+    value_million_jpy: Annotated[int, Field(strict=True, ge=0)] | None
+    quantity: Annotated[int, Field(strict=True, ge=0)] | None
+    quantity_unit: Text | None
+    value_yoy_percent: Annotated[float, Field(ge=-100)] | None
+    quantity_yoy_percent: Annotated[float, Field(ge=-100)] | None
+    definition: Text
+    receipt: WorldReceipt
+
+    @model_validator(mode="after")
+    def source_dimensions(self) -> Self:
+        _period(self.period_start, self.period_end, "monthly")
+        if self.published_on < self.period_end:
+            raise ValueError("trade publication is earlier than its completed month")
+        if (self.partner_kind == "country") != (self.partner_code in {"US", "CN", "KR"}):
+            raise ValueError("trade partner kind differs from the source geography")
+        if self.value_basis != ("FOB" if self.direction == "export" else "CIF"):
+            raise ValueError("trade valuation must preserve its export or import basis")
+        if self.quantity is not None and self.quantity_unit is None:
+            raise ValueError("trade quantity requires its reported unit")
+        if (self.value_yoy_percent is not None and self.value_million_jpy is None) or (
+            self.quantity_yoy_percent is not None and self.quantity is None
+        ):
+            raise ValueError("trade year-on-year change requires its reported operand")
+        return self
+
+
 class WorldPolicyFact(_Record):
     label: Text
     value: float

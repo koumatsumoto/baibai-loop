@@ -1006,3 +1006,9 @@ sources:
     provider: world_macro
     acquisition: on_demand
     source_url: https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662
+  world_jp_customs_trade:
+    frequency: monthly
+    provider: world_jp_customs_trade
+    provider_series_id: monthly-principal-commodity
+    acquisition: on_demand
+    source_url: https://www.customs.go.jp/toukei/shinbun/happyou_e.htm

@@ -8,7 +8,9 @@ from typing import Literal
 
 from baibai_engine.primitives.yaml import strict_safe_load
 
-WORLD_DOCUMENT_PROVIDERS = frozenset({"world_macro", "oecd_bop", "world_policy_official"})
+WORLD_DOCUMENT_PROVIDERS = frozenset(
+    {"world_macro", "oecd_bop", "world_policy_official", "world_jp_customs_trade"}
+)
 
 DOCUMENT_PROVIDERS = frozenset(
     {

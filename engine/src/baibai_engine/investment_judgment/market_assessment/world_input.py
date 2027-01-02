@@ -54,6 +54,11 @@ def world_assessment_input(
         {row.receipt.source_id for row in view.macro if row.status == "observed" and row.receipt}
         | {row.receipt.source_id for row in view.capital if row.net_inflow is not None}
         | {event.receipt.source_id for event in view.policies}
+        | {
+            row.receipt.source_id
+            for row in view.trade
+            if row.value_million_jpy is not None or row.quantity is not None
+        }
     )
     return _assessment_input(view, receipt, sources)
 
@@ -98,6 +103,7 @@ def world_research_input(
     macro: tuple[tuple[str, str, str], ...] = (),
     capital: tuple[tuple[str, str, str], ...] = (),
     policy: tuple[tuple[str, str], ...] = (),
+    trade: tuple[tuple[str, str, str, str, str], ...] = (),
 ) -> dict[str, object]:
     """Select exact observations; no inferred company exposure or valuation.
 
@@ -106,9 +112,9 @@ def world_research_input(
     for the explicitly requested fact.
     """
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
-    if not (macro or capital or policy):
+    if not (macro or capital or policy or trade):
         raise ValueError("world research input requires an explicit observation or policy fact")
-    if any(len(keys) != len(set(keys)) for keys in (macro, capital, policy)):
+    if any(len(keys) != len(set(keys)) for keys in (macro, capital, policy, trade)):
         raise ValueError("duplicate world research selection")
     areas = {area.area_id: area.name for area in view.areas}
     sources: set[str] = set()
@@ -155,6 +161,41 @@ def world_research_input(
                 "kind": "capital",
                 "observation": flow.model_dump(mode="json"),
                 "evidence": _evidence(label, flow.receipt),
+            }
+        )
+    for trade_key in trade:
+        transactions = [
+            row
+            for row in view.trade
+            if (
+                row.reporter_area_id,
+                row.partner_code,
+                row.direction,
+                row.commodity_id,
+                row.period_start.isoformat(),
+            )
+            == trade_key
+        ]
+        if len(transactions) != 1 or (
+            transactions[0].value_million_jpy is None and transactions[0].quantity is None
+        ):
+            raise ValueError(f"world trade observation is unavailable: {trade_key}")
+        transaction = transactions[0]
+        sources.add(transaction.receipt.source_id)
+        partner = areas.get(transaction.partner_code, transaction.partner_label)
+        direction = (
+            f"{partner}向け輸出" if transaction.direction == "export" else f"{partner}からの輸入"
+        )
+        label = _period(
+            f"{areas[transaction.reporter_area_id]} {direction}・{transaction.commodity_label}",
+            transaction.period_start,
+            transaction.period_end,
+        )
+        selections.append(
+            {
+                "kind": "trade",
+                "observation": transaction.model_dump(mode="json"),
+                "evidence": _evidence(label, transaction.receipt),
             }
         )
     for event_id, fact_label in policy:

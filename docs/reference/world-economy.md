@@ -9,6 +9,7 @@
 - GDP は季節調整済実質前期比・非年率と前年同期比を別表示。同じ暦四半期で比較し、共通四半期は最低4 pilot 圏の観測がある最新の四半期を選ぶ。それ未満の試用は実際の欠測を残す。物価は headline 同比、政策金利は当局の原定義・レンジで表示する。単一の景況スコアは作らない。
 - 資本取引は金融勘定の直接投資・証券投資・その他投資。原表の資産、負債、純額と符号を残し、純流入は負債増加−資産取得とする。A/Lが不明なら推計せず原報告純額だけを符号反転する。金額は原通貨の通貨単位、残高・評価替えや為替とは別。資本層の共通四半期はGDPと同じとは限らない。
 - 政策は公示と施行・失効・実績報告を区別し、制度税率/上限/交付/実績/目標も別義。イベントは原公示が記述した状態であり、空欄の失効日から現時点の有効性を推定しない。
+- 貿易は日本税関の月次主要品目別輸出・輸入。報告国JP、輸出先/輸入元、主要品目（HS分類ではない）、原表の数量・単位・名目百万円とそれぞれの前年同月比・公表日・版を区別する。輸出FOB、輸入CIF。EUはユーロ圏EAと別で、世界/アジア/ASEAN等は重複するため合算しない。原表の非数値比較を補間せず、丸め表示0は正確な取引量ゼロではない。会社の売上・原価・注文ではなく、戦略の仮説と次の個社調査を選ぶ上流資料とする。
 
 ## 配信境界
 
@@ -27,6 +28,7 @@
 | Taiwan DGBAS / Hong Kong C&SD | DGBAS採録の連鎖実質2021年、saqr原報告と同表y/y。C&SD [310-31007](https://www.censtatd.gov.hk/api/get.php?id=310-31007&lang=en&full_series=1) 実質2024年連鎖・季調済水準とq/q、同版t/t−4 | [Taiwan Open Government Data License](https://data.gov.tw/license) / [Hong Kong DATA.GOV.HK conditions](https://data.gov.hk/en/terms-and-conditions)。出典を明記 |
 | Singapore SingStat | [M015662](https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662) 実質2015年連鎖・季調済水準から同版q/qとy/yを算出。別の非季調前年比を混ぜない | [Singapore Open Data Licence](https://data.gov.sg/open-data-licence)、Department of Statistics出典 |
 | BIS CPI / policy rates | BIS bulk原本（CPI全国headline同比、政策金利の日次原値）。各国の原定義・指標差と実報告日を残す | [BIS Data Portal legal terms](https://data.bis.org/help/legal)。BIS出典を明記し翻訳は非公式、BISの推奨を意味しない |
+| Japan Customs | [月次貿易概況・主要品目](https://www.customs.go.jp/toukei/shinbun/happyou_e.htm) の全文月次XML、対象月末と公表日の別管理、名目百万円・原報告数量/単位と前年比 | [税関利用条件](https://www.customs.go.jp/copyright_e.htm)、[統計利用上の注意](https://www.customs.go.jp/toukei/sankou/howto/riyou.htm)。公式出典を明記、集計区分を企業やHS別実需に置き換えない |
 | OECD BOP | BPM6 1.1、対世界Q・USDの直接/証券/その他投資(A/L/N)。Nは原表A−Lで保存し、純流入だけ反転 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、公表dataflowと定義。dataflow annotationのNonProductionDataflow=trueは意味未確定で、初回はJP MOF/ID BI原表とも照合、取引値の裏付けと版限界を区別 |
 
 初回の比較ではGDPの2026Q3とBOPの2026Q2は異なる。同一版のGDP加速度は隣接四半期のq/q差のみ、前年比は原表又は同じ実質季調水準のt/t−4で算出する。日次政策金利の差は前回実報告日を付記した変化で、発表日ではない。明示NaNを跨いだ変化や空日を生成しない。最新月の最終実報告が欠測なら最新の欠測をそのまま表示し、同じ原本の最後の実測があれば日付付きで別表示する。BOPは2026Q2に優先6圏が3取引区分で比較可能、2026Q3はJP/IDのみの観測であり同じ母集団と比較しない。

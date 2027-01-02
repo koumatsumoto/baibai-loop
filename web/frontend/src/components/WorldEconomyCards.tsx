@@ -145,7 +145,7 @@ function MetricValue({ row, metric, period, previous }: { row: Observation | und
   </div>
 }
 
-function SourceReference({ receipt }: { receipt: Receipt }) {
+export function SourceReference({ receipt }: { receipt: Receipt }) {
   return <span className="type-meta text-muted-foreground">
     <a className="text-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
       href={receipt.source_url} target="_blank" rel="noreferrer noopener">出典</a>
@@ -252,7 +252,6 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
         </details>}
       </div>
     </SectionCard>
-    <WorldMarketObservations areaId={id} observation={view.market_observation} />
   </>
 }
 
