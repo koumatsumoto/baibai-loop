@@ -74,6 +74,7 @@ def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ..
         document.payload,
         completed_through=completed,
         history_start=history_start,
+        received_at=document.fetched_at,
     )
     observations = [
         WorldObservation(

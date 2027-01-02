@@ -10,7 +10,7 @@ import re
 import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlencode
 
@@ -52,6 +52,7 @@ from baibai_engine.data_collection.providers.world_retail_volume_document import
 from baibai_engine.data_collection.providers.world_retail_volume_document import (
     request_url as retail_request_url,
 )
+from baibai_engine.primitives.time import JST
 
 GDP_G20 = "world_oecd_g20_gdp"
 GDP_EXTRA = "world_oecd_extra_gdp"
@@ -613,6 +614,7 @@ def read_macro_rows(
     *,
     completed_through: date,
     history_start: date = FIRST_DAY,
+    received_at: datetime | None = None,
 ) -> tuple[NativeMacroRow, ...]:
     if source_id not in SOURCES:
         raise ValueError("unknown world macro source")
@@ -626,6 +628,23 @@ def read_macro_rows(
         or history_start not in _history_starts(source_id)
     ):
         raise ValueError("world macro source has no requested edition")
+    bulk_received_through = None
+    if received_at is not None and (
+        source_id in NATIONAL_GDP_IDS or source_id in (BIS_CPI, BIS_RATE)
+    ):
+        # A complete bulk request is independent of the requested historical
+        # range. A current receipt must not hide periods already completed
+        # when it was actually received. Unbound historical reads stay valid.
+        if received_at.utcoffset() is None:
+            raise ValueError("world current bulk requires an actual aware receipt")
+        received_day = received_at.astimezone(JST).date()
+        bulk_received_through = (
+            completed_quarter(received_day)
+            if SOURCES[source_id].frequency == "quarterly"
+            else received_day
+        )
+        if completed_through > bulk_received_through:
+            raise ValueError("world current bulk cutoff follows its actual receipt")
     if source_id in OECD_GROWTH_IDS:
         iterator = _oecd_rows(source_id, payload, history_start=history_start)
     elif source_id in NATIONAL_GDP_IDS:
@@ -654,6 +673,8 @@ def read_macro_rows(
             if source_id in OECD_GROWTH_IDS:
                 label = "OECD trade volume" if source_id == OECD_TRADE_VOLUME else "OECD GDP"
                 raise ValueError(f"{label} returned an unrequested future quarter")
+            if bulk_received_through is not None and row.period_end <= bulk_received_through:
+                raise ValueError("world current bulk cutoff would discard completed observations")
             continue
         key = (row.area_id, row.measure, row.period_start)
         if key in rows:

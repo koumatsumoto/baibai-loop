@@ -105,7 +105,11 @@ def accepted_document(
         else completed_through
     )
     rows = read_macro_rows(
-        source_id, body, completed_through=scope_end, history_start=history_start
+        source_id,
+        body,
+        completed_through=scope_end,
+        history_start=history_start,
+        received_at=received_at,
     )
     # Preserve the effective query boundary; bulk ZIPs only need their latest
     # returned period. An unchanged source body is not copied each day.
