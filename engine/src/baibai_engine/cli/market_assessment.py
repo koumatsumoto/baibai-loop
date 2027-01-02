@@ -38,6 +38,11 @@ def build_parser() -> argparse.ArgumentParser:
     latest = commands.add_parser("latest", help="select an eligible analytical input")
     latest.add_argument("--asof", type=date.fromisoformat, required=True)
     latest.add_argument("--known-at", type=datetime.fromisoformat)
+    world = commands.add_parser("world-input", help="verify one fixed world observation input")
+    world.add_argument("--view", type=Path, required=True)
+    world.add_argument("--receipt", type=Path, required=True)
+    world.add_argument("--asof", type=date.fromisoformat, required=True)
+    world.add_argument("--known-at", type=datetime.fromisoformat, required=True)
     return parser
 
 
@@ -65,6 +70,27 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             result = assessment_by_id(args.db, context_id=args.context_id).document
         elif args.command == "history":
             result = [record.document for record in assessment_history(args.db)]
+        elif args.command == "world-input":
+            from baibai_engine.investment_judgment.market_assessment.world_input import (
+                world_assessment_input,
+            )
+            from baibai_engine.primitives.json import unique_json_object
+            from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
+            from baibai_engine.world_economy.publication_receipt import WorldViewReceipt
+
+            def fixed_body(path: Path) -> bytes:
+                with path.open("rb") as file:
+                    body = file.read(MAX_PRIVATE_OBJECT_BYTES + 1)
+                if not 0 < len(body) <= MAX_PRIVATE_OBJECT_BYTES:
+                    raise ValueError("invalid fixed world evidence size")
+                return body
+
+            receipt = WorldViewReceipt.model_validate(
+                json.loads(fixed_body(args.receipt), object_pairs_hook=unique_json_object)
+            )
+            result = world_assessment_input(
+                fixed_body(args.view), receipt, as_of=args.asof, known_at=args.known_at
+            ).model_dump(mode="json")
         else:
             known_at = args.known_at or now or datetime.now(JST)
             record = latest_assessment(args.db, as_of=args.asof, known_at=known_at)

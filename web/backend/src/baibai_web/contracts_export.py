@@ -20,12 +20,13 @@ from pydantic.json_schema import models_json_schema
 from baibai_engine.opportunities.public_evidence import PUBLIC_SOURCE_ROUTES
 from baibai_engine.opportunities.public_view import OpportunityView
 from baibai_engine.strategy_lab.artifact import StrategyView
+from baibai_engine.world_economy.view import WorldView
 from baibai_web.readmodel.models import DashboardView
 
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
 PUBLIC_EVIDENCE_PATH = Path("web/contracts/public-evidence.json")
-CONTRACT_SCHEMA_VERSION = 35
+CONTRACT_SCHEMA_VERSION = 36
 
 # Artifacts written by the App materializer, keyed by their public serving paths.
 ROOT_VIEWS: Mapping[str, type[BaseModel]] = {
@@ -37,6 +38,7 @@ INDEPENDENT_VIEWS: Mapping[str, type[BaseModel]] = {
     "opportunities/jp.json": OpportunityView,
     "opportunities/us.json": OpportunityView,
     "views/strategy.json": StrategyView,
+    "views/world.json": WorldView,
 }
 
 _GENERATED_HEADER = """\

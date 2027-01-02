@@ -79,15 +79,15 @@ describe('API authentication', () => {
 })
 
 describe('view routing', () => {
-  it('protects the strategy artifact and ignores a request-selected storage key', async () => {
+  it.each([['/api/strategy', 'views/strategy.json'], ['/api/world', 'views/world.json']])('protects %s and ignores a request-selected storage key', async (route, key) => {
     const get = vi.fn().mockResolvedValue(objectBody())
     const env = environment(get)
-    const path = '/api/strategy?key=opportunities/current/jp.json'
+    const path = route + '?key=opportunities/current/jp.json'
     expect((await handleRequest(request(path, null), env)).status).toBe(401)
     expect((await handleRequest(request(path, 'wrong-password'), env)).status).toBe(401)
     expect(get).not.toHaveBeenCalled()
     expect((await handleRequest(request(path), env)).status).toBe(200)
-    expect(get).toHaveBeenCalledExactlyOnceWith('views/strategy.json')
+    expect(get).toHaveBeenCalledExactlyOnceWith(key)
   })
 
   it('never uses a market query or old report as a fallback for an unpublished evaluation', async () => {

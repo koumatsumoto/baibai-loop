@@ -379,11 +379,19 @@ def test_manual_display_uses_only_current_and_preserves_transfer_outcome(tmp_pat
     workflow = _workflow("cloud-materialize.yml")
     assert set(workflow["on"]) == {"workflow_dispatch", "workflow_call"}
     assert not workflow["on"]["workflow_call"]
-    assert not workflow["on"]["workflow_dispatch"]
+    view = workflow["on"]["workflow_dispatch"]["inputs"]["view"]
+    assert view["default"] == "portfolio"
+    assert view["options"] == ["portfolio", "world"]
     steps = _steps(workflow, "materialize")
     assert "machine_bundle" not in str(steps)
     by_id = {step.get("id", step.get("name")): step for step in steps}
     assert steps.index(by_id["lease-acquire"]) < steps.index(by_id["materialize"])
+    assert by_id["pull-app"]["if"] == "${{ inputs.view != 'world' }}"
+    world = by_id["Publish independent world view"]
+    assert "inputs.view == 'world'" in world["if"]
+    assert "baibai-jobs world-view publish" in world["run"]
+    assert "pull-app" not in world["run"]
+    assert steps.index(world) < steps.index(by_id["lease-release"])
     scripts = tmp_path / "jobs/scripts"
     scripts.mkdir(parents=True)
     transfer = scripts / "r2_transfer.sh"

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from baibai_engine.opportunities.public_view import OpportunityReportContext, OpportunityView
 from baibai_engine.strategy_lab.artifact import StrategyView
+from baibai_engine.world_economy.view import WorldView
 from baibai_web.contracts_export import INDEPENDENT_VIEWS, ROOT_VIEWS, build_schema
 from baibai_web.readmodel.models import DashboardView
 
@@ -17,11 +18,13 @@ def test_materialized_route_keys_match_the_generated_root_contract():
         "/api/opportunities/jp": "opportunities/jp.json",
         "/api/opportunities/us": "opportunities/us.json",
         "/api/strategy": "views/strategy.json",
+        "/api/world": "views/world.json",
     }
     assert {
         "opportunities/jp.json": OpportunityView,
         "opportunities/us.json": OpportunityView,
         "views/strategy.json": StrategyView,
+        "views/world.json": WorldView,
     } == INDEPENDENT_VIEWS
     # A key permutation preserves the set of outputs but delivers the wrong model to a client.
     assert {route: ROOT_VIEWS[key] for route, key in routes.items()} == {
@@ -62,7 +65,8 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 35
+    assert schema["schemaVersion"] == 36
+    assert schema["roots"]["views/world.json"] == "#/$defs/WorldView"
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
     assert set(definitions["StrategyView"]["properties"]) == {

@@ -1215,6 +1215,29 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 通知webhookのrotationは新規/再生成→DISCORD_WEBHOOK_URL更新→通常通知確認。旧webhookはDiscord側で消すまで有効。実credential変更は別の依頼範囲に従い、過去Screeningを再実行しない。
 
+## 世界経済の観測配信
+
+世界は投資判断の前段の観測であり、戦略の固定比較・個社評価・資産台帳とは独立する。世界用の公式原本は既存の経済正本の受領・確認・時点契約で保存する。更新するのは、実GDPの同一四半期、CPI・政策金利、実際の金融取引、出典のある政策イベントの最小範囲を確認できたときだけ。国際収支の資金移動は資産残高や証券だけの資金流入と混ぜず、金融取引の比較四半期をGDPと別に示す。欠測・取得拒否・定義不一致をゼロで埋めず、公表日と実受領時刻を区別する。
+
+正式原本を経済正本に受入済みの場合のみ、既存leaseを使う独立の表示更新を一回起動できる。
+
+```bash
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml --ref main -f view=world
+```
+
+新規原本取得やAppの取得・更新は行わない。確認済み経済正本の一時コピーを一度だけ取得してSHA・schema・実受領締切を確認し、公開範囲の成立と既存配信との照合後、意味のある世代変更のみ `views/world.json` に条件付きで書き込む。同じ世代なら前の本文と公開時刻を保つ。失敗時に空の世界表示で置き換えず、自動再実行しない。leaseと配信読戻しの成功、認証済み `/api/world` の本文を確認する。世代変更は戦略ラボやL3の再発行を起動しない。作業完了後は一時の派生DBを残さず、調査に必要な固定入力・受領証跡を同一版で重複保存しない。正本や必要な唯一の受領原本は保持し、R2の過去データを自動削除しない。
+
+市場判断の調査に使う場合だけ、既存の認証情報で読み戻しを固定する。新しい私有ディレクトリ `WORLD_READBACK` はGit外に指定し、同時点の調査・査読で再利用する。取得後の時刻を過去の情報締切に仮置きしない。
+
+```bash
+uv run baibai-jobs world-view read --receipt-dir "${WORLD_READBACK:?}"
+uv run baibai-engine investment-judgment market-context world-input \
+  --view "$WORLD_READBACK/view.json" --receipt "$WORLD_READBACK/receipt.json" \
+  --asof "${ASOF:?}" --known-at "${AWARE_DATETIME:?}"
+```
+
+この出力は従来の `AssessmentInput` であり、固定世代・本文SHA・読戻しの実時刻・観測出典を持つ。市場判断を自動作成・発行するものではない。個社への伝達経路は実際の売上先、調達元、費用、契約・借換の一次資料で確認する（[市場環境判断](../.agents/skills/market-context-assessment/SKILL.md)）。GDP、為替、政策から企業の増減収率や売買を一律に決めない。
+
 <a id="strategy-review"></a>
 ## 戦略比較の準備と表示更新
 

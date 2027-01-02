@@ -32,7 +32,7 @@ from baibai_engine.storage.objects.r2 import RemoteObject
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_jobs.acquisition.economic_staging import stage_prefix
 from baibai_jobs.acquisition.receipts import _integration_marker, download_fixed
-from baibai_jobs.integration.economic_sources import _read
+from baibai_jobs.integration.economic_sources import read_canonical
 
 
 @dataclass(frozen=True)
@@ -237,7 +237,7 @@ def inspect(
     with tempfile.TemporaryDirectory(prefix="economic-confirmation-inspection-") as temporary:
         directory = Path(temporary)
         canonical_copy = directory / "canonical.sqlite"
-        _read(reader, canonical_copy)
+        read_canonical(reader, canonical_copy)
         with closing(open_read_only_connection(canonical_copy)) as conn:
             canonical_events = _events(conn, source_id, start, end)
             checks = {
