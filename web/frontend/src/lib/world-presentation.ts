@@ -235,6 +235,29 @@ export function comparableMacroHistories(view: WorldView, areaId: string, metric
   })
 }
 
+export type CapitalHistoryCategory = WorldView['capital'][number]['category']
+
+/** Quarterly transactions in one retained edition, currency and category; inconsistent source net is never an observation. */
+export function capitalHistory(view: WorldView, areaId: string, category: CapitalHistoryCategory) {
+  const rows = view.capital.filter(row => row.area_id === areaId && row.category === category)
+    .sort((a, b) => a.period_start.localeCompare(b.period_start))
+  const anchor = rows.at(-1)
+  if (!anchor) return null
+  const sameEdition = rows.filter(row => row.currency === anchor.currency && sameHistoryReceipt(row.receipt, anchor.receipt))
+  const byPeriod = new Map(sameEdition.map(row => [row.period_start, row]))
+  const first = monthIndex(sameEdition[0]!.period_start)
+  const last = monthIndex(anchor.period_start)
+  const points = Array.from({ length: Math.floor((last - first) / 3) + 1 }, (_, index) => {
+    const period = periodDate(first + index * 3)
+    const row = byPeriod.get(period)
+    return { period, row, value: row?.net_reconciliation === 'inconsistent_reported_net' ? null : row?.net_inflow ?? null }
+  })
+  return {
+    anchor, points, count: points.filter(point => point.value !== null).length,
+    inconsistent: points.filter(point => point.row?.net_reconciliation === 'inconsistent_reported_net').length,
+  }
+}
+
 export const TIC_MAIN_SERIES = [
   ['monthly_portfolio_inflows', 'TIC総計（混合）'],
   ['net_long_term_transactions', '長期証券取引の純額'],

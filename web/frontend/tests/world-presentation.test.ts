@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest'
 import { parseWorldView } from '../src/api/world'
 import type { WorldFxFrame, WorldTicObservation, WorldView } from '../src/api/types'
 import { WorldFxPanel, WorldFxView } from '../src/components/WorldFxPanel'
-import { WorldCapitalCard, WorldCountryDetail, WorldHistoryView, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { comparableMacroHistories, householdConsumptionComparison, HOUSEHOLD_CONSUMPTION_METRICS, growthBand, growthObservation, growthRateLabel, macroHistory, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
+import { WorldCapitalCard, WorldCapitalHistory, WorldCountryDetail, WorldHistoryView, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
+import { capitalHistory, comparableMacroHistories, householdConsumptionComparison, HOUSEHOLD_CONSUMPTION_METRICS, growthBand, growthObservation, growthRateLabel, macroHistory, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -608,6 +608,54 @@ describe('world observation presentation', () => {
     expect(html).toContain('同一受領原本の実質輸入・前期比の推移')
     expect(html).toContain('暫定値を含む')
     expect(html).not.toContain('99.<span class="numeric-fraction">0</span>%')
+  })
+  it('plots the selected area’s quarterly capital transactions with true zero, explicit gaps and no mixed currency or edition', () => {
+    const source = { ...receipt, source_id: 'world_oecd_bop' }
+    const point = (start: string, end: string, value: number | null): Capital => ({
+      ...flow('IN', 'portfolio', value), period_start: start, period_end: end, receipt: source,
+    })
+    const rows: Capital[] = [
+      point('2029-01-01', '2029-03-31', 2_000_000_000),
+      point('2029-04-01', '2029-06-30', -1_000_000_000),
+      point('2029-07-01', '2029-09-30', 0),
+      { ...point('2029-10-01', '2029-12-31', null), assets: 100, liabilities: 200, reported_net: 999,
+        reported_net_basis: 'liabilities_minus_assets', net_reconciliation: 'inconsistent_reported_net' },
+      { ...point('2030-01-01', '2030-03-31', 99_000_000_000), receipt: { ...source, body_sha256: 'c'.repeat(64) } },
+      { ...point('2030-04-01', '2030-06-30', 88_000_000_000), currency: 'JPY' },
+      point('2030-07-01', '2030-09-30', -500_000_000),
+      { ...point('2030-07-01', '2030-09-30', 7_000_000_000), category: 'direct' },
+    ]
+    const body = parseWorldView({ ...view, capital: [...view.capital, ...rows] })
+    const history = capitalHistory(body, 'IN', 'portfolio')!
+    expect(history.points.map(point => point.value)).toEqual([2_000_000_000, -1_000_000_000, 0, null, null, null, -500_000_000])
+    expect(history.count).toBe(4)
+    expect(history.inconsistent).toBe(1)
+    expect(history.points[3]?.row?.reported_net).toBe(999)
+    expect(history.points[4]?.row).toBeUndefined()
+    expect(history.points[5]?.row).toBeUndefined()
+    const chart = (category: Capital['category'], area = 'IN') => rendered(createElement(WorldCapitalHistory, {
+      view: body, area: areas.find(item => item.area_id === area)!, category, selectCategory: ignore,
+    }))
+    const portfolio = chart('portfolio')
+    expect(portfolio).toContain('2029年 Q1〜2030年 Q3 · 同一受領版 · 10億 USD')
+    expect(portfolio).toContain('実測 4/7期 · 原表不整合 1期')
+    expect(portfolio).toContain('× 原表不整合')
+    expect(portfolio).toContain('● 実測0')
+    expect(portfolio).toContain('2029年 Q4：原表不整合')
+    expect(portfolio).toContain('2030年 Q1：未確認')
+    expect(portfolio).toContain('2030年 Q2：未確認')
+    expect(portfolio).toContain('2029年 Q3：0 USD')
+    expect(portfolio).not.toContain('99,000,000,000')
+    expect(portfolio).not.toContain('88,000,000,000')
+    expect(portfolio).not.toContain('999 USD')
+    const bars = [...portfolio.matchAll(/<rect x="[^"]+" y="([^"]+)" width="[^"]+" height="([^"]+)" class="fill-chart-1"/g)]
+    expect(bars).toHaveLength(3)
+    expect(Number(bars[0]?.[1])).toBeLessThan(53)
+    expect(Number(bars[1]?.[1])).toBe(53)
+    expect(portfolio).toMatch(/<circle[^>]+cy="53"[^>]+class="fill-chart-1 stroke-chart-edge"/)
+    expect(chart('direct')).toContain('7,000,000,000 USD')
+    expect(chart('other')).toContain('この区分の観測期は未収録です。')
+    expect(chart('portfolio', 'CN')).toBe('')
   })
   it('shows monthly TIC as a US-reported aggregate, preserves original signs and does not mix source editions', () => {
     // Synthetic source-shaped data only. Missing cells remain unrecorded.
