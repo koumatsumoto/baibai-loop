@@ -2,9 +2,9 @@ import { useId, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 
 import type { WorldView } from '../api/types'
-import { formatGroupedDecimal, formatJstDateTime, formatPct } from '../lib/format'
+import { formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
-import { GROWTH, growthBand, growthObservation, knownValue, quarterLabel, type GrowthMetric } from '../lib/world-presentation'
+import { GROWTH, growthBand, growthObservation, growthRateLabel, knownValue, quarterLabel, type GrowthMetric } from '../lib/world-presentation'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../lib/world-geography'
 import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -31,9 +31,13 @@ function periodLabel(row: Observation) {
   return row.frequency === 'monthly' ? row.period_start.slice(0, 7).replace('-', '/') : row.period_start
 }
 
-function growthText(row: Observation | undefined) {
+function unknownText(row: Observation | undefined) {
+  return row && row.status !== 'observed' ? UNKNOWN[row.status] : '未観測'
+}
+
+function growthText(row: Observation | undefined, metric: GrowthMetric) {
   const value = knownValue(row)
-  return value !== null ? formatPct(value, { sign: true }) : row && row.status !== 'observed' ? UNKNOWN[row.status] : '未観測'
+  return value !== null ? growthRateLabel(value, metric) : unknownText(row)
 }
 
 function GrowthScale({ metric }: { metric: GrowthMetric }) {
@@ -65,7 +69,7 @@ export function WorldMapCard({ view, area, metric, selectArea, selectMetric }: {
   const countryCount = view.areas.filter(item => item.kind === 'country').length
   const areaById = new Map(view.areas.map(item => [item.area_id, item]))
   const worldTitle = '実質GDP・' + GROWTH[metric].label
-  const areaTitle = (id: string) => (areaById.get(id)?.name ?? id) + '：' + growthText(observed(id))
+  const areaTitle = (id: string) => (areaById.get(id)?.name ?? id) + '：' + growthText(observed(id), metric)
   const mapClass = (id: string) => {
     const band = growthBand(knownValue(observed(id)), metric)
     return cn('world-map-region cursor-pointer', band !== 'missing' && 'world-band-' + band)
@@ -94,10 +98,10 @@ export function WorldMapCard({ view, area, metric, selectArea, selectMetric }: {
         {WORLD_SMALL_AREAS[area.area_id] && <circle cx={WORLD_SMALL_AREAS[area.area_id][0]} cy={WORLD_SMALL_AREAS[area.area_id][1]} r={5.5} fill="none" className="world-map-selected" aria-hidden="true" vectorEffect="non-scaling-stroke" />}
       </svg>
       <GrowthScale metric={metric} />
-      <button type="button" aria-pressed={area.area_id === 'EA'} onClick={() => selectArea('EA')} className={cn('route-choice flex min-h-11 items-center justify-between gap-2 px-3 type-body text-left focus-visible:outline-2 focus-visible:outline-ring', area.area_id === 'EA' && 'bg-selection text-foreground font-semibold')}><span>ユーロ圏（集計）</span><NumericText text={growthText(observed('EA'))} /></button>
+      <button type="button" aria-pressed={area.area_id === 'EA'} onClick={() => selectArea('EA')} className={cn('route-choice flex min-h-11 items-center justify-between gap-2 px-3 type-body text-left focus-visible:outline-2 focus-visible:outline-ring', area.area_id === 'EA' && 'bg-selection text-foreground font-semibold')}><span>ユーロ圏（集計）</span><NumericText text={growthText(observed('EA'), metric)} /></button>
       <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-subtle p-3" aria-live="polite">
         <div><p className="type-meta text-muted-foreground">選択中</p><p className="type-heading">{area.name}</p></div>
-        <NumericText className="type-heading" text={growthText(observed(area.area_id))} />
+        <NumericText className="type-heading" text={growthText(observed(area.area_id), metric)} />
       </div>
       <details className="type-body">
         <CardDisclosureSummary>経済圏一覧（{countryCount}圏＋ユーロ圏）</CardDisclosureSummary>
@@ -107,7 +111,7 @@ export function WorldMapCard({ view, area, metric, selectArea, selectMetric }: {
               className={cn('route-choice flex min-h-11 w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring', item.area_id === area.area_id && 'bg-selection text-foreground')}
               onClick={() => selectArea(item.area_id)}>
               <span className="min-w-0 wrap-anywhere type-meta">{item.name}{item.kind === 'aggregate' && '（集計）'}</span>
-              <NumericText className="shrink-0 type-body font-medium" text={growthText(observed(item.area_id))} />
+              <NumericText className="shrink-0 type-body font-medium" text={growthText(observed(item.area_id), metric)} />
             </button>
           </li>)}
         </ul>
@@ -123,12 +127,13 @@ function latest(view: WorldView, areaId: string, metric: Observation['metric']) 
 
 function NumberValue({ row }: { row: Observation | undefined }) {
   const value = knownValue(row)
-  if (value === null || !row) return <span className="type-body text-muted-foreground">{growthText(row)}</span>
-  const sign = row.metric !== 'policy_rate' && row.unit !== 'index'
-  const formatter = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: sign ? 'exceptZero' : 'auto' })
-  const suffix = row.unit === 'percentage_point' ? ' pp' : row.unit === 'basis_point' ? ' bp' : ''
-  const formatted = row.unit === 'percent' ? formatPct(value, { sign }) : formatter.format(value === 0 ? 0 : value)
-  return <span className="type-heading"><NumericText text={formatted} />{suffix}{row.upper_value != null && row.upper_value !== value && <>〜<NumericText text={formatPct(row.upper_value)} /></>}</span>
+  if (value === null || !row) return <span className="type-body text-muted-foreground">{unknownText(row)}</span>
+  const formatted = row.metric === 'real_gdp_qoq' || row.metric === 'real_gdp_yoy' ? growthRateLabel(value, row.metric)
+    : row.unit === 'percentage_point' ? formatSignedChange(value, 'pp')
+    : row.unit === 'basis_point' ? formatSignedChange(value, 'bp')
+    : row.unit === 'percent' ? row.metric === 'policy_rate' ? formatPct(value) : formatSignedChange(value)
+    : new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(value === 0 ? 0 : value)
+  return <span className="type-heading"><NumericText text={formatted} />{row.upper_value != null && row.upper_value !== value && <>〜<NumericText text={formatPct(row.upper_value)} /></>}</span>
 }
 
 function MetricValue({ row, metric, period }: { row: Observation | undefined, metric: Observation['metric'], period?: string }) {
@@ -184,7 +189,7 @@ function GrowthTrend({ view, areaId }: { view: WorldView, areaId: string }) {
         const value = values.get(q)
         const x = 30 + (index + .5) * width
         const h = value === undefined ? 0 : 31 * Math.abs(value) / extent
-        const label = value === undefined ? '未観測' : formatPct(value, { sign: true })
+        const label = value === undefined ? '未観測' : growthRateLabel(value, 'real_gdp_qoq')
         return <g key={q}>
           {value !== undefined && <rect x={x - 8} y={value >= 0 ? 50 - h : 50} width={16} height={Math.max(.5, h)} rx={1}
             fill={value >= 0 ? 'var(--chart-1)' : 'var(--loss)'}><title>{label}</title></rect>}

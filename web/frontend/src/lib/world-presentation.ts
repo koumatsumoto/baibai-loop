@@ -1,4 +1,5 @@
 import type { WorldView } from '../api/types'
+import { formatPct, formatSignedChange } from './format'
 
 type Observation = WorldView['macro'][number]
 export type GrowthMetric = 'real_gdp_qoq' | 'real_gdp_yoy'
@@ -31,4 +32,15 @@ export function growthBand(value: number | null, metric: GrowthMetric): Band {
   if (value < near) return 'neutral'
   if (value < high) return 'positive'
   return 'high'
+}
+
+/** 数字は小数1桁のまま、丸めで地図の凡例境界を誤認させない。色は元の値で決める。 */
+export function growthRateLabel(value: number, metric: GrowthMetric): string {
+  const text = formatSignedChange(value)
+  const { low, near, high } = GROWTH[metric]
+  const boundary = [low, -near, near, high].find(point => text === formatPct(point, { sign: true }))
+  if (boundary !== undefined && growthBand(value, metric) !== growthBand(boundary, metric)) {
+    return text + (value > boundary ? '超' : '未満')
+  }
+  return text
 }
