@@ -52,7 +52,7 @@ export const NAV_TABS = {
       matchPath(STRATEGY_PATH, pathname) ? STRATEGY_PATH : undefined,
   },
   opportunities: {
-    to: '/opportunities/jp', label: '分析', activeHref: (pathname) =>
+    to: '/opportunities/jp', label: '調査', activeHref: (pathname) =>
       matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
         : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
