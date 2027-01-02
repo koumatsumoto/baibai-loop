@@ -8,6 +8,8 @@ from typing import Literal
 
 from baibai_engine.primitives.yaml import strict_safe_load
 
+WORLD_DOCUMENT_PROVIDERS = frozenset({"world_macro", "oecd_bop", "world_policy_official"})
+
 DOCUMENT_PROVIDERS = frozenset(
     {
         "spglobal_pmi",
@@ -23,6 +25,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "meti_commerce_channels",
         "meti_ita_food_demand",
         "meti_plastic_film",
+        *WORLD_DOCUMENT_PROVIDERS,
     }
 )
 

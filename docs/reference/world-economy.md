@@ -15,3 +15,44 @@
 独立した `WorldView` は実観測を限定履歴に投影する。市場観測は既存 JP/US `MarketObservation` と同じ型を使う。世代は共通期間・実際の値、定義、原本内容等による。受領時刻はwireに保持するが、同内容の再受領、公開時計、無関係な経済DBの全体SHAの変化だけでは世代を更新しない。正確な受領時刻は依然として締切検証の対象。新しい外部取得や本番配信はこのcoreの仕事ではない。
 
 公開前には少なくとも4 pilot 圏の共通期実質GDP前期比、実CPIと当局政策金利、同一四半期に4優先圏の3種の実資本取引、2圏以上の公式政策イベント3件を満たす。部分的な試用は見える状態に保てるが、公開済み観測を欠損や不正で置き換えない。
+
+## 公式の取得元と再利用条件
+
+各取得元は [Collection catalog](../../engine/src/baibai_engine/data_collection/catalog.yaml) に一度だけ登録する。公表表の版・対象期間・定義・実受領を残し、過去の初回公表時刻を現行版から推定しない。原文画像や第三者著作物を再配布しない。
+
+| 取得元 | 観測・定義 | 利用条件と出典 |
+| --- | --- | --- |
+| OECD QNA G20 / OECD additional | SDMX 1.1、実質連鎖・季調済（米GDPの年率とは別）、G1 / GY。EA統計版は原表の21圏集計 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html) と原表のconfidentiality=F。OECD出典・版を明記 |
+| Malaysia DOSM | [季調済実質GDP](https://open.dosm.gov.my/data-catalogue/gdp_qtr_real_sa) 2015年価格。原報告q/q、同版の実質水準からt/t−4 | DOSMデータ開放条件、CC BY 4.0、出典を明記 |
+| Taiwan DGBAS / Hong Kong C&SD | DGBAS採録の連鎖実質2021年、saqr原報告と同表y/y。C&SD [310-31007](https://www.censtatd.gov.hk/api/get.php?id=310-31007&lang=en&full_series=1) 実質2024年連鎖・季調済水準とq/q、同版t/t−4 | [Taiwan Open Government Data License](https://data.gov.tw/license) / [Hong Kong DATA.GOV.HK conditions](https://data.gov.hk/en/terms-and-conditions)。出典を明記 |
+| Singapore SingStat | [M015662](https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662) 実質2015年連鎖・季調済水準から同版q/qとy/yを算出。別の非季調前年比を混ぜない | [Singapore Open Data Licence](https://data.gov.sg/open-data-licence)、Department of Statistics出典 |
+| BIS CPI / policy rates | BIS bulk原本（CPI全国headline同比、政策金利の日次原値）。各国の原定義・指標差と実報告日を残す | [BIS Data Portal legal terms](https://data.bis.org/help/legal)。BIS出典を明記し翻訳は非公式、BISの推奨を意味しない |
+| OECD BOP | BPM6 1.1、対世界Q・USDの直接/証券/その他投資(A/L/N)。Nは原表A−Lで保存し、純流入だけ反転 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、公表dataflowと定義。dataflow annotationのNonProductionDataflow=trueは意味未確定で、初回はJP MOF/ID BI原表とも照合、取引値の裏付けと版限界を区別 |
+
+初回の比較ではGDPの2026Q3とBOPの2026Q2は異なる。同一版のGDP加速度は隣接四半期のq/q差のみ、前年比は原表又は同じ実質季調水準のt/t−4で算出する。日次政策金利の差は前回実報告日を付記した変化で、発表日ではない。明示NaNを跨いだ変化や空日を生成しない。BOPは2026Q2に優先6圏が3取引区分で比較可能、2026Q3はJP/IDのみの観測であり同じ母集団と比較しない。
+
+### 国策・産業（限定採録）
+
+`world_policy_official` は公示済みの指定公式文書だけを明示取得する。`SourceDocument` の公表日キー、実受領、本文SHA、版を保存。ニュース巡回や全HS収集はしない。後日の改定/失効が不明な旧イベントを現在の制度と保証しない。
+
+| source ID / 一次原本 | 公示と観測対象 | 利用条件 |
+| --- | --- | --- |
+| `world-us-ustr-2026-15181` [91 FR 47318](https://www.govinfo.gov/content/pkg/FR-2026-07-28/html/2026-15181.htm) | 7/28公示、7/24施行。インド・インドネシア追加率10%、日本MFN＋301条合算閾値12.5%。附属書例外・経過措置は制度失効でない。制度率は徴収済み率と別 | 米国政府法令公示 |
+| `world-in-pli-auto-20261125` [PIB](https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=2341207&lang=2&reg=48) | 11/25 15:56 IST。認可予算25,938、年度支払4,385.28、累積6,771.64、報告投資52,806、目標42,500、追加売上82,993（INR crore）。年度と累積を加算しない | [PIB規約](https://www.pib.gov.in/ContentPage.aspx?lang=2&menuid=19&reg=48) 出典表示/正確に利用、第三者資料除外 |
+| `world-us-nist-chips-gf-20261209` [NIST](https://www.nist.gov/news-events/news/2026/12/department-commerce-announces-finalization-chips-rd-award-globalfoundries) | 12/9交付契約締結公表。R&D上限300 USD million、実支払・設備建設・量産ではない | [NIST規約](https://www.nist.gov/copyrights-disclaimers) 政府公表資料、第三者資料除外 |
+
+波及研究例：NIKE FY2026靴生産のベトナム52%/ID27%と米国売上44%は異なる分母（[10-K](https://www.sec.gov/Archives/edgar/data/320187/000032018726000088/nke-20260531.htm)）。FY2027 2Qの関税軽減と供給網原価改善は合計+40bp、為替+40bp、値引き等−50bp、物流−10bp、粗利率+20bpでも売上減（[10-Q](https://www.sec.gov/Archives/edgar/data/320187/000032018726000235/nke-20261130.htm)）。実原産地・HS・通関/支払、値引き・在庫・普通株主現金を確認する。公表事実と次の研究質問を分離し、自動選抜・注文には使わない。
+
+<a id="world-source-handoff"></a>
+## 手動原本取得・統合
+
+`cloud-economic-sources-current` の明示手動 `group=world` だけがこの資料群を取得する（`source_id` で単一資料も指定可）。通常の `group=all` / scheduleには含めない。`economic_handoff input --group world` は既存DBを置換せず明示作業先へ新しい経済原本schemaを用意するだけで、canonical読取り/取得済み原本/受領成功を主張しない。各公式完全documentの取得後だけ受領をstageする。
+
+既に検証済みの原本packetがある場合は再取得しない。閉じた `receipts.sqlite` と `result.json`（`group=world`、実stage準備時刻、実source ID一覧）を固定して、新しいstage識別子で既存ownerに渡す。原本の `fetched_at` は実受領時刻を保持し、未実行の取得runを作らない。
+
+```bash
+uv run --offline --no-sync python -m baibai_jobs.integration.economic_handoff stage \
+  --group world --stage-id "${WORLD_STAGE:?}" --directory "${WORLD_PACKET:?}"
+```
+
+[経済単独公開](../../jobs/OPERATIONS.md#経済単独公開と失敗再開)の通常lease/ETag条件付きwriterだけがcanonical `indicators.sqlite` を更新する。公開後の同本文読戻し＋source receipt照合までをL1確定とする。次回の日次取得inputにworldを追加しない。WorldViewは固定canonicalの読取と個別の採用条件を通過する必要があり、原本stage成功と本番表示は別である。

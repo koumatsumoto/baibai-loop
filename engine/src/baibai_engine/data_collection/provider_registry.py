@@ -37,9 +37,12 @@ from baibai_engine.data_collection.providers.mlit_prime_orders import MlitPrimeO
 from baibai_engine.data_collection.providers.mof.jgb import MofJgbSource
 from baibai_engine.data_collection.providers.multpl import MultplSource
 from baibai_engine.data_collection.providers.nikkei.indices import NikkeiIndexesSource
+from baibai_engine.data_collection.providers.oecd_bop import OecdBopSource
 from baibai_engine.data_collection.providers.spglobal.pmi import SpGlobalPmiSource
 from baibai_engine.data_collection.providers.tsr.bankruptcies import TsrBankruptciesSource
 from baibai_engine.data_collection.providers.university_of_michigan.sentiment import UmichScaSource
+from baibai_engine.data_collection.providers.world_macro import WorldMacroSource
+from baibai_engine.data_collection.providers.world_policy_official import WorldPolicyOfficialSource
 from baibai_engine.data_collection.providers.yahoo import YahooChartSource
 from baibai_engine.data_collection.providers.zenshinhoren import ZenshinhorenCreditGuaranteeSource
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
@@ -74,6 +77,9 @@ DOCUMENT_END_PROVIDERS = (
     MlitExistingHousingSource,
     MlitPrimeOrdersSource,
     ZenshinhorenCreditGuaranteeSource,
+    WorldMacroSource,
+    OecdBopSource,
+    WorldPolicyOfficialSource,
 )
 DOCUMENT_NO_RANGE_PROVIDERS = (MatsuiMarginSource, TsrBankruptciesSource)
 DOCUMENT_STREAM_END_PROVIDERS = (CicInstallmentSource, MhlwLaborEconomySource)

@@ -52,6 +52,10 @@ type WorldSourceFamily = Literal["macro", "capital", "policy"]
 WORLD_SOURCE_PROFILE: tuple[tuple[WorldSourceFamily, str], ...] = (
     ("macro", "world_oecd_g20_gdp"),
     ("macro", "world_oecd_extra_gdp"),
+    ("macro", "world_my_dosm_gdp"),
+    ("macro", "world_tw_dgbas_gdp"),
+    ("macro", "world_hk_csd_gdp"),
+    ("macro", "world_sg_singstat_gdp"),
     ("macro", "world_bis_headline_cpi"),
     ("macro", "world_bis_policy_rate"),
     ("capital", "world_oecd_bop"),

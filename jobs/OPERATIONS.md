@@ -574,7 +574,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.
   -f "group=${ECONOMIC_GROUP:?}" -f "source_id=${SOURCE_ID:?}"
 ```
 
-グループ一覧は `uv run baibai-jobs acquire-economic groups`。手動取得は指定しなければ実行作成日の日本日付が基準。過去の日付を照会できる取得元に限り、必要なら `-f asof=YYYY-MM-DD` を加える。手元の作業用DBで全履歴が必要な場合だけ `uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` を使う。
+グループ一覧は `uv run baibai-jobs acquire-economic groups`。世界経済の明示手動取得・固定原本packetの統合は[世界経済の観測契約](../docs/reference/world-economy.md#world-source-handoff)を参照し、通常の日次群には含めない。手動取得は指定しなければ実行作成日の日本日付が基準。過去の日付を照会できる取得元に限り、必要なら `-f asof=YYYY-MM-DD` を加える。手元の作業用DBで全履歴が必要な場合だけ `uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` を使う。
 
 <a id="economic-first-history"></a>
 **新規sourceの初回履歴を手動で採用する場合は、正本を事前にpullしない。** 既存の `stores/market_context/indicators.sqlite` がない隔離checkoutで、`PRIVATE_SOURCE_DB` を同じディレクトリの別名・未作成のファイルに指定し、上記の `refresh` の `--db` に渡す。今回の対象source IDを実行前に照合し、新規sourceだけを一度取得し、終了0、受領source ID・件数・期間が目的に合うことを確認してから次を実行する。失敗時は受領DBを保ち、pushしない。

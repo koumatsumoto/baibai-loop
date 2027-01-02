@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       group:
-        description: "取得group または all（baibai-jobs acquire-economic groups で一覧）"
+        description: "取得group または all（通常の日次。world は明示手動のみ）"
         type: string
         default: all
       source_id:

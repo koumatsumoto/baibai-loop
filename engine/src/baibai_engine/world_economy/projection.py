@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 from datetime import date, datetime
+from hashlib import sha256
 from pathlib import Path
 
 from baibai_engine.data_collection.receipts.native_sources.documents import (
@@ -14,7 +15,10 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
     read_documents,
     read_retained_document_receipts,
 )
-from baibai_engine.data_collection.receipts.native_sources.store import open_read_only_connection
+from baibai_engine.data_collection.receipts.native_sources.store import (
+    open_read_only_connection,
+    validate_current_schema,
+)
 from baibai_engine.machine_analysis.observations.world_economy.contracts import (
     WorldCapitalFlow,
     WorldObservation,
@@ -26,7 +30,7 @@ from baibai_engine.machine_analysis.observations.world_economy.profile import (
     WORLD_SOURCE_PROFILE,
     WorldSourceFamily,
 )
-from baibai_engine.strategy_lab.market_observation import MarketObservation
+from baibai_engine.strategy_lab.market_observation import MarketObservation, read_market_observation
 from baibai_engine.world_economy.view import (
     WorldContent,
     WorldView,
@@ -115,6 +119,7 @@ def read_world_documents(
         raise ValueError("world projection requires an explicit receipt cutoff")
     with closing(open_read_only_connection(path)) as connection:
         connection.execute("BEGIN")
+        validate_current_schema(connection)
         for family, source_id in WORLD_SOURCE_PROFILE:
             document = _latest_document(connection, source_id, as_of=as_of, known_at=known_at)
             if document is not None:
@@ -151,4 +156,47 @@ def build_world_view(
         as_of=as_of,
         known_at=known_at,
         published_at=published_at,
+    )
+
+
+def prepare_world_view(
+    path: Path, *, as_of: date, known_at: datetime, published_at: datetime
+) -> WorldView:
+    """Resolve each retained original once and keep the exact receipt on each fact."""
+    from baibai_engine.machine_analysis.observations.world_economy.capital import (
+        parse_capital_document,
+    )
+    from baibai_engine.machine_analysis.observations.world_economy.macro import parse_macro_document
+    from baibai_engine.machine_analysis.observations.world_economy.policy import (
+        parse_policy_document,
+    )
+
+    macro: list[WorldObservation] = []
+    capital: list[WorldCapitalFlow] = []
+    policies: list[WorldPolicyEvent] = []
+    for family, document in read_world_documents(path, as_of=as_of, known_at=known_at):
+        digest = sha256(document.payload).hexdigest()
+        if family == "macro":
+            for observation in parse_macro_document(document):
+                verify_world_receipt(document, digest, observation.receipt)
+                if observation.period_end <= as_of:
+                    macro.append(observation)
+        elif family == "capital":
+            for flow in parse_capital_document(document):
+                verify_world_receipt(document, digest, flow.receipt)
+                if flow.period_end <= as_of:
+                    capital.append(flow)
+        else:
+            for event in parse_policy_document(document):
+                verify_world_receipt(document, digest, event.receipt)
+                if event.published_on <= as_of:
+                    policies.append(event)
+    return build_world_view(
+        as_of=as_of,
+        known_at=known_at,
+        published_at=published_at,
+        macro=macro,
+        capital=capital,
+        policies=policies,
+        market_observation=read_market_observation(path, as_of=as_of),
     )
