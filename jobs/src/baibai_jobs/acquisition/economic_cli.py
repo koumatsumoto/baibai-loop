@@ -64,6 +64,12 @@ from baibai_engine.data_collection.providers.world_nbs_property_document import 
 from baibai_engine.data_collection.providers.world_nbs_property_document import (
     read_property_document,
 )
+from baibai_engine.data_collection.providers.world_wdi_asean_annual_document import (
+    SOURCE_ID as WDI_ASEAN_ANNUAL,
+)
+from baibai_engine.data_collection.providers.world_wdi_asean_annual_document import (
+    read_annual_document,
+)
 from baibai_engine.data_collection.providers.zenshinhoren import read_saved_credit_guarantees
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
@@ -384,6 +390,63 @@ def _read_bis_history(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _read_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
+    cutoff = args.cutoff
+    if (
+        not args.latest_retained
+        or cutoff is None
+        or cutoff.utcoffset() is None
+        or args.published_on is not None
+        or args.fiscal_year is not None
+        or args.start is not None
+        or args.end is not None
+        or args.fetched_at is not None
+        or args.series_code is not None
+        or args.nonempty
+    ):
+        raise ValueError("WDI annual read requires --latest-retained and aware --cutoff only")
+    with closing(open_read_only_connection(args.db)) as connection:
+        validate_current_schema(connection)
+        connection.execute("BEGIN")
+        documents = tuple(
+            read_documents(connection, WDI_ASEAN_ANNUAL, request_key="current", cutoff=cutoff)
+        )
+        if not documents:
+            raise ValueError("no retained WDI annual source receipt by cutoff")
+        (document,) = documents
+    edition = read_annual_document(document)
+    rows = [
+        {
+            "countryiso3code": row.countryiso3code,
+            "area_id": row.area_id,
+            "country_name": row.country_name,
+            "indicator_id": row.indicator_id,
+            "indicator_name": row.indicator_name,
+            "reporting_year": row.reporting_year,
+            "unit": "percent",
+            "native_unit": row.native_unit,
+            "native_value": str(row.native_value) if row.native_value is not None else None,
+            "value": str(row.usable_value) if row.usable_value is not None else None,
+            "native_status": row.native_status,
+            "value_status": row.value_status,
+            "native_decimal": row.native_decimal,
+            "footnote": row.footnote,
+        }
+        for row in edition.rows
+    ]
+    return {
+        "source_id": document.source_id,
+        "request_key": document.request_key,
+        "scope": "retained_native_wdi_annual",
+        "source_url": document.source_url,
+        "fetched_at": document.fetched_at.isoformat(timespec="microseconds"),
+        "cutoff": cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+        "body_sha256": sha256(document.payload).hexdigest(),
+        "metadata": dict(document.metadata),
+        "rows": rows,
+    }
+
+
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
@@ -418,6 +481,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
                     )
                 ],
             }
+    if args.source_id == WDI_ASEAN_ANNUAL:
+        return _read_wdi_annual(args)
     if args.source_id in {NBS_CN_PROPERTY, BIS_CN_PROPERTY}:
         return _read_property_original(args)
     if args.source_id in {HK_GDP, TW_GDP} and args.series_code is not None:

@@ -22,6 +22,8 @@
 
 保存済み過去月の主要品目は `baibai-engine market-context indicators trade-history --db <固定SQLite> --month YYYY-MM-01 --edition Fixed --known-at <受領時刻の上限>` で該当月・版の実受領原本だけを読める。最新Worldは変更せず、過去月の初回公表値・別基準の貿易指数・不足月は再構成しない。 `--table country-totals` を明示すると同じ原本の別表「Value of Exports and Imports by Area (Country)」からID/MY/PH/SG/TH/VNの個別国総額（輸出FOB・輸入CIF、名目百万円・原表前年同月比、方向別の版）を読む。数量・実質需要・資本移動ではなく、ASEAN集計を按分しない。
 
+年次の国内需要調査では [World Bank WDI GDP](https://databank.worldbank.org/metadataglossary/world-development-indicators/series/NY.GDP.MKTP.KD.ZG) と [家計・NPISH最終消費支出](https://databank.worldbank.org/metadataglossary/world-development-indicators/series/NE.CON.PRVT.KD.ZG) の実質前年比（2015年価格米ドル基準、%）を独立して読む。 `world_wdi_asean_annual` はTH/PH/VN・2017–2025年の54座標だけを[公式API v2](https://datahelpdesk.worldbank.org/knowledgebase/articles/898581)で明示取得するon-demand原本。 `baibai-jobs acquire-economic read world_wdi_asean_annual --db <固定SQLite> --latest-retained --cutoff <実受領時刻上限>` で最新受領版の年指標・原値/状態・注記・原本SHAを読む。2026年12月16日版は全54値が公表されているが状態欄は空であり、直接実測を保証しない。予測・不明状態・欠測は使用可能値にしない。版の日付は各年の公表日でなく、後年改訂を含む。Worldの四半期比較・日次group・自動取得には入れず、年次範囲の拡張は公式metadataを確認して明示する。保存済み原本は既存の[on-demand初回履歴統合](../../jobs/OPERATIONS.md)を使い、World groupのstageを経由しない。出典 The World Bank: World Development Indicators: country official statistics, OECD National Accounts and World Bank staff estimates、[CC BY 4.0追加条件](https://www.worldbank.org/ext/en/legal/terms-conditions/datasets)に従う。国別年次統計を企業売上・消費数量・四半期成長に直接変換しない。
+
 L1は再利用する構造化原本と必要な明示公式文書に限り、ニュース巡回・本文DBは作らない。外部事象の影響は[既存のカタリスト調査](stock-assessment.md#recent-news-research)で検証し、複数業種に実質的に波及する場合のみ既存の市場環境判断へ反映する。点数・銘柄採用・売買へ自動反映しない。
 
 ## 配信境界
