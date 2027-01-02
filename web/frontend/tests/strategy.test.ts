@@ -104,6 +104,64 @@ describe('same authored market judgment on the strategy map', () => {
     expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: parseStrategyView(synthetic) })))
     expect(render(createElement(StrategyMap, { view: parseStrategyView(synthetic) }))).not.toContain('市場判断')
   })
+  it('matches each claim to its already validated source instead of implying all sources support all claims', () => {
+    const html = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_assessment: marketJudgment }) }))
+    expect(html).toMatch(/名目と数量を分ける。<span[^>]*> ［<span>出典1<\/span>］/)
+    expect(html).toMatch(/企業の受注と費用は未確認。<span[^>]*> ［<span>出典3（未確認）<\/span>］/)
+    expect(html).toMatch(/受注・回収・普通株主現金を確認する。<span[^>]*> ［<span>出典1<\/span><span>・<a[^>]*href="https:\/\/www.boj.or.jp\/statistics\/synthetic.html"[^>]*>出典2<\/a>/)
+    expect(html).toContain('出典1 · 世界経済の固定観測版')
+    expect(html).toMatch(/出典2 · <a[^>]*href="https:\/\/www.boj.or.jp\/statistics\/synthetic.html"[^>]*>www.boj.or.jp<\/a>/)
+    expect(html).toContain('出典3 · 保存資料 · 未確認')
+    expect(html).not.toContain('href="baibai-serving/')
+  })
+  it('renders different selections from one exact fixed World original as one unnumbered reference', () => {
+    const first = marketJudgment.sources[0]!
+    const single = {
+      ...marketJudgment, sources: [first],
+      changes: [{ summary: '観測', source_ids: [first.input_id] }],
+      counter_evidence: [{ summary: '反証', source_ids: [first.input_id] }],
+      uncertainties: [], implications: [{ summary: '次の条件', source_ids: [first.input_id] }],
+    }
+    const two = {
+      ...single, sources: [first, { ...first, input_id: 'world-market-observation' }],
+      changes: [{ summary: '観測', source_ids: [first.input_id, 'world-market-observation'] }],
+      counter_evidence: [{ summary: '反証', source_ids: ['world-market-observation'] }],
+    }
+    const draw = (assessment: NonNullable<StrategyView['market_assessment']>) =>
+      render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_assessment: assessment }) }))
+    const html = draw(two)
+    expect(html).toBe(draw(single))
+    expect(html.match(/世界経済の固定観測版/g)).toHaveLength(1)
+    expect(html).not.toMatch(/出典[12]/)
+  })
+  it('does not collapse distinct observation dates, availability clocks, missing statuses or unlinked sources', () => {
+    const first = marketJudgment.sources[0]!
+    const privateSource = marketJudgment.sources[2]!
+    const all = {
+      ...marketJudgment,
+      sources: [
+        first, { ...first, input_id: 'other-date', observation_as_of: '2029-12-30' },
+        { ...first, input_id: 'earlier-clock', available_at: '2029-12-31T08:00:00Z' },
+        { ...first, input_id: 'failed', status: 'failed' as const },
+        privateSource, { ...privateSource, input_id: 'other-private' },
+      ],
+      changes: [{ summary: '実観測', source_ids: ['world', 'other-date', 'earlier-clock'] }],
+      counter_evidence: [{ summary: '別説明', source_ids: [] }],
+      uncertainties: [{ summary: '未確認項目', source_ids: ['failed', 'saved', 'other-private'] }],
+      implications: [{ summary: '調査条件', source_ids: [] }],
+    }
+    const html = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_assessment: all }) }))
+    expect(html.match(/世界経済の固定観測版/g)).toHaveLength(4)
+    expect(html.match(/保存資料 · 未確認/g)).toHaveLength(2)
+    expect(html).toContain('出典4（取得失敗）')
+    expect(html).toContain('出典5（未確認）')
+    expect(html).toContain('出典6（未確認）')
+    expect(html).toContain('出典2 · 世界経済の固定観測版 · 2029-12-30')
+    expect(html).toContain('dateTime="2029-12-31T08:00:00Z">2029-12-31 17:00 JST')
+    expect(html).toContain('別説明</li>')
+    expect(html).toContain('調査条件</li>')
+    expect(html).not.toContain('other-private')
+  })
   it('rejects an impossible source or assessment clock, dangling citation, or private link', () => {
     for (const market_assessment of [
       { ...marketJudgment, recorded_at: '2030-01-01T01:00:00Z' },

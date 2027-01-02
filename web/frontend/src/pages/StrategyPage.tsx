@@ -78,6 +78,37 @@ function StageNode({ item, country }: { item: StrategyStage, country?: EtfCountr
 }
 
 function MarketAssessmentCard({ assessment }: { assessment: NonNullable<StrategyView['market_assessment']> }) {
+  // Multiple claims can cite different selections from the same saved original.
+  // Only collapse identical visible original references with the same dates/status;
+  // an unlinked private reference cannot identify another source.
+  const sources: typeof assessment.sources = []
+  const sourceNumbers = new Map<string, number>()
+  for (const source of assessment.sources) {
+    const existing = source.reference === null ? -1 : sources.findIndex(row => row.reference === source.reference
+      && row.observation_as_of === source.observation_as_of && row.available_at === source.available_at && row.status === source.status)
+    const index = existing < 0 ? sources.push(source) - 1 : existing
+    sourceNumbers.set(source.input_id, index + 1)
+  }
+  const multipleSources = sources.length > 1
+  const sourceStatus = (source: typeof sources[number]) => source.status === 'missing' ? '未確認' : source.status === 'failed' ? '取得失敗' : null
+  function claimContent(claim: typeof assessment.changes[number]) {
+    const numbers = [...new Set((claim.source_ids ?? []).flatMap(id => {
+      const number = sourceNumbers.get(id)
+      return number === undefined ? [] : [number]
+    }))].sort((a, b) => a - b)
+    return <>{claim.summary}{multipleSources && numbers.length > 0 && <span className="type-meta text-muted-foreground">
+      {' ［'}{numbers.map((number, index) => {
+        const source = sources[number - 1]!
+        const url = publicOpportunityEvidence(source.reference)
+        const label = '出典' + number
+        const status = sourceStatus(source)
+        return <span key={number}>{index > 0 && '・'}
+          {url ? <a className="text-foreground underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring" href={url} target="_blank" rel="noreferrer noopener">{label}</a> : label}
+          {status && '（' + status + '）'}
+        </span>
+      })}］
+    </span>}</>
+  }
   const groups = [
     ['観測した変化', assessment.changes],
     ['反対の見方', assessment.counter_evidence],
@@ -90,7 +121,7 @@ function MarketAssessmentCard({ assessment }: { assessment: NonNullable<Strategy
       {assessment.implications.length > 0 && <div className="grid gap-2 border-t pt-3">
         <h3 className="type-heading">次の銘柄調査で確認すること</h3>
         <ul className="grid list-disc gap-2 pl-4 type-body">{assessment.implications.map((claim, i) =>
-          <li className="report-prose" key={i}>{claim.summary}</li>)}</ul>
+          <li className="report-prose" key={i}>{claimContent(claim)}</li>)}</ul>
       </div>}
       <details className="border-t pt-2 type-body">
         <CardDisclosureSummary>根拠・反証・出典</CardDisclosureSummary>
@@ -98,17 +129,18 @@ function MarketAssessmentCard({ assessment }: { assessment: NonNullable<Strategy
           {groups.map(([title, claims]) => claims.length > 0 && <div key={title} className="grid gap-1.5">
             <h4 className="type-heading">{title}</h4>
             <ul className="grid list-disc gap-1.5 pl-4">{claims.map((claim, i) =>
-              <li className="report-prose" key={i}>{claim.summary}</li>)}</ul>
+              <li className="report-prose" key={i}>{claimContent(claim)}</li>)}</ul>
           </div>)}
-          {assessment.sources.length > 0 && <ul className="grid gap-1.5 border-t pt-2 type-meta text-muted-foreground">
-            {assessment.sources.map(source => {
+          {sources.length > 0 && <ul className="grid gap-1.5 border-t pt-2 type-meta text-muted-foreground">
+            {sources.map((source, index) => {
               const url = publicOpportunityEvidence(source.reference)
               const title = source.reference?.startsWith('baibai-serving/views/world.json#')
                 ? '世界経済の固定観測版' : url ? new URL(url).hostname : '保存資料'
               return <li key={source.input_id}>
+                {multipleSources && <>出典{index + 1} · </>}
                 {url ? <a className="text-foreground underline underline-offset-2" href={url} target="_blank" rel="noreferrer noopener">{title}</a> : title}
                 {source.observation_as_of && <> · {source.observation_as_of}</>}
-                {source.status === 'missing' ? ' · 未確認' : source.status === 'failed' ? ' · 取得失敗' : null}
+                {sourceStatus(source) && ' · ' + sourceStatus(source)}
                 {' · 利用可能 '}<time dateTime={source.available_at}>{formatJstDateTime(source.available_at)} JST</time>
               </li>
             })}

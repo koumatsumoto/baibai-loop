@@ -261,22 +261,27 @@ def change_evidence_payload(statuses):
     return payload
 
 
-@pytest.mark.parametrize("statuses", [("missing",), ("failed",), ("missing", "failed")])
-def test_new_market_change_cannot_cite_only_unavailable_evidence(tmp_path, capsys, statuses):
+@pytest.mark.parametrize("statuses", [(), ("missing",), ("failed",), ("missing", "failed")])
+def test_new_market_change_requires_cited_available_evidence(tmp_path, capsys, statuses):
     db, draft = tmp_path / "app.sqlite", tmp_path / "assessment.json"
     refs = tuple(f"cited-{i}" for i in range(len(statuses)))
+    error = (
+        "market change cites only missing or failed inputs"
+        if refs
+        else "market change requires a cited observed input"
+    )
     payload = change_evidence_payload([("not-cited", "ok"), *zip(refs, statuses, strict=True)])
     payload["changes"] = [{"summary": "上昇を確認したと主張", "source_ids": refs}]
     draft.write_text(json.dumps(payload))
     candidate = MarketContextAssessment.model_validate(payload)
     for flags in (["--check"], []):
         assert main(["--db", str(db), "publish", str(draft), *flags]) == 1
-        assert "market change cites only missing or failed inputs" in capsys.readouterr().err
+        assert error in capsys.readouterr().err
         assert not db.exists()
 
     db.touch()
     assert main(["--db", str(db), "publish", str(draft)]) == 1
-    assert "market change cites only missing or failed inputs" in capsys.readouterr().err
+    assert error in capsys.readouterr().err
     assert db.read_bytes() == b""
 
     prior = document()
@@ -286,28 +291,34 @@ def test_new_market_change_cannot_cite_only_unavailable_evidence(tmp_path, capsy
     candidate = candidate.model_copy(
         update={"context_id": "market-context-assessment-2026-07-17-new-change"}
     )
-    with pytest.raises(ValueError, match="market change cites only missing or failed inputs"):
+    with pytest.raises(ValueError, match=error):
         service.publish(candidate, expected_head=prior.context_id)
     assert db.read_bytes() == before
     assert service.head_id() == prior.context_id
 
 
-def test_market_change_keeps_available_mixed_sources_and_missing_context(tmp_path, capsys):
+def test_market_change_accepts_qualitative_primary_source_and_missing_context(tmp_path, capsys):
     db, draft = tmp_path / "app.sqlite", tmp_path / "assessment.json"
     payload = change_evidence_payload([("observed", "ok"), ("unresolved", "missing")])
+    # Synthetic primary-document receipt; no invented numeric indicator.
+    payload["inputs"][0]["reference"] = "https://example.org/official-notice"
+    payload["inputs"][0]["observation_as_of"] = "2026-07-17"
     payload["changes"] = [
         {
-            "summary": "観測済みの市場は上昇。別の市場は未確認。",
+            "summary": "公式資料の公表を確認。別の関連資料は未確認。",
             "source_ids": ["observed", "unresolved"],
         },
-        {"summary": "出典なしの現況節は従来どおり。"},
     ]
-    payload["uncertainties"] = [{"summary": "パネル未着", "source_ids": ["unresolved"]}]
+    payload["uncertainties"] = [
+        {"summary": "パネル未着", "source_ids": ["unresolved"]},
+        {"summary": "原典未確認の材料は判断に使わない。"},
+    ]
     payload["implications"] = [
         {"summary": "資料が来るまで銘柄への波及は判断しない", "source_ids": ["unresolved"]}
     ]
     draft.write_text(json.dumps(payload))
     candidate = MarketContextAssessment.model_validate(payload)
+    assert candidate.inputs[0].series_ids == ()
     assert main(["--db", str(db), "publish", str(draft), "--check"]) == 0
     assert json.loads(capsys.readouterr().out)["check"] == "ok"
     assert not db.exists()
@@ -316,13 +327,14 @@ def test_market_change_keeps_available_mixed_sources_and_missing_context(tmp_pat
 
 
 @pytest.mark.parametrize("has_receipt", [False, True])
+@pytest.mark.parametrize("refs", [[], ["missing-screen"]])
 def test_saved_market_assessment_read_and_exact_retry_do_not_apply_new_evidence_rule(
-    tmp_path, has_receipt
+    tmp_path, has_receipt, refs
 ):
     db = tmp_path / "app.sqlite"
     payload = change_evidence_payload([("missing-screen", "missing")])
     payload["published_at"] = "2026-07-18T21:00:00+09:00"
-    payload["changes"] = [{"summary": "元の保存済み本文", "source_ids": ["missing-screen"]}]
+    payload["changes"] = [{"summary": "元の保存済み本文", "source_ids": refs}]
     candidate = MarketContextAssessment.model_validate(payload)
     payload = candidate.payload()
     seed_history(db, payload)
