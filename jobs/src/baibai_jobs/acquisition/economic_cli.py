@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import asdict
 from datetime import UTC, date, datetime
+from hashlib import sha256
 from pathlib import Path
 
 from baibai_engine.cli.environment import load_project_env
@@ -38,9 +39,22 @@ from baibai_engine.data_collection.providers.mhlw_dispensing_medias import (
 from baibai_engine.data_collection.providers.mhlw_labor_economy import read_saved_labor_economy
 from baibai_engine.data_collection.providers.mlit_existing_housing import read_saved_volume_series
 from baibai_engine.data_collection.providers.mlit_prime_orders import read_saved_prime_orders
+from baibai_engine.data_collection.providers.world_bis_cn_property_document import (
+    SOURCE_ID as BIS_CN_PROPERTY,
+)
+from baibai_engine.data_collection.providers.world_bis_cn_property_document import (
+    read_price_document,
+)
+from baibai_engine.data_collection.providers.world_nbs_property_document import (
+    SOURCE_ID as NBS_CN_PROPERTY,
+)
+from baibai_engine.data_collection.providers.world_nbs_property_document import (
+    read_property_document,
+)
 from baibai_engine.data_collection.providers.zenshinhoren import read_saved_credit_guarantees
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     latest_retained_document_date,
+    read_documents,
     read_retained_document_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
@@ -140,6 +154,80 @@ def _retained_days_output(days: list[dict[str, object]], *, nonempty: bool) -> d
     return {"empty_days_omitted": len(days) - len(retained), "days": retained}
 
 
+def _read_property_original(args: argparse.Namespace) -> dict[str, object]:
+    cutoff = args.cutoff
+    if (
+        not args.latest_retained
+        or cutoff is None
+        or cutoff.utcoffset() is None
+        or args.published_on is not None
+        or args.fiscal_year is not None
+        or args.start is not None
+        or args.end is not None
+        or args.fetched_at is not None
+        or args.series_code is not None
+        or args.nonempty
+    ):
+        raise ValueError(
+            "China property document read requires --latest-retained and aware --cutoff only"
+        )
+    with closing(open_read_only_connection(args.db)) as connection:
+        validate_current_schema(connection)
+        connection.execute("BEGIN")
+        if args.source_id == NBS_CN_PROPERTY:
+            # The NBS date key is its cumulative reporting period end, not its publication date.
+            period_end = latest_retained_document_date(
+                connection,
+                args.source_id,
+                published_through=cutoff.astimezone(JST).date(),
+                cutoff=cutoff,
+            )
+            if period_end is None:
+                raise ValueError("no retained NBS property reporting period by cutoff")
+            key = period_end.isoformat()
+        else:
+            key = "current"
+        documents = tuple(
+            read_documents(connection, args.source_id, request_key=key, cutoff=cutoff)
+        )
+        if not documents:
+            raise ValueError("no retained China property source receipt by cutoff")
+        (document,) = documents
+        if args.source_id == NBS_CN_PROPERTY:
+            rows = [
+                {
+                    "measure": row.measure,
+                    "native_label": row.native_label,
+                    "amount": row.amount,
+                    "unit": row.unit,
+                    "published_comparable_yoy_percent": str(row.comparable_yoy_percent),
+                }
+                for row in read_property_document(document).rows
+            ]
+        else:
+            rows = [
+                {
+                    "measure": row.measure,
+                    "period_start": row.period_start.isoformat(),
+                    "period_end": row.period_end.isoformat(),
+                    "value": str(row.value),
+                    "comparison_eligible": row.comparison_eligible,
+                }
+                for row in read_price_document(document)
+            ]
+        return {
+            "source_id": document.source_id,
+            "request_key": document.request_key,
+            "scope": "retained_native_property_document",
+            "source_url": document.source_url,
+            "fetched_at": document.fetched_at.isoformat(timespec="microseconds"),
+            "cutoff": cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+            "body_sha256": sha256(document.payload).hexdigest(),
+            "metadata": dict(document.metadata),
+            "rows": rows,
+        }
+
+
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
@@ -174,6 +262,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
                     )
                 ],
             }
+    if args.source_id in {NBS_CN_PROPERTY, BIS_CN_PROPERTY}:
+        return _read_property_original(args)
     if args.nonempty and (args.start is None or args.end is None or args.list_receipts):
         raise ValueError("--nonempty requires an observation range read without --list-receipts")
     if args.list_receipts:
