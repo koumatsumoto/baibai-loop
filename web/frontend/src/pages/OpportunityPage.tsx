@@ -118,6 +118,7 @@ function candidateList(items: OpportunityItem[], search: string) {
   const matches = rows.filter(({ item }) => ticker !== null
     ? normalizedSearch(item.ticker) === normalizedSearch(ticker)
     : normalizedSearch(item.ticker).includes(query) || normalizedSearch(item.company_name ?? '').includes(query)
+      || normalizedSearch(item.sector ?? '').includes(query)
   )
   const choices = matches.filter(({ item }) => !supportedOnly || item.conclusion === 'supported').map(({ item, range }) => {
     const chart = tradingViewStockLink(item)
@@ -258,9 +259,9 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
         <div className="relative min-w-0 flex-1">
           <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            aria-label="銘柄コード・企業名で検索"
+            aria-label="銘柄コード・企業名・業種で検索"
             className="h-11 pl-9 type-body"
-            placeholder="銘柄コード・企業名で検索"
+            placeholder="銘柄コード・企業名・業種"
             type="search"
             value={input.value}
             onChange={event => editList(event.currentTarget.value, false, input.supportedOnly)}

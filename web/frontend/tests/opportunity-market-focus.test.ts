@@ -125,7 +125,7 @@ vi.mock('../src/components/ui/input', async original => {
   return {
     ...real,
     Input: (props: ComponentProps<typeof real.Input>) => {
-      if (props['aria-label'] === '銘柄コード・企業名で検索') {
+      if (props['aria-label'] === '銘柄コード・企業名・業種で検索') {
         fixture.editQuery = value => props.onChange?.({ currentTarget: { value } } as ChangeEvent<HTMLInputElement>)
       }
       return createElement(real.Input, props)
@@ -522,8 +522,8 @@ it('finds the exact holding security without guessing a similar report and retai
 
 it('keeps empty exact-code results honest, edits Unicode search locally and resets it on market change', async () => {
   fixture.view = { ...reportView, items: [
-    { ...report, company_name: 'ＷＤＢココ株式会社' },
-    { ...report, assessment_id: 'other', ticker: '5079', company_name: '別会社（5077）' },
+    { ...report, company_name: 'ＷＤＢココ株式会社', sector: 'サービス業' },
+    { ...report, assessment_id: 'other', ticker: '5079', company_name: '別会社（5077）', sector: '医薬品' },
   ] }
   const router = makeRouter('/opportunities/jp?ticker=5077')
   try {
@@ -541,6 +541,13 @@ it('keeps empty exact-code results honest, edits Unicode search locally and rese
     expect(result).not.toContain('id="candidate-other"')
     expect(fixture.effects.find(effect => effect.deps?.length === 4)?.deps).toEqual(readDeps)
     expect(router.state.historyAction).toBe('REPLACE')
+    fixture.editQuery!('医薬品')
+    await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('q')).toBe('医薬品'))
+    const industry = mount(router)
+    expect(industry).toContain('公開レポート · 1/2件')
+    expect(industry).toContain('id="candidate-other"')
+    expect(industry).not.toContain('id="candidate-current"')
+    expect(fixture.effects.find(effect => effect.deps?.length === 4)?.deps).toEqual(readDeps)
     fixture.editQuery!('５０７')
     await vi.waitFor(() => expect(new URLSearchParams(router.state.location.search).get('q')).toBe('５０７'))
     expect(mount(router)).toContain('公開レポート · 2件')
