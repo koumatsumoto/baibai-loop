@@ -1053,6 +1053,12 @@ sources:
     provider_series_id: EMP_WAP:PT_WAP_SUB:DEU+KOR+CAN:Y15T64
     acquisition: on_demand
     source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_LFS@DF_IALFS_EMP_WAP_Q,1.0/DEU+KOR+CAN.EMP_WAP.PT_WAP_SUB._Z.Y._T.Y15T64._Z.Q?startPeriod=2021-Q3&endPeriod=2026-Q3&dimensionAtObservation=AllDimensions&format=csvfilewithlabels
+  world_oecd_fixed_capital_formation:
+    frequency: quarterly
+    provider: world_oecd_fixed_capital_formation
+    provider_series_id: P51G:G1+GY:DEU+EA+IDN+IND+JPN+USA:2017Q1-2026Q3
+    acquisition: on_demand
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_G20,1.1/Q.Y.DEU+EA+IDN+IND+JPN+USA.S1.S1.P51G._Z._T._Z.PC.L.G1+GY.T0102?startPeriod=2017-Q1&endPeriod=2026-Q3&dimensionAtObservation=AllDimensions&format=csvfilewithlabels
   world_nbs_cn_property:
     frequency: monthly
     provider: world_nbs_cn_property

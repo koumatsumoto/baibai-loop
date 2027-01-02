@@ -78,6 +78,7 @@ def test_provider_owned_capability_matches_catalog_recovery_policy():
         "world_bis_cn_property_prices",
         "world_wdi_asean_annual",
         "world_oecd_employment_rate",
+        "world_oecd_fixed_capital_formation",
     }
     for source in load_sources().values():
         prior = source.provider in full_returned or (

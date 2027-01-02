@@ -48,6 +48,9 @@ from baibai_engine.data_collection.providers.world_nbs_property import WorldNbsP
 from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
     WorldOecdEmploymentRateSource,
 )
+from baibai_engine.data_collection.providers.world_oecd_fixed_capital_formation import (
+    WorldOecdFixedCapitalFormationSource,
+)
 from baibai_engine.data_collection.providers.world_policy_official import WorldPolicyOfficialSource
 from baibai_engine.data_collection.providers.world_us_tic import WorldUsTicMonthlySource
 from baibai_engine.data_collection.providers.world_wdi_asean_annual import WorldWdiAseanAnnualSource
@@ -94,6 +97,7 @@ DOCUMENT_END_PROVIDERS = (
     WorldBisCnPropertySource,
     WorldWdiAseanAnnualSource,
     WorldOecdEmploymentRateSource,
+    WorldOecdFixedCapitalFormationSource,
 )
 DOCUMENT_NO_RANGE_PROVIDERS = (MatsuiMarginSource, TsrBankruptciesSource)
 DOCUMENT_STREAM_END_PROVIDERS = (CicInstallmentSource, MhlwLaborEconomySource)
