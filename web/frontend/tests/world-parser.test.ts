@@ -70,6 +70,27 @@ describe('world fixed read model', () => {
     expect(() => parseWorldView({ ...world, trade: [trade, trade] })).toThrow(TypeError)
   })
 
+  it('keeps official trade index levels and changes separate from principal commodity amounts', () => {
+    expect(parseWorldView(world).trade_indices).toBeUndefined()
+    const row = {
+      reporter_area_id: 'JP', partner_code: 'WORLD', partner_label: 'WORLD', partner_kind: 'aggregate',
+      direction: 'import', period_start: '2030-11-01', period_end: '2030-11-30', published_on: '2030-12-25',
+      base_year: 2020, observation_status: 'provisional', value_index: 212.5,
+      quantity_index: 102.6, price_index: 207.1, value_yoy_percent: 27.5,
+      quantity_yoy_percent: 4.2, price_yoy_percent: 22.3, definition: 'Synthetic index (2020=100)', receipt,
+    } satisfies NonNullable<WorldView['trade_indices']>[number]
+    const expanded = parseWorldView({ ...world, trade_indices: [row] })
+    expect(expanded.trade).toBeUndefined()
+    expect(expanded.trade_indices).toEqual([row])
+    for (const invalid of [
+      { ...row, base_year: 2015 }, { ...row, partner_code: 'EA' }, { ...row, partner_code: 'KR' },
+      { ...row, observation_status: 'fixed' }, { ...row, price_index: null },
+      { ...row, quantity_yoy_percent: -101 }, { ...row, value_index: -1 },
+      { ...row, published_on: '2030-11-29' }, { ...row, published_on: '2031-01-01' },
+    ]) expect(() => parseWorldView({ ...world, trade_indices: [invalid] })).toThrow(TypeError)
+    expect(() => parseWorldView({ ...world, trade_indices: [row, row] })).toThrow(TypeError)
+  })
+
   it('rejects invalid source links/clock, fake missing figures and mixed periods', () => {
     const first = world.macro[0]!
     const rest = world.macro.slice(1)

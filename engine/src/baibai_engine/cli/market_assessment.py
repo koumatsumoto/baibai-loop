@@ -59,6 +59,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar=("REPORTER", "PARTNER", "DIRECTION", "COMMODITY", "START"),
     )
+    world.add_argument(
+        "--trade-index",
+        action="append",
+        nargs=4,
+        default=[],
+        metavar=("REPORTER", "PARTNER", "DIRECTION", "START"),
+    )
     return parser
 
 
@@ -106,7 +113,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 json.loads(fixed_body(args.receipt), object_pairs_hook=unique_json_object)
             )
             body = fixed_body(args.view)
-            if args.macro or args.capital or args.policy or args.trade:
+            if args.macro or args.capital or args.policy or args.trade or args.trade_index:
                 result = world_research_input(
                     body,
                     receipt,
@@ -120,6 +127,10 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     trade=tuple(
                         (reporter, partner, direction, commodity, start)
                         for reporter, partner, direction, commodity, start in args.trade
+                    ),
+                    trade_index=tuple(
+                        (reporter, partner, direction, start)
+                        for reporter, partner, direction, start in args.trade_index
                     ),
                 )
             else:

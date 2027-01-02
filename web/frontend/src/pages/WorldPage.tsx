@@ -28,7 +28,7 @@ export function WorldContent({ view, area, metric, selectArea, selectMetric }: {
   return <>
     <WorldMapCard view={view} area={selected} metric={metric} selectArea={selectArea} selectMetric={selectMetric} />
     <WorldCountryDetail view={view} area={selected} />
-    <WorldTradeCard trade={view.trade} areaId={selected.area_id} />
+    <WorldTradeCard trade={view.trade} indices={view.trade_indices} areaId={selected.area_id} />
     <WorldMarketObservations areaId={selected.area_id} observation={view.market_observation} />
     <WorldCapitalCard view={view} area={selected} />
     <WorldPolicyCard view={view} area={selected} />

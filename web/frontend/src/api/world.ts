@@ -112,6 +112,23 @@ function trade(value: unknown, areas: Set<string>, asOf: string, knownAt: string
     && (value.quantity_yoy_percent === null || value.quantity !== null)
 }
 
+function tradeIndex(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
+  if (!record(value) || value.reporter_area_id !== 'JP' || !areas.has(value.reporter_area_id)
+    || !oneOf(value.partner_code, ['WORLD', 'US', 'CN', 'EU', 'ASIA'])
+    || !text(value.partner_label) || !oneOf(value.partner_kind, ['country', 'aggregate'])
+    || (value.partner_kind === 'country') !== oneOf(value.partner_code, ['US', 'CN'])
+    || !oneOf(value.direction, ['export', 'import'])
+    || !isCalendarDay(value.period_start) || !isCalendarDay(value.period_end)
+    || !period(value.period_start, value.period_end, 'monthly') || value.period_end > asOf
+    || !isCalendarDay(value.published_on) || value.published_on < value.period_end || value.published_on > asOf
+    || value.base_year !== 2020 || !oneOf(value.observation_status, ['reported', 'provisional'])
+    || !text(value.definition) || !receipt(value.receipt, knownAt)) return false
+  return [[value.value_index, value.value_yoy_percent], [value.quantity_index, value.quantity_yoy_percent],
+    [value.price_index, value.price_yoy_percent]].every(([level, change]) =>
+    nullable(level, n => finite(n) && n >= 0) && nullable(change, n => finite(n) && n >= -100)
+      && (change === null || level !== null))
+}
+
 function policy(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
   if (!record(value) || typeof value.area_id !== 'string' || !areas.has(value.area_id)
     || !text(value.event_id) || !text(value.title) || !text(value.sector) || !text(value.scope)
@@ -155,6 +172,7 @@ export function parseWorldView(value: unknown): WorldView {
     || !value.capital.every(item => capital(item, areas, asOf, knownAt))
     || !value.policies.every(item => policy(item, areas, asOf, knownAt))
     || (value.trade !== undefined && (!Array.isArray(value.trade) || !value.trade.every(item => trade(item, areas, asOf, knownAt))))
+    || (value.trade_indices !== undefined && (!Array.isArray(value.trade_indices) || !value.trade_indices.every(item => tradeIndex(item, areas, asOf, knownAt))))
     || (record(value.market_observation) && value.market_observation.as_of !== asOf)) {
     throw new TypeError('Invalid world observation')
   }
@@ -163,7 +181,8 @@ export function parseWorldView(value: unknown): WorldView {
   if (!unique(parsed.macro.map(row => [row.area_id, row.metric, row.period_start].join(':')))
     || !unique(parsed.capital.map(row => [row.area_id, row.category, row.period_start].join(':')))
     || !unique(parsed.policies.map(row => row.event_id))
-    || !unique((parsed.trade ?? []).map(row => [row.reporter_area_id, row.partner_code, row.direction, row.commodity_id, row.period_start].join(':')))) throw new TypeError('Duplicate world observation')
+    || !unique((parsed.trade ?? []).map(row => [row.reporter_area_id, row.partner_code, row.direction, row.commodity_id, row.period_start].join(':')))
+    || !unique((parsed.trade_indices ?? []).map(row => [row.reporter_area_id, row.partner_code, row.direction, row.period_start].join(':')))) throw new TypeError('Duplicate world observation')
   // Scope, receipt identities and comparative values are the backend's fixed observation.
   return parsed
 }

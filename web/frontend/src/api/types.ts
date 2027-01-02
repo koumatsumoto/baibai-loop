@@ -720,6 +720,30 @@ export interface WorldReceipt {
 }
 
 /**
+ * Published monthly trade index series, not a product unit price or nominal amount.
+ */
+export interface WorldTradeIndex {
+  reporter_area_id: 'JP'
+  partner_code: 'WORLD' | 'US' | 'CN' | 'EU' | 'ASIA'
+  partner_label: string
+  partner_kind: 'country' | 'aggregate'
+  direction: 'export' | 'import'
+  period_start: string
+  period_end: string
+  published_on: string
+  base_year: 2020
+  observation_status: 'reported' | 'provisional'
+  value_index: number | null
+  quantity_index: number | null
+  price_index: number | null
+  value_yoy_percent: number | null
+  quantity_yoy_percent: number | null
+  price_yoy_percent: number | null
+  definition: string
+  receipt: WorldReceipt
+}
+
+/**
  * One official monthly principal-commodity trade observation, not company sales.
  */
 export interface WorldTradeObservation {
@@ -753,6 +777,7 @@ export interface WorldView {
   capital: WorldCapitalFlow[]
   policies: WorldPolicyEvent[]
   trade?: WorldTradeObservation[]
+  trade_indices?: WorldTradeIndex[]
   market_observation: MarketObservation | null
   generation: string
   as_of: string

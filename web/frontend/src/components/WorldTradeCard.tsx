@@ -1,12 +1,13 @@
 import { useState } from 'react'
 
-import type { WorldTradeObservation } from '../api/types'
+import type { WorldTradeIndex, WorldTradeObservation } from '../api/types'
 import { formatGroupedDecimal, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
-import { TRADE_PARTNERS, tradeCommodityLabel, tradeQuantityUnit, tradeScope, type TradeDirection } from '../lib/world-trade-presentation'
+import { TRADE_PARTNERS, tradeCommodityLabel, tradeQuantityUnit, tradeScope, tradeIndexScope, type TradeDirection } from '../lib/world-trade-presentation'
 import { NumericText } from './NumericText'
 import { SectionCard } from './SectionCard'
 import { SourceReference } from './WorldEconomyCards'
+import { WorldTradeIndexPanel } from './WorldTradeIndexPanel'
 import { CardDisclosureSummary } from './ui/card'
 
 const DIRECTIONS = { export: '日本から輸出', import: '日本への輸入' } as const
@@ -52,15 +53,17 @@ function TradeSource({ rows }: { rows: readonly WorldTradeObservation[] }) {
   </details>
 }
 
-export function WorldTradeRows({ scope, direction }: { scope: NonNullable<ReturnType<typeof tradeScope>>, direction: TradeDirection }) {
+export function WorldTradeRows({ scope, direction, indexScope }: { scope: NonNullable<ReturnType<typeof tradeScope>>, direction: TradeDirection, indexScope?: ReturnType<typeof tradeIndexScope> }) {
   const { selected, extent } = scope
   const total = selected.find(row => row.commodity_id === 'total')
   const commodities = selected.filter(row => row.commodity_id !== 'total')
-  return selected.length === 0 ? <p className="type-body text-muted-foreground" role="status">この期間・方向の貿易資料は未収録です。</p> : <>
+  return <>
+    {selected.length === 0 && <p className="type-body text-muted-foreground" role="status">この期間・方向の品目別貿易資料は未収録です。</p>}
     {total && <div className="flex items-end justify-between gap-3 rounded-lg bg-surface-subtle p-3">
       <div className="min-w-0"><p className="type-meta text-muted-foreground">{direction === 'export' ? '輸出額合計' : '輸入額合計'}</p><p className="type-heading wrap-anywhere"><Amount value={total.value_million_jpy} unit="百万円" /></p></div>
       <div className="shrink-0 text-right"><p className="type-meta text-muted-foreground">前年同月比</p><p className="type-heading"><Rate value={total.value_yoy_percent} /></p></div>
     </div>}
+    {indexScope && <WorldTradeIndexPanel scope={indexScope} />}
     {commodities.length > 0 && <>
       <p className="type-meta text-muted-foreground">品目別の金額・数量と前年比 · 0中心（±<NumericText text={formatPct(extent)} />共通）</p>
       <ul className="grid min-w-0 divide-y">{commodities.map(row => <li key={row.commodity_id} className="grid min-w-0 gap-2 py-3 first:pt-0 last:pb-0">
@@ -71,23 +74,24 @@ export function WorldTradeRows({ scope, direction }: { scope: NonNullable<Return
         </div>
       </li>)}</ul>
     </>}
-    <TradeSource rows={selected} />
+    {selected.length > 0 && <TradeSource rows={selected} />}
   </>
 }
 
-export function WorldTradeCard({ trade, areaId }: { trade?: readonly WorldTradeObservation[], areaId: string }) {
+export function WorldTradeCard({ trade, indices, areaId }: { trade?: readonly WorldTradeObservation[], indices?: readonly WorldTradeIndex[], areaId: string }) {
   const [direction, selectDirection] = useState<TradeDirection>('export')
   const [partnerChoice, selectPartner] = useState<WorldTradeObservation['partner_code']>('WORLD')
   const scope = tradeScope(trade ?? [], areaId, partnerChoice, direction)
   if (scope === null) return null
   const { month, partner, partners, selected } = scope
+  const indexScope = tradeIndexScope(indices ?? [], partner, direction)
   const statuses = [...new Set(selected.map(row => EDITIONS[row.edition_status]))]
   const basis = selected[0]?.value_basis
   const monthLabel = month.slice(0, 4) + '年' + Number(month.slice(5, 7)) + '月'
-  return <SectionCard title={areaId === 'JP' ? '日本の品目別貿易' : `日本と${TRADE_PARTNERS[partner]}の貿易`}
-    description={<span>{monthLabel}{statuses.length > 0 && ' · ' + statuses.join('・')}{basis && '（' + basis + '）'}</span>}
+  return <SectionCard title={areaId === 'JP' ? '日本の貿易' : `日本と${TRADE_PARTNERS[partner]}の貿易`}
+    description={<span>品目別 {monthLabel}{statuses.length > 0 && ' · ' + statuses.join('・')}{basis && '（' + basis + '）'}</span>}
     hint={<div className="grid gap-2">
-      <p>日本税関の主要品目の実取引です。輸出は仕向地向け本船渡し価格（FOB）、輸入は原産地から運賃・保険込み価格（CIF）。金額は原表の名目百万円、数量は原単位、前年比は原表の同月比較（非季調）です。国全体や企業の売上・利益、単価や為替の効果を示しません。</p>
+      <p>品目別の実取引は日本税関の主要品目です。輸出は仕向地向け本船渡し価格（FOB）、輸入は原産地から運賃・保険込み価格（CIF）。金額は原表の名目百万円、数量は原単位、前年比は原表の同月比較（非季調）です。国全体や企業の売上・利益、単価や為替の効果を示しません。</p>
       <p>取引先・品目の区分には重複（自動車と乗用車など）があるため合算しません。EUの集計はユーロ圏ではありません。原表の0には表示単位未満を含み、欠測・比較不能は0として描きません。棒は前年同月比の0を中心とした同方向・全収録取引先の共通目盛りです。</p>
     </div>} padded>
     <div className="grid min-w-0 gap-3">
@@ -95,7 +99,7 @@ export function WorldTradeCard({ trade, areaId }: { trade?: readonly WorldTradeO
       <div className="grid grid-cols-2 gap-1" role="group" aria-label="日本の貿易方向">
         {(Object.keys(DIRECTIONS) as TradeDirection[]).map(id => <button key={id} type="button" aria-pressed={direction === id} onClick={() => selectDirection(id)} className={cn('route-choice min-h-11 px-2 type-body font-medium focus-visible:outline-2 focus-visible:outline-ring', direction === id && 'bg-selection text-foreground font-semibold')}>{DIRECTIONS[id]}</button>)}
       </div>
-      <WorldTradeRows scope={scope} direction={direction} />
+      <WorldTradeRows scope={scope} direction={direction} indexScope={indexScope} />
     </div>
   </SectionCard>
 }

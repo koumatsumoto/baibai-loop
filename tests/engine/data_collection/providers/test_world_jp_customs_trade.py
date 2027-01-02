@@ -12,6 +12,9 @@ import pytest
 
 from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.providers import world_jp_customs_trade
+from baibai_engine.data_collection.providers.world_jp_customs_index_document import (
+    read_trade_index_rows,
+)
 from baibai_engine.data_collection.providers.world_jp_customs_trade import (
     WorldJpCustomsTradeSource,
     accepted_document,
@@ -24,6 +27,7 @@ from baibai_engine.data_collection.providers.world_jp_customs_trade_document imp
     SERIES_ID,
     SOURCE_ID,
     MonthlyRelease,
+    read_monthly_release_root,
     read_trade_rows,
     select_monthly_release,
 )
@@ -57,6 +61,57 @@ _INDEX = b"""<table><caption>&#65297;&#65294;Monthly and Yearly</caption>
 
 def _tag(parent: Element, name: str, value: str) -> None:
     SubElement(parent, name).text = value
+
+
+def _index_fields(row: Element, *, change: bool, provisional: bool | None) -> None:
+    values = (
+        ((11.5, -1.3, 13.0), (27.5, 4.2, 22.3))
+        if change
+        else ((189.9, 102.7, 185.0), (212.5, 102.6, 207.1))
+    )
+    for direction, triple in zip(("export", "import"), values, strict=True):
+        if provisional is not None:
+            _tag(row, direction + "p", "(P)" if provisional and direction == "import" else "")
+        for suffix, number in zip(("kingaku", "suryo", "kakaku"), triple, strict=True):
+            _tag(row, direction + suffix, str(number))
+
+
+def _add_indexes(root: Element) -> None:
+    partners = ("WORLD", "USA", "EU", "ASIA", "CHINA")
+    periods = (
+        "2025",
+        "2025 December",
+        "2026 January",
+        "2026 February",
+        "2026 March",
+        "2026 April",
+        "2026 May",
+        "2026 June",
+        "2026 July",
+        "2026 August",
+        "2026 September",
+        "2026 October",
+        "2026 November",
+    )
+    summary = SubElement(root, "shisu")
+    _tag(summary, "taishoym", "November 2026")
+    for tag in ("genchi", "nobiritsu"):
+        group = SubElement(summary, tag)
+        for label in partners:
+            row = SubElement(group, "shisuinfo")
+            _tag(row, "chiiki", label)
+            _index_fields(row, change=tag == "nobiritsu", provisional=None)
+    _tag(summary, "chushaku", "2020＝100")
+    for label in partners:
+        table = SubElement(root, "chiikishisu")
+        _tag(table, "title", f"({label})")
+        for tag in ("genchi", "nobiritsu"):
+            group = SubElement(table, tag)
+            for period in periods:
+                row = SubElement(group, "shisuinfo")
+                _tag(row, "taishokikan", period)
+                _index_fields(row, change=tag == "nobiritsu", provisional=period == periods[-1])
+        _tag(table, "chushaku1", "2020＝100")
 
 
 def _xml() -> bytes:
@@ -93,6 +148,7 @@ def _xml() -> bytes:
                 _tag(item, "suryonobiritsu", "ZENZO" if unit else "")
                 _tag(item, "kagaku", "1,234")
                 _tag(item, "kagakunobiritsu", "-2.1")
+    _add_indexes(root)
     return tostring(root)
 
 
@@ -123,8 +179,9 @@ def test_exact_monthly_contract_preserves_units_native_yoy_and_edition() -> None
     doc = accepted_document(body, release=_RELEASE, received_at=_RECEIVED)
     assert doc.request_key == "2026-11-30"
     assert doc.payload == body
-    rows = parse_trade_document(doc)
+    rows, indices = parse_trade_document(doc)
     assert len(rows) == 88
+    assert len(indices) == 120
     assert len({(r.direction, r.partner_code, r.commodity_id) for r in rows}) == 88
     assert {r.receipt.body_sha256 for r in rows} == {sha256(body).hexdigest()}
     assert {r.receipt.received_at for r in rows} == {_RECEIVED}
@@ -140,6 +197,38 @@ def test_exact_monthly_contract_preserves_units_native_yoy_and_edition() -> None
     assert (car.quantity, car.quantity_unit, car.quantity_yoy_percent) == (0, "NO", None)
     assert (car.value_million_jpy, car.value_yoy_percent) == (1234, -2.1)
     assert "ZENZO" in car.definition
+    assert {row.receipt for row in indices} == {row.receipt for row in rows}
+    assert {row.published_on for row in indices} == {_RELEASE.published_on}
+    assert {row.base_year for row in indices} == {2020}
+    assert len({(row.partner_code, row.direction, row.period_start) for row in indices}) == 120
+    assert {row.partner_code for row in indices} == {"WORLD", "US", "EU", "ASIA", "CN"}
+    assert all(row.partner_kind == "aggregate" for row in indices if row.partner_code == "EU")
+    assert {row.period_start for row in indices} == {
+        date(2025, 12, 1),
+        *(date(2026, month, 1) for month in range(1, 12)),
+    }
+    world_import = next(
+        row
+        for row in indices
+        if (
+            row.partner_code == "WORLD"
+            and row.direction == "import"
+            and row.period_start == _RELEASE.period_start
+        )
+    )
+    assert world_import.period_end == date(2026, 11, 30)
+    assert (world_import.value_index, world_import.quantity_index, world_import.price_index) == (
+        212.5,
+        102.6,
+        207.1,
+    )
+    assert (
+        world_import.value_yoy_percent,
+        world_import.quantity_yoy_percent,
+        world_import.price_yoy_percent,
+    ) == (27.5, 4.2, 22.3)
+    assert world_import.observation_status == "provisional"
+    assert sum(row.observation_status == "provisional" for row in indices) == 5
     with pytest.raises(ValueError, match="receipt"):
         parse_trade_document(replace(doc, request_key="2026-10-31"))
     with pytest.raises(ValueError, match="receipt"):
@@ -195,3 +284,42 @@ def test_exact_provider_two_requests_and_strict_source(monkeypatch: pytest.Monke
             replace(_SOURCE, acquisition="daily"), end=date(2027, 1, 2), session=session
         )
     assert fetch.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        (b"<chushaku>2020", b"<chushaku>2015", "summary month/base"),
+        (b"<chushaku1>2020", b"<chushaku1>2015", "history base"),
+        (b"<exportkingaku>189.9", b"<exportkingaku>185.9", "summary and history differ"),
+        (b"<title>(WORLD)", b"<title>(USA)", "duplicate.*history"),
+        (b"<taishokikan>2026 January", b"<taishokikan>2026 February", "duplicate.*month"),
+        (b"<importp>(P)</importp>", b"<importp />", "marks differ"),
+    ],
+)
+def test_reject_inconsistent_native_index_coordinates(
+    before: bytes, after: bytes, reason: str
+) -> None:
+    body = _xml()
+    assert before in body
+    malformed = body.replace(before, after, 1)
+    # The existing L1 source acceptance is unchanged; L2 must not publish an invalid index view.
+    document = accepted_document(malformed, release=_RELEASE, received_at=_RECEIVED)
+    with pytest.raises(ValueError, match=reason):
+        parse_trade_document(document)
+
+
+def test_missing_index_is_not_zero_and_native_non_percent_marker_is_retained() -> None:
+    root = read_monthly_release_root(_xml(), release=_RELEASE)
+    level = root.findall("chiikishisu")[0].findall("genchi")[0].findall("shisuinfo")[1]
+    change = root.findall("chiikishisu")[0].findall("nobiritsu")[0].findall("shisuinfo")[1]
+    level.find("exportkingaku").text = "-"
+    change.find("exportkingaku").text = "ZENZO"
+    row = read_trade_index_rows(root, release=_RELEASE)[0]
+    assert row.period_start == date(2025, 12, 1)
+    assert row.value_index is None
+    assert row.value_yoy_percent is None
+    assert "value YoY marker ZENZO" in row.definition
+    change.find("exportkingaku").text = "1.0"
+    with pytest.raises(ValueError, match="change lacks native level"):
+        read_trade_index_rows(root, release=_RELEASE)

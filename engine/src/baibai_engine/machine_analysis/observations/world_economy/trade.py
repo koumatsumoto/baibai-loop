@@ -2,24 +2,32 @@
 
 from __future__ import annotations
 
+import calendar
 from datetime import date
 
+from baibai_engine.data_collection.providers.world_jp_customs_index_document import (
+    read_trade_index_rows,
+)
 from baibai_engine.data_collection.providers.world_jp_customs_trade_document import (
     INDEX_URL,
     SOURCE_ID,
     TERMS_URL,
     MonthlyRelease,
-    read_trade_rows,
+    read_monthly_release_root,
+    read_trade_rows_from_root,
 )
 from baibai_engine.data_collection.receipts.native_sources.documents import SourceDocument
 from baibai_engine.machine_analysis.observations.world_economy.contracts import (
     WorldReceipt,
+    WorldTradeIndex,
     WorldTradeObservation,
 )
 from baibai_engine.primitives.time import JST
 
 
-def parse_trade_document(document: SourceDocument) -> tuple[WorldTradeObservation, ...]:
+def parse_trade_document(
+    document: SourceDocument,
+) -> tuple[tuple[WorldTradeObservation, ...], tuple[WorldTradeIndex, ...]]:
     metadata = document.metadata
     first, published, code = (
         metadata.get("period_start"),
@@ -43,9 +51,11 @@ def parse_trade_document(document: SourceDocument) -> tuple[WorldTradeObservatio
         or release.published_on > document.fetched_at.astimezone(JST).date()
     ):
         raise ValueError("Japan Customs retained receipt differs from monthly source identity")
-    rows = read_trade_rows(document.payload, release=release)
+    root = read_monthly_release_root(document.payload, release=release)
+    rows = read_trade_rows_from_root(root, release=release)
+    index_rows = read_trade_index_rows(root, release=release)
     receipt = WorldReceipt.from_document(document, edition=release.edition)
-    return tuple(
+    trade = tuple(
         WorldTradeObservation(
             reporter_area_id="JP",
             partner_code=row.partner_code,
@@ -69,3 +79,29 @@ def parse_trade_document(document: SourceDocument) -> tuple[WorldTradeObservatio
         )
         for row in rows
     )
+    indices = tuple(
+        WorldTradeIndex(
+            reporter_area_id="JP",
+            partner_code=row.partner_code,
+            partner_label=row.partner_label,
+            partner_kind="country" if row.partner_code in ("US", "CN") else "aggregate",
+            direction=row.direction,
+            period_start=row.period_start,
+            period_end=row.period_start.replace(
+                day=calendar.monthrange(row.period_start.year, row.period_start.month)[1]
+            ),
+            published_on=release.published_on,
+            base_year=2020,
+            observation_status=row.observation_status,
+            value_index=row.value_index,
+            quantity_index=row.quantity_index,
+            price_index=row.price_index,
+            value_yoy_percent=row.value_yoy_percent,
+            quantity_yoy_percent=row.quantity_yoy_percent,
+            price_yoy_percent=row.price_yoy_percent,
+            definition=row.definition,
+            receipt=receipt,
+        )
+        for row in index_rows
+    )
+    return trade, indices

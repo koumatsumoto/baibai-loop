@@ -1,4 +1,4 @@
-import type { WorldTradeObservation } from '../api/types'
+import type { WorldTradeIndex, WorldTradeObservation } from '../api/types'
 
 type Partner = WorldTradeObservation['partner_code']
 export type TradeDirection = WorldTradeObservation['direction']
@@ -43,4 +43,36 @@ export function tradeScope(rows: readonly WorldTradeObservation[], areaId: strin
   const order = Object.keys(COMMODITIES)
   const rank = (row: WorldTradeObservation) => { const index = order.indexOf(row.commodity_id); return index < 0 ? order.length : index }
   return { month, partner, partners, selected: selected.sort((a, b) => rank(a) - rank(b)), extent }
+}
+
+export function tradeMonthOrdinal(period: string) {
+  return Number(period.slice(0, 4)) * 12 + Number(period.slice(5, 7)) - 1
+}
+
+/** Official index series only: the latest common period, one received edition, and original 2020 base. */
+export function tradeIndexScope(rows: readonly WorldTradeIndex[], partner: Partner, direction: TradeDirection) {
+  const month = rows.map(row => row.period_start).sort().at(-1)
+  const latest = rows.find(row => row.period_start === month && row.partner_code === partner && row.direction === direction)
+  if (!latest) return null
+  const end = tradeMonthOrdinal(latest.period_start)
+  const start = end - 11
+  const receipt = latest.receipt
+  const sameEdition = rows.filter(row => row.direction === direction && row.base_year === latest.base_year
+    && row.published_on === latest.published_on && row.receipt.source_id === receipt.source_id
+    && row.receipt.request_key === receipt.request_key && row.receipt.source_url === receipt.source_url
+    && row.receipt.body_sha256 === receipt.body_sha256
+    && row.receipt.received_at === receipt.received_at && (row.receipt.released_at ?? null) === (receipt.released_at ?? null)
+    && (row.receipt.edition ?? null) === (receipt.edition ?? null)
+    && tradeMonthOrdinal(row.period_start) >= start && tradeMonthOrdinal(row.period_start) <= end)
+  const points = sameEdition.filter(row => row.partner_code === partner).sort((a, b) => a.period_start.localeCompare(b.period_start))
+  // Keep the 2020 reference and one index scale for the same direction across every retained scope.
+  const values = sameEdition.flatMap(row => [row.value_index, row.quantity_index, row.price_index]).flatMap(value => value === null ? [] : [value])
+  const minimum = Math.min(100, ...values)
+  const maximum = Math.max(100, ...values)
+  const target = Math.max(10, (maximum - minimum) / 4)
+  const power = 10 ** Math.floor(Math.log10(target))
+  const step = ([1, 2, 5, 10].find(factor => factor * power >= target) ?? 10) * power
+  const low = Math.floor(minimum / step) * step
+  const high = Math.max(low + step, Math.ceil(maximum / step) * step)
+  return { latest, points, start, end, low, high }
 }
