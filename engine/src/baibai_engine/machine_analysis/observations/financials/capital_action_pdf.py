@@ -13,6 +13,7 @@ from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from typing import TYPE_CHECKING, Literal
 
 from pypdf import PdfReader
@@ -749,6 +750,94 @@ def _completed_exchange_post(
     return candidates[0] if len(candidates) == 1 else None
 
 
+def _completed_exchange_treasury_post(
+    texts: Sequence[str],
+) -> tuple[date, date, str, str, int] | None:
+    # The signed cover of this legal-post form also contains the execution
+    # paragraph and the separate effective-date article (3386, 12/25).
+    cover = texts[0]
+    header = re.match(
+        r"株式交換に関する事後開示書類"
+        r"\(会社法第791条第1項第2号及び会社法施行規則第190条に基づく開示事項\)" + _DATE,
+        cover,
+    )
+    if header is None:
+        return None
+    names = re.findall(r"号([^()、。]{1,80}?株式会社)代表取締役社長", cover[header.end() :])
+    if len(names) != 2 or names[0] == names[1]:
+        return None
+    parent, child = names
+    agreements = re.findall(
+        re.escape(parent)
+        + r"\(以下「完全親会社」といいます。\)及び"
+        + re.escape(child)
+        + r"\(以下「完全子会社」といいます。\)は、"
+        + _DATE
+        + r"付株式交換契約\(以下「本株式交換契約」といいます。\)に基づき、"
+        r"完全親会社を株式交換完全親会社、完全子会社を株式交換完全子会社とする"
+        r"株式交換\(以下「本株式交換」といいます。\)を行いました。",
+        cover,
+    )
+    effective_days = re.findall(
+        r"第1条\(株式交換が効力を生じた日\)\(会社法施行規則第190条第1号\)"
+        r"本株式交換は、" + _DATE + r"に効力を生じました。",
+        cover,
+    )
+    text = "".join(texts[1:])
+    transferred = re.findall(
+        r"第4条\(完全親会社に移転した完全子会社の株式の数\)"
+        r"\(会社法施行規則第190条第4号\)"
+        r"本株式交換により完全親会社に移転した完全子会社の株式は、第一種優先株式("
+        + _ISSUE_SHARES
+        + r")株です。普通株式の移転はありません。",
+        text,
+    )
+    deliveries = re.findall(
+        r"第5条\(その他本株式交換に関する重要な事項\)\(会社法施行規則第190条第5号\)"
+        r"1\.交付した対価完全親会社は、本株式交換に際し、完全子会社の第一種優先株式("
+        + _ISSUE_SHARES
+        + r")株を保有していた[^()、。]{1,80}?株式会社に対し、その対価として、"
+        r"完全親会社が保有する自己株式である完全親会社の普通株式("
+        + _ISSUE_SHARES
+        + r")株\(第一種優先株式1株につき([0-9]+(?:\.[0-9]+)?)株\)を交付しました。"
+        r"完全親会社が保有していた完全子会社の普通株式については、対価を交付していません。"
+        r"本株式交換により増加した完全親会社の資本金及び準備金の額は、いずれも0円です。",
+        text,
+    )
+    registration = (
+        "5.登記本株式交換は完全親会社の自己株式を対価とするものであるため、"
+        "完全親会社においては本株式交換を原因とする登記事項の変更は生じていません。"
+    )
+    if (
+        len(agreements) != 1
+        or len(effective_days) != 1
+        or len(transferred) != 1
+        or len(deliveries) != 1
+        or text.count(registration) != 1
+    ):
+        return None
+    try:
+        documented = date(*map(int, header.groups()))
+        contract = date(*map(int, agreements[0]))
+        effective = date(*map(int, effective_days[0]))
+        child_quantity = int(transferred[0].replace(",", ""))
+        priority_shares, ordinary_shares, ratio = deliveries[0]
+        delivered = int(ordinary_shares.replace(",", ""))
+        if (
+            not contract <= effective <= documented
+            or not 0 < child_quantity <= 2**53
+            or not 0 < delivered <= 2**53
+            or int(priority_shares.replace(",", "")) != child_quantity
+            or Fraction(ratio) * child_quantity != delivered
+        ):
+            return None
+    except ValueError:
+        return None
+    # Keep only the completed ordinary attribution boundary. The reported
+    # delivery does not reconstruct the current share or treasury total.
+    return documented, effective, parent, child, delivered
+
+
 def _extract_completed_stock_exchange(
     content: bytes, *, texts: Sequence[str], source_url: str, received_at: datetime, as_of: date
 ) -> CompletedStockExchange | None:
@@ -761,7 +850,7 @@ def _extract_completed_stock_exchange(
         delivered = None
         description = "completed_stock_exchange_notice"
     else:
-        signed = _completed_exchange_post(texts)
+        signed = _completed_exchange_post(texts) or _completed_exchange_treasury_post(texts)
         if signed is None:
             return None
         documented, effective, parent, child, delivered = signed

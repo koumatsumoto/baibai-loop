@@ -797,6 +797,101 @@ def test_legal_post_literal_delivered_total_and_receipt_day_not_document_day(
         assert parse() is None
 
 
+def test_legal_post_all_treasury_consideration_observes_boundary(tmp_path, monkeypatch):
+    # Selected original text: JPX 140120261225503953, SHA256
+    # 7ff2398b8811b1fed38235c1028a3709705e7228c194b8ff8388e0a9f12dd327.
+    texts = [
+        (
+            "株式交換に関する事後開示書類(会社法第791条第1項第2号及び会社法施行規則第190条に基づく開示事項)"
+            "2026年12月25日東京都江東区東陽二丁目2番20号コスモ・バイオ株式会社代表取締役社長柴山法彦"
+            "東京都江東区東陽二丁目2番20号ビーエム機器株式会社代表取締役社長柴山法彦"
+            "コスモ・バイオ株式会社(以下「完全親会社」といいます。)"
+            "及びビーエム機器株式会社(以下「完全子会社」といいます。)は、"
+            "2026年11月19日付株式交換契約(以下「本株式交換契約」といいます。)に基づき、"
+            "完全親会社を株式交換完全親会社、完全子会社を株式交換完全子会社とする"
+            "株式交換(以下「本株式交換」といいます。)を行いました。"
+            "第1条(株式交換が効力を生じた日)(会社法施行規則第190条第1号)"
+            "本株式交換は、2026年12月25日に効力を生じました。"
+        ),
+        (
+            "第4条(完全親会社に移転した完全子会社の株式の数)(会社法施行規則第190条第4号)"
+            "本株式交換により完全親会社に移転した完全子会社の株式は、第一種優先株式23,800株です。"
+            "普通株式の移転はありません。"
+            "第5条(その他本株式交換に関する重要な事項)(会社法施行規則第190条第5号)"
+            "1.交付した対価完全親会社は、本株式交換に際し、完全子会社の第一種優先株式23,800株を"
+            "保有していた東京中小企業投資育成株式会社に対し、その対価として、"
+            "完全親会社が保有する自己株式である完全親会社の普通株式114,716株"
+            "(第一種優先株式1株につき4.82株)を交付しました。"
+            "完全親会社が保有していた完全子会社の普通株式については、対価を交付していません。"
+            "本株式交換により増加した完全親会社の資本金及び準備金の額は、いずれも0円です。"
+        ),
+        (
+            "5.登記本株式交換は完全親会社の自己株式を対価とするものであるため、"
+            "完全親会社においては本株式交換を原因とする登記事項の変更は生じていません。"
+        ),
+    ]
+    url = "https://www2.jpx.co.jp/disc/33860/140120261225503953.pdf"
+    received = datetime(2027, 1, 2, 3, 7, 25, 833609, tzinfo=UTC)
+    body = b"%PDF-synthetic"
+    receipt_day = received.date()
+
+    def parse(*, as_of=receipt_day, known=received):
+        return subject.extract_capital_action_observation(
+            body, source_url=url, received_at=received, as_of=as_of, known_at=known
+        )
+
+    monkeypatch.setattr(subject, "_capital_pdf_texts", lambda _: texts)
+    action = parse()
+    assert isinstance(action, subject.CompletedStockExchange)
+    assert action.effective_date == action.documented_on == date(2026, 12, 25)
+    assert action.received_at == received
+    assert action.ticker == "3386"
+    assert action.ordinary_shares_delivered == 114_716
+    assert action.new_consolidation is None
+    assert action.description == "completed_stock_exchange_legal_post"
+    assert not hasattr(action, "issued_shares")
+    assert not hasattr(action, "treasury_shares")
+    assert parse(as_of=action.effective_date) is None
+    assert parse(known=received - timedelta(seconds=1)) is None
+
+    with closing(open_connection(tmp_path / "treasury-exchange.sqlite")) as conn, conn:
+        resource = "pdf:" + action.disclosure_number
+        bundle = create_bundle(
+            conn, "capital_actions", received.date(), received, ((resource, url),)
+        )
+        retain_bundle_response(
+            conn, bundle, resource, JPXResponse(url, received, "application/pdf", body)
+        )
+        complete_bundle(conn, bundle)
+        for names in (None, {"3386": "ビーエム機器"}):
+            assert not subject.read_capital_action_observations(
+                conn, as_of=received.date(), tickers=["3386"], known_at=received, issuer_names=names
+            ).completed
+        assert subject.read_capital_action_observations(
+            conn,
+            as_of=received.date(),
+            tickers=["3386"],
+            known_at=received,
+            issuer_names={"3386": "コスモ・バイオ"},
+        ).completed["3386"] == (action,)
+
+    # A plan, wrong signed identity, contradictory delivery count, or an
+    # unresolved parent-share action must not establish the completed boundary.
+    for index, before, after in (
+        (0, "事後開示", "事前開示"),
+        (0, "コスモ・バイオ株式会社代表取締役社長", "別会社株式会社代表取締役社長"),
+        (0, "に効力を生じました。", "に効力を生じる予定です。"),
+        (1, "第一種優先株式23,800株です。", "第一種優先株式23,799株です。"),
+        (1, "普通株式114,716株", "普通株式114,717株"),
+        (1, "保有する自己株式である", "発行する新株式である"),
+        (2, "登記事項の変更は生じていません。", "登記事項の変更が生じました。"),
+    ):
+        broken = list(texts)
+        broken[index] = broken[index].replace(before, after, 1)
+        monkeypatch.setattr(subject, "_capital_pdf_texts", lambda _, value=broken: value)
+        assert parse() is None
+
+
 def test_completed_exchange_as_of_receipt_day_is_jst(monkeypatch):
     monkeypatch.setattr(subject, "_capital_pdf_texts", lambda _: [EXCHANGE_NOTICE])
     received = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)
