@@ -838,3 +838,123 @@ def test_both_sell_recorders_distinguish_identified_fills_on_one_order(
     # Merely preparing at either entrance never applies a second trade or its charges.
     assert service.load_with_head() == (before, head)
     assert (tmp_path / "app.sqlite").read_bytes() == before_bytes
+
+
+@pytest.mark.parametrize(
+    ("first_route", "first_id", "second_id", "distinct"),
+    [
+        ("reserved_broker", None, None, False),
+        ("reserved_broker", None, "second-id", False),
+        ("reserved_broker", "first-id", "second-id", True),
+        ("reserved_sale", None, None, False),
+        ("reserved_sale", None, "second-id", False),
+        ("reserved_sale", "first-id", "second-id", True),
+        ("unreserved_sale", None, None, False),
+        ("unreserved_sale", None, "second-id", False),
+        ("unreserved_sale", "first-id", "second-id", True),
+        ("separate_orders", None, "second-id", True),
+    ],
+)
+def test_missing_sale_reservation_does_not_identify_another_fill(
+    tmp_path: Path,
+    first_route: str,
+    first_id: str | None,
+    second_id: str | None,
+    distinct: bool,
+) -> None:
+    service, resolve = _services(tmp_path)
+    opening = portfolio_snapshot(service.load())
+
+    def open_order(order_id: str) -> str:
+        order, _ = build_broker_fact_draft(
+            service,
+            resolve,
+            ticker="2331",
+            decision_reference="reported-sale",
+            side="sell",
+            status="open",
+            order_id=order_id,
+            quantity=100,
+            price_guard_yen=Decimal("1000"),
+            occurred_at=ORDERED_AT,
+            now=ORDERED_AT,
+        )
+        assert order is not None
+        apply_draft(service, order, human_confirmed=True, now=ORDERED_AT)
+        return next(
+            item.reservation_id
+            for item in portfolio_snapshot(service.load()).active_reservations
+            if item.order_id == order_id
+        )
+
+    reservation_id = open_order("recorded-order")
+    second_reservation_id = (
+        open_order("second-recorded-order") if first_route == "separate_orders" else None
+    )
+    at = ORDERED_AT + timedelta(hours=1)
+    facts = dict(ticker="2331", quantity=100, price_yen=Decimal("1100"), occurred_at=at, now=at)
+    if first_route in {"reserved_broker", "separate_orders"}:
+        first, _ = build_broker_fact_draft(
+            service,
+            resolve,
+            **facts,
+            decision_reference="reported-sale",
+            side="sell",
+            status="filled",
+            order_id="recorded-order",
+            execution_id=first_id,
+        )
+    else:
+        first = build_sell_execution_draft(
+            service,
+            **facts,
+            reservation_id=reservation_id if first_route == "reserved_sale" else None,
+            execution_id=first_id,
+        )
+    assert first is not None
+    apply_draft(service, first, human_confirmed=True, now=at)
+    saved, head = service.load_with_head()
+    before_bytes = (tmp_path / "app.sqlite").read_bytes()
+    after = portfolio_snapshot(saved)
+    assert any(item.reservation_id == reservation_id for item in after.active_reservations) is (
+        first_route == "unreserved_sale"
+    )
+    assert next(item for item in after.holdings if item.ticker == "2331").quantity == 100
+    assert after.available_cash_yen == opening.available_cash_yen + 110_000
+    assert after.realized_gross_pnl_yen == 6_000
+    assert after.reserved_cash_yen == opening.reserved_cash_yen
+
+    def prepare_second():
+        if first_route == "unreserved_sale":
+            return build_broker_fact_draft(
+                service,
+                resolve,
+                **facts,
+                decision_reference="reported-sale",
+                side="sell",
+                status="filled",
+                order_id="recorded-order",
+                execution_id=second_id,
+            )[0]
+        return build_sell_execution_draft(
+            service, **facts, reservation_id=second_reservation_id, execution_id=second_id
+        )
+
+    if distinct:
+        second = prepare_second()
+        assert second is not None
+        result = portfolio_snapshot(second.replacement)
+        assert not any(item.ticker == "2331" for item in result.holdings)
+        assert result.available_cash_yen == opening.available_cash_yen + 220_000
+        assert result.realized_gross_pnl_yen == 17_000
+        assert result.reserved_cash_yen == opening.reserved_cash_yen
+    else:
+        # Missing order membership is not evidence of a distinct sale, even with a newly supplied ID.
+        with pytest.raises(
+            ValueError, match=r"matching sale with missing reservation identity|without a broker ID"
+        ):
+            prepare_second()
+
+    # Draft construction itself does not alter the source ledger.
+    assert service.load_with_head() == (saved, head)
+    assert (tmp_path / "app.sqlite").read_bytes() == before_bytes
