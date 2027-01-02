@@ -8,6 +8,7 @@ import pytest
 from tests.helpers.r2_store import VerifiedMemoryR2Store
 
 from baibai_engine.cli.market_assessment import main as assessment_cli
+from baibai_engine.data_collection.providers.world_macro_document import SOURCES, request_url
 from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
@@ -47,11 +48,15 @@ SOURCE = "world_oecd_g20_gdp"
 DOCUMENT = SourceDocument(
     source_id=SOURCE,
     request_key="current",
-    source_url="https://example.org/world",
-    content_type="text/plain",
+    source_url=request_url(SOURCE, date(2026, 10, 1)),
+    content_type=SOURCES[SOURCE].content_type,
     fetched_at=KNOWN - timedelta(hours=1),
     payload=b"synthetic observation",
-    metadata={},
+    metadata={
+        "edition": SOURCES[SOURCE].edition,
+        "completed_through": "2026-09-30",
+        "last_period": "2026-09-30",
+    },
 )
 
 
@@ -707,7 +712,8 @@ def test_world_research_inputs_select_observed_rows_and_single_policy_fact(
     assert [item.model_dump(mode="json") for item in assessment.evidence] == [
         item["evidence"] for item in result["selections"]
     ]
-    assert all(item.public_url == DOCUMENT.source_url for item in assessment.evidence)
+    # The exact query URL stays in the selected original; authored evidence is label-only.
+    assert all(item.public_url is None for item in assessment.evidence)
     assert all(item.public_view().public_url is None for item in assessment.evidence)
     assert not app.exists()
 

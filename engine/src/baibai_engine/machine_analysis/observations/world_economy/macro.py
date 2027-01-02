@@ -12,6 +12,7 @@ from baibai_engine.data_collection.providers.world_macro_document import (
     OECD_GROWTH_IDS,
     REQUEST_KEY,
     SOURCES,
+    completed_quarter,
     read_macro_rows,
     request_history_start,
 )
@@ -19,7 +20,10 @@ from baibai_engine.data_collection.providers.world_national_gdp_document import 
 from baibai_engine.data_collection.providers.world_retail_volume_document import (
     SOURCE_ID as RETAIL_VOLUME,
 )
-from baibai_engine.data_collection.receipts.native_sources.documents import SourceDocument
+from baibai_engine.data_collection.receipts.native_sources.documents import (
+    SourceDocument,
+    SourceDocumentMetadata,
+)
 from baibai_engine.machine_analysis.observations.world_economy.contracts import (
     Metric,
     WorldObservation,
@@ -32,6 +36,7 @@ from baibai_engine.machine_analysis.observations.world_economy.industrial_produc
 from baibai_engine.machine_analysis.observations.world_economy.retail_volume import (
     parse_retail_volume_document,
 )
+from baibai_engine.primitives.time import JST
 
 _MEASURES: dict[str, Metric] = {
     "G1": "real_gdp_qoq",
@@ -47,11 +52,8 @@ _MEASURES: dict[str, Metric] = {
 }
 
 
-def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ...]:
-    if document.source_id == INDUSTRIAL_PRODUCTION:
-        return parse_industrial_production_document(document)
-    if document.source_id == RETAIL_VOLUME:
-        return parse_retail_volume_document(document)
+def retained_macro_request(document: SourceDocumentMetadata) -> tuple[date, date]:
+    """Check a retained source request without decoding any observation body."""
     source = SOURCES.get(document.source_id)
     cutoff = document.metadata.get("completed_through")
     if source is None or document.request_key != REQUEST_KEY or not isinstance(cutoff, str):
@@ -70,6 +72,23 @@ def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ..
         or document.metadata.get("edition") != source.edition
     ):
         raise ValueError("world macro receipt identity differs from its source")
+    if document.source_id in OECD_GROWTH_IDS and (
+        cutoff != completed.isoformat()
+        or completed_quarter(completed + timedelta(days=1)) != completed
+        or document.fetched_at.utcoffset() is None
+        or completed >= document.fetched_at.astimezone(JST).date()
+    ):
+        raise ValueError("retained OECD request differs from its completed receipt scope")
+    return completed, history_start
+
+
+def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ...]:
+    if document.source_id == INDUSTRIAL_PRODUCTION:
+        return parse_industrial_production_document(document)
+    if document.source_id == RETAIL_VOLUME:
+        return parse_retail_volume_document(document)
+    completed, history_start = retained_macro_request(document)
+    source = SOURCES[document.source_id]
     receipt = WorldReceipt.from_document(document, edition=source.edition)
     native_rows = read_macro_rows(
         document.source_id,
@@ -78,6 +97,11 @@ def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ..
         history_start=history_start,
         received_at=document.fetched_at,
     )
+    if document.source_id in OECD_GROWTH_IDS and (
+        document.metadata.get("last_period")
+        != max(row.period_end for row in native_rows).isoformat()
+    ):
+        raise ValueError("retained OECD receipt differs from observed raw periods")
     observations = [
         WorldObservation(
             area_id=row.area_id,
