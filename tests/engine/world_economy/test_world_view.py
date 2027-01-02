@@ -1,10 +1,17 @@
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 
 import pytest
 from pydantic import ValidationError
 
+from baibai_engine.data_collection.providers import (
+    world_industrial_production_document,
+    world_macro_document,
+    world_oecd_stes_document,
+    world_retail_volume_document,
+)
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     store_document,
@@ -459,8 +466,10 @@ def test_latest_missing_policy_keeps_one_prior_actual_measurement_without_fillin
 
 def test_read_only_world_profile_respects_original_request_and_receipt_cutoff(tmp_path):
     path = tmp_path / "economic.sqlite"
-    current = _document(time=KNOWN - timedelta(days=2))
-    changed = _document(time=KNOWN + timedelta(hours=1), payload=b"late edition")
+    current = _document("world_bis_headline_cpi", time=KNOWN - timedelta(days=2))
+    changed = _document(
+        "world_bis_headline_cpi", time=KNOWN + timedelta(hours=1), payload=b"late edition"
+    )
     policy = _document(
         "world-us-ustr-2026-15181", request_key="2026-07-28", time=KNOWN - timedelta(days=1)
     )
@@ -480,6 +489,153 @@ def test_read_only_world_profile_respects_original_request_and_receipt_cutoff(tm
     with pytest.raises(ValueError, match="exact retained original"):
         verify_world_receipt(changed, sha256(changed.payload).hexdigest(), receipt)
     assert sha256(path.read_bytes()).hexdigest() == before
+
+
+def _bounded_document(
+    source_id, *, requested, received, payload, returned=None, history_start=None
+):
+    """Synthetic selection fixture; no observation body is decoded here."""
+    if source_id in (
+        world_industrial_production_document.SOURCE_ID,
+        world_retail_volume_document.SOURCE_ID,
+    ):
+        query = (
+            world_industrial_production_document
+            if source_id == world_industrial_production_document.SOURCE_ID
+            else world_retail_volume_document
+        )
+        first, last = world_oecd_stes_document.requested_window(requested)
+        url = query.request_url(requested)
+        content_type = query.CONTENT_TYPE
+        metadata = {
+            "edition": query.EDITION,
+            "query_start": first.isoformat(),
+            "completed_through": last.isoformat(),
+        }
+    else:
+        source = world_macro_document.SOURCES[source_id]
+        url = world_macro_document.request_url(source_id, requested, history_start=history_start)
+        content_type = source.content_type
+        last = world_macro_document.completed_quarter(requested)
+        metadata = {
+            "edition": source.edition,
+            "completed_through": last.isoformat(),
+        }
+    metadata["last_period"] = (returned or last).isoformat()
+    return SourceDocument(
+        source_id=source_id,
+        request_key="current",
+        source_url=url,
+        content_type=content_type,
+        fetched_at=received,
+        payload=payload,
+        metadata=metadata,
+    )
+
+
+@pytest.mark.parametrize(
+    "source_id",
+    [
+        world_macro_document.GDP_G20,
+        world_macro_document.GDP_EXTRA,
+        world_macro_document.OECD_HOUSEHOLD_CONSUMPTION,
+        world_macro_document.OECD_TRADE_VOLUME,
+        world_industrial_production_document.SOURCE_ID,
+        world_retail_volume_document.SOURCE_ID,
+    ],
+)
+def test_bounded_current_does_not_drop_returned_period_outside_later_request(tmp_path, source_id):
+    path = tmp_path / "economic.sqlite"
+    original = _bounded_document(
+        source_id,
+        requested=date(2026, 10, 1),
+        received=KNOWN - timedelta(days=4),
+        payload=b"current scope",
+    )
+    revised = replace(
+        original, fetched_at=KNOWN - timedelta(days=3), payload=b"same scope revision"
+    )
+    older_scope = _bounded_document(
+        source_id,
+        requested=date(2026, 7, 1),
+        received=KNOWN - timedelta(days=2),
+        payload=b"later receipt of an earlier scope",
+    )
+    withdrawn = replace(
+        original,
+        fetched_at=KNOWN - timedelta(days=1),
+        metadata={**original.metadata, "last_period": "2026-06-30"},
+        payload=b"same scope legitimately omits latest observation",
+    )
+    future = _bounded_document(
+        source_id,
+        requested=date(2027, 1, 1),
+        received=KNOWN + timedelta(days=1),
+        payload=b"more recent scope outside the first receipt cutoff",
+    )
+    with closing(initialize_database(path)) as connection, connection:
+        for document in (original, revised, older_scope, withdrawn, future):
+            assert store_document(connection, document)
+    before = sha256(path.read_bytes()).hexdigest()
+    assert (
+        list(
+            read_world_documents(
+                path, as_of=AS_OF, known_at=original.fetched_at - timedelta(seconds=1)
+            )
+        )
+        == []
+    )
+    for cutoff, expected in (
+        (original.fetched_at, original),
+        (revised.fetched_at, revised),
+        (older_scope.fetched_at, revised),
+        (KNOWN, withdrawn),
+        (future.fetched_at, future),
+    ):
+        [(_, selected)] = read_world_documents(path, as_of=AS_OF, known_at=cutoff)
+        assert selected == expected
+    assert sha256(path.read_bytes()).hexdigest() == before
+    # Scope metadata must match the exact bounded source URL. Do not fall back
+    # to a previous receipt if that identity is invalid.
+    forged = replace(
+        older_scope, source_url=original.source_url, fetched_at=KNOWN, payload=b"invalid scope"
+    )
+    with closing(initialize_database(path)) as connection, connection:
+        assert store_document(connection, forged)
+    with pytest.raises(ValueError, match=r"identity differs|receipt differs"):
+        list(read_world_documents(path, as_of=AS_OF, known_at=KNOWN))
+
+
+def test_new_deeper_trade_history_can_omit_unreturned_request_end(tmp_path):
+    # The retained P6/P7 edition requested 2024Q1-2026Q4 but returned through Q3.
+    # The later 2017Q1-2026Q3 edition expanded depth without losing a returned
+    # period. These opaque fixture bytes represent the two exact request scopes.
+    path = tmp_path / "economic.sqlite"
+    source_id = world_macro_document.OECD_TRADE_VOLUME
+    shorter = _bounded_document(
+        source_id,
+        requested=date(2027, 1, 1),
+        received=datetime.fromisoformat("2027-01-02T10:49:25.041045Z"),
+        history_start=date(2024, 1, 1),
+        returned=date(2026, 9, 30),
+        payload=b"short history, latest requested quarter not returned",
+    )
+    deeper = _bounded_document(
+        source_id,
+        requested=date(2026, 10, 1),
+        received=datetime.fromisoformat("2027-01-02T11:36:00.057499Z"),
+        history_start=date(2017, 1, 1),
+        returned=date(2026, 9, 30),
+        payload=b"deeper history",
+    )
+    with closing(initialize_database(path)) as connection, connection:
+        for document in (shorter, deeper):
+            assert store_document(connection, document)
+    for expected in (shorter, deeper):
+        [(_, selected)] = read_world_documents(
+            path, as_of=date(2027, 1, 2), known_at=expected.fetched_at
+        )
+        assert selected == expected
 
 
 def test_world_profile_does_not_expand_existing_machine_inputs():

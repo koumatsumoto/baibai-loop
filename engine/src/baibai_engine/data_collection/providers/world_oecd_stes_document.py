@@ -12,7 +12,10 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 from urllib.parse import urlencode
 
-from baibai_engine.data_collection.receipts.native_sources.documents import SourceDocument
+from baibai_engine.data_collection.receipts.native_sources.documents import (
+    SourceDocument,
+    SourceDocumentMetadata,
+)
 from baibai_engine.primitives.time import JST
 
 EDITION = "OECD.SDD.STES:DSD_STES@DF_INDSERV(4.3)"
@@ -196,7 +199,8 @@ class VolumeQuery:
             },
         )
 
-    def document_levels(self, document: SourceDocument) -> tuple[date, tuple[VolumeLevel, ...]]:
+    def document_window(self, document: SourceDocumentMetadata) -> tuple[date, date]:
+        """Validate the retained request window without reading its levels."""
         try:
             start_value, end_value = (
                 document.metadata["query_start"],
@@ -225,6 +229,10 @@ class VolumeQuery:
             or document.fetched_at.astimezone(JST).date() < as_of
         ):
             raise ValueError("OECD volume receipt differs from the fixed source edition")
+        return start, end
+
+    def document_levels(self, document: SourceDocument) -> tuple[date, tuple[VolumeLevel, ...]]:
+        start, end = self.document_window(document)
         rows = self.read_levels(document.payload, start=start, end=end)
         if (
             document.metadata.get("first_period")

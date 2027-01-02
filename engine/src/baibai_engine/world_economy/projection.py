@@ -6,12 +6,18 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import closing
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
+from baibai_engine.data_collection.providers import (
+    world_industrial_production_document,
+    world_retail_volume_document,
+)
+from baibai_engine.data_collection.providers.world_macro_document import OECD_GROWTH_IDS
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
+    SourceDocumentMetadata,
     read_documents,
     read_retained_document_receipts,
 )
@@ -32,6 +38,7 @@ from baibai_engine.machine_analysis.observations.world_economy.fx import (
     WorldFxFrame,
     read_fx_frames,
 )
+from baibai_engine.machine_analysis.observations.world_economy.macro import retained_macro_request
 from baibai_engine.machine_analysis.observations.world_economy.profile import (
     WORLD_AREAS,
     WORLD_SOURCE_PROFILE,
@@ -47,10 +54,37 @@ from baibai_engine.world_economy.view import (
 )
 
 
+def _bounded_request_scope(document: SourceDocumentMetadata) -> tuple[date, date] | None:
+    """Use QNA/STES declared request end and last returned coordinate, not last nonnull."""
+    quarterly = document.source_id in OECD_GROWTH_IDS
+    if quarterly:
+        requested, _ = retained_macro_request(document)
+    elif document.source_id == world_industrial_production_document.SOURCE_ID:
+        _, requested = world_industrial_production_document.document_window(document)
+    elif document.source_id == world_retail_volume_document.SOURCE_ID:
+        _, requested = world_retail_volume_document.document_window(document)
+    else:
+        return None
+    raw = document.metadata.get("last_period")
+    if not isinstance(raw, str):
+        raise ValueError("bounded world receipt lacks its last returned period")
+    returned = date.fromisoformat(raw)
+    if (
+        raw != returned.isoformat()
+        or returned > requested
+        or (returned + timedelta(days=1)).day != 1
+        or (quarterly and returned.month % 3 != 0)
+    ):
+        raise ValueError("bounded world receipt has an invalid returned period")
+    return requested, returned
+
+
 def _latest_document(
     connection: sqlite3.Connection, source_id: str, *, as_of: date, known_at: datetime
 ) -> SourceDocument | None:
     selected = None
+    selected_cutoff = known_at
+    bounded_receipts: list[tuple[datetime, date, date]] = []
     for row in read_retained_document_receipts(connection, source_id, cutoff=known_at):
         if row.request_key == "current":
             # A complete bulk dataset may have one stable request identity.
@@ -58,6 +92,9 @@ def _latest_document(
             if selected not in (None, "current"):
                 raise ValueError("mixed world source request identity")
             selected = "current"
+            scope = _bounded_request_scope(row)
+            if scope is not None:
+                bounded_receipts.append((row.fetched_at, *scope))
             continue
         request_day = date.fromisoformat(row.request_key)
         if request_day.isoformat() != row.request_key or selected == "current":
@@ -66,7 +103,16 @@ def _latest_document(
             selected = row.request_key
     if selected is None:
         return None
-    return next(read_documents(connection, source_id, request_key=selected, cutoff=known_at))
+    # Adopt receipts chronologically. A historically bounded request cannot
+    # remove a previously returned period outside its request, but a newer
+    # edition that queried that period may legitimately revise or omit it.
+    # An unreported future request boundary alone must not block deeper history.
+    returned_through = None
+    for fetched_at, requested, returned in sorted(bounded_receipts):
+        if returned_through is None or requested >= returned_through:
+            selected_cutoff = fetched_at
+            returned_through = returned
+    return next(read_documents(connection, source_id, request_key=selected, cutoff=selected_cutoff))
 
 
 def verify_world_receipt(

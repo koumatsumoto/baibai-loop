@@ -8,6 +8,7 @@ import pytest
 from tests.helpers.r2_store import VerifiedMemoryR2Store
 
 from baibai_engine.cli.market_assessment import main as assessment_cli
+from baibai_engine.data_collection.providers.world_macro_document import SOURCES, request_url
 from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
@@ -47,11 +48,15 @@ SOURCE = "world_oecd_g20_gdp"
 DOCUMENT = SourceDocument(
     source_id=SOURCE,
     request_key="current",
-    source_url="https://example.org/world",
-    content_type="text/plain",
+    source_url=request_url(SOURCE, date(2026, 10, 1)),
+    content_type=SOURCES[SOURCE].content_type,
     fetched_at=KNOWN - timedelta(hours=1),
     payload=b"synthetic observation",
-    metadata={},
+    metadata={
+        "edition": SOURCES[SOURCE].edition,
+        "completed_through": "2026-09-30",
+        "last_period": "2026-09-30",
+    },
 )
 
 

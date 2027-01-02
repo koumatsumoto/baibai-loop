@@ -21,3 +21,4 @@ SOURCE_URL = _QUERY.source_url
 request_url = _QUERY.request_url
 accepted_document = _QUERY.accepted_document
 document_levels = _QUERY.document_levels
+document_window = _QUERY.document_window
