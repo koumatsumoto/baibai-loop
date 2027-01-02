@@ -30,8 +30,7 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
     RemoteObject,
 )
-from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
-from baibai_jobs.integration.us_sec_financial_read import incomplete_sec_replay_base
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, incomplete_sec_replay_base
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
 from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
 
