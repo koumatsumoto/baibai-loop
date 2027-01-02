@@ -37,6 +37,21 @@ from baibai_engine.data_collection.providers.world_national_gdp_document import 
     TW_GDP,
     national_gdp_rows,
 )
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    CONTENT_TYPE as RETAIL_CONTENT_TYPE,
+)
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    EDITION as RETAIL_EDITION,
+)
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    SOURCE_ID as RETAIL_VOLUME,
+)
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    SOURCE_URL as RETAIL_URL,
+)
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    request_url as retail_request_url,
+)
 
 GDP_G20 = "world_oecd_g20_gdp"
 GDP_EXTRA = "world_oecd_extra_gdp"
@@ -139,6 +154,9 @@ SOURCES = {
     INDUSTRIAL_PRODUCTION: MacroSource(
         INDUSTRIAL_URL, INDUSTRIAL_EDITION, "monthly", INDUSTRIAL_CONTENT_TYPE, OECD_TERMS
     ),
+    RETAIL_VOLUME: MacroSource(
+        RETAIL_URL, RETAIL_EDITION, "monthly", RETAIL_CONTENT_TYPE, OECD_TERMS
+    ),
     GDP_G20: _gdp_source("G20", _G20),
     GDP_EXTRA: _gdp_source("OECD", _EXTRA),
     BIS_CPI: MacroSource(
@@ -210,6 +228,8 @@ def request_url(source_id: str, end: date) -> str:
         raise ValueError("world macro acquisition precedes its fixed history floor")
     if source_id == INDUSTRIAL_PRODUCTION:
         return industrial_request_url(end)
+    if source_id == RETAIL_VOLUME:
+        return retail_request_url(end)
     if source_id not in OECD_GDP_IDS:
         return source.url  # Complete native bulk edition, not a day-by-day request.
     completed = completed_quarter(end)
@@ -496,6 +516,8 @@ def read_macro_rows(
         raise ValueError("unknown world macro source")
     if source_id == INDUSTRIAL_PRODUCTION:
         raise ValueError("production levels use their native document reader")
+    if source_id == RETAIL_VOLUME:
+        raise ValueError("retail volume levels use their native document reader")
     if not payload or completed_through < FIRST_DAY:
         raise ValueError("world macro source has no requested edition")
     if source_id in OECD_GDP_IDS:

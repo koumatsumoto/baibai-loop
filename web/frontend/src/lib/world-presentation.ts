@@ -81,6 +81,41 @@ export function provisionalProduction(row: Observation | undefined) {
   return row?.receipt?.source_id === 'world_oecd_industrial_production' && row.definition.includes('(status P)')
 }
 
+
+/** Use the latest month with at least four actual areas only for the visual comparison. */
+export function retailVolumeComparison(view: WorldView, areaId: string) {
+  const observations = view.macro.filter(row => row.metric === 'retail_trade_volume_yoy')
+  if (observations.length === 0) return null
+  const rowsFor = (month: string) => view.areas.map(area => ({
+    area,
+    row: observations.find(row => row.area_id === area.area_id && row.period_start === month),
+  }))
+  const months = [...new Set(observations.map(row => row.period_start))].sort().reverse()
+  const month = months.find(date => rowsFor(date).filter(({ row }) => knownValue(row) !== null).length >= 4)
+  const rows = month ? rowsFor(month) : []
+  const selected = rows.find(row => row.area.area_id === areaId)?.row
+  const count = rows.filter(({ row }) => knownValue(row) !== null).length
+  const extent = Math.max(1, Math.ceil(Math.max(0, ...rows.map(({ row }) => Math.abs(knownValue(row) ?? 0)))))
+  const local = observations.filter(row => row.area_id === areaId).sort((a, b) => b.period_start.localeCompare(a.period_start))
+  const latest = local[0]
+  const other = latest && latest.period_start !== month && (!month || latest.period_start > month || knownValue(selected) === null) ? latest : undefined
+  const comparable = local.find(row => knownValue(row) !== null)
+  // A last observed rate is separately dated, never inserted into the common month.
+  const last = comparable && comparable.period_start !== selected?.period_start && comparable.period_start !== other?.period_start
+    && (knownValue(selected) === null || (other && knownValue(other) === null)) ? comparable : undefined
+  return { month, rows, selected, count, extent, other, last }
+}
+
+/** Preserve the OECD source's explicit missing/estimated/provisional operand distinctions. */
+export function retailObservationNote(row: Observation | undefined) {
+  if (row?.receipt?.source_id !== 'world_oecd_retail_volume') return null
+  if (row.status === 'missing') {
+    if (row.definition.includes('sender-estimated level excluded')) return '推計値のため比較なし'
+    if (row.definition.includes('prior-year month unreturned')) return '前年同月値なし'
+  }
+  return knownValue(row) !== null && row.definition.includes('(status P)') ? '暫定値を含む' : null
+}
+
 export const TIC_MAIN_SERIES = [
   ['monthly_portfolio_inflows', 'TIC総計（混合）'],
   ['net_long_term_transactions', '長期証券取引の純額'],

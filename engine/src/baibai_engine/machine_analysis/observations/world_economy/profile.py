@@ -59,6 +59,7 @@ WORLD_SOURCE_PROFILE: tuple[tuple[WorldSourceFamily, str], ...] = (
     ("macro", "world_bis_headline_cpi"),
     ("macro", "world_bis_policy_rate"),
     ("macro", "world_oecd_industrial_production"),
+    ("macro", "world_oecd_retail_volume"),
     ("capital", "world_oecd_bop"),
     ("tic", "world_us_tic_monthly"),
     ("trade", "world_jp_customs_trade"),

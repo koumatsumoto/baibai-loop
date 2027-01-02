@@ -16,6 +16,9 @@ from baibai_engine.data_collection.providers.world_macro_document import (
     request_url,
 )
 from baibai_engine.data_collection.providers.world_national_gdp_document import SG_GDP
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    SOURCE_ID as RETAIL_VOLUME,
+)
 from baibai_engine.data_collection.receipts.native_sources.documents import SourceDocument
 from baibai_engine.machine_analysis.observations.world_economy.contracts import (
     Metric,
@@ -25,6 +28,9 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
 )
 from baibai_engine.machine_analysis.observations.world_economy.industrial_production import (
     parse_industrial_production_document,
+)
+from baibai_engine.machine_analysis.observations.world_economy.retail_volume import (
+    parse_retail_volume_document,
 )
 
 _MEASURES: dict[str, Metric] = {
@@ -38,6 +44,8 @@ _MEASURES: dict[str, Metric] = {
 def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ...]:
     if document.source_id == INDUSTRIAL_PRODUCTION:
         return parse_industrial_production_document(document)
+    if document.source_id == RETAIL_VOLUME:
+        return parse_retail_volume_document(document)
     source = SOURCES.get(document.source_id)
     cutoff = document.metadata.get("completed_through")
     if source is None or document.request_key != REQUEST_KEY or not isinstance(cutoff, str):

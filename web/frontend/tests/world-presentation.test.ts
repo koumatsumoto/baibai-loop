@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { WorldTicObservation, WorldView } from '../src/api/types'
 import { WorldCapitalCard, WorldCountryDetail, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS, ticComparison } from '../src/lib/world-presentation'
+import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -238,6 +238,55 @@ describe('world observation presentation', () => {
     expect(detail('JP', insufficient)).not.toContain('経済圏別の同月比較')
     expect(detail('CN', insufficient)).toContain('この経済圏は未観測')
     expect(detail('JP', view)).not.toContain('生産数量・前年同月比')
+  })
+  it('compares non-auto retail volume in a common month and separates missing and estimated observations from last comparable rates', () => {
+    // Synthetic monthly source-shaped rows. A missing denominator or estimate is not an observed growth rate.
+    const retailReceipt = { ...receipt, source_id: 'world_oecd_retail_volume' }
+    const monthly = (areaId: string, value: number | null, month = '2030-10', reason = ''): Observation => ({
+      ...observation(areaId, 'retail_trade_volume_yoy', value, month + '-01', month + (month.endsWith('-10') ? '-31' : '-30')),
+      frequency: 'monthly', receipt: retailReceipt, definition: '試験: G47 retail trade volume, current level 100 ' + reason,
+    })
+    const macro = [
+      monthly('JP', 1.3), monthly('DE', -2.1, '2030-10', '(status P)'), monthly('KR', -5.1), monthly('EA', .3),
+      monthly('FR', 2.4), monthly('US', null, '2030-10', 'prior-year month unreturned'), monthly('US', 2.7, '2030-09'),
+      monthly('FR', null, '2030-11', '(status E); sender-estimated level excluded'), monthly('GB', 2.9, '2030-11'),
+    ]
+    const witness = { ...view, macro: [...view.macro, ...macro] }
+    const us = retailVolumeComparison(witness, 'US')!
+    expect(us.month).toBe('2030-10-01')
+    expect(us.count).toBe(5)
+    expect(us.extent).toBe(6)
+    expect(us.selected?.value).toBeNull()
+    expect(us.other).toBeUndefined()
+    expect(us.last?.value).toBe(2.7)
+    const fr = retailVolumeComparison(witness, 'FR')!
+    expect(fr.selected?.value).toBe(2.4)
+    expect(fr.other?.value).toBeNull()
+    expect(fr.last).toBeUndefined()
+    const gb = retailVolumeComparison(witness, 'GB')!
+    expect(gb.selected).toBeUndefined()
+    expect(gb.other?.value).toBe(2.9)
+    const detail = (id: string, source = witness) => rendered(createElement(WorldCountryDetail, { view: source, area: areas.find(row => row.area_id === id)! }))
+    expect(detail('JP')).toContain('自動車・二輪車を除く · 2030/10 · 5/28圏')
+    expect(detail('US')).toContain('前年同月値なし')
+    expect(detail('US')).toContain('最後の比較可能値（2030/09）')
+    expect(detail('US')).toContain('+2.<span class="numeric-fraction">7</span>%')
+    expect(detail('FR')).toContain('別の観測期（2030/11）')
+    expect(detail('FR')).toContain('推計値のため比較なし')
+    expect(detail('FR')).not.toContain('最後の比較可能値')
+    expect(detail('GB')).toContain('別の観測期（2030/11）')
+    expect(detail('GB')).toContain('+2.<span class="numeric-fraction">9</span>%')
+    expect(detail('EA')).toContain('ユーロ圏20か国（EA20）')
+    expect(detail('DE')).toContain('暫定値を含む')
+    expect(detail('ID')).not.toContain('最後の比較可能値')
+    expect(detail('ID')).not.toContain('別の観測期')
+    expect(detail('JP', view)).not.toContain('小売販売数量・前年同月比')
+    const insufficient = { ...view, macro: [...view.macro, monthly('JP', 7.3)] }
+    expect(retailVolumeComparison(insufficient, 'JP')?.month).toBeUndefined()
+    expect(detail('JP', insufficient)).toContain('同月比較の観測圏が不足')
+    expect(detail('JP', insufficient)).toContain('+7.<span class="numeric-fraction">3</span>%')
+    expect(detail('ID', insufficient)).toContain('この経済圏は未観測')
+    expect(detail('JP', insufficient)).not.toContain('経済圏別の小売数量・同月比較')
   })
   it('plots same-receipt quarters without filling a gap or combining a different source vintage', () => {
     const earlier = observation('JP', 'real_gdp_qoq', 0, '2030-01-01', '2030-03-31')
