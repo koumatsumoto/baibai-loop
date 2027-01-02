@@ -851,6 +851,118 @@ def test_explicit_retained_china_property_read_uses_source_specific_scope(
     assert sha256(db.read_bytes()).hexdigest() == digest
 
 
+def test_read_bis_monthly_history_uses_exact_retained_receipt(tmp_path, monkeypatch, capsys):
+    import csv
+    import io
+    import json
+    import zipfile
+    from contextlib import closing
+    from datetime import UTC, date, datetime
+    from hashlib import sha256
+
+    import baibai_jobs.acquisition.economic_cli as economic_cli
+    from baibai_engine.data_collection.providers.world_macro import accepted_document
+    from baibai_engine.data_collection.providers.world_macro_document import (
+        BIS_CPI,
+        SOURCES,
+        request_url,
+    )
+    from baibai_engine.data_collection.receipts.native_sources.documents import store_document
+    from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("retained BIS history loaded acquisition environment")
+
+    monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
+    text = io.StringIO(newline="")
+    writer = csv.writer(text)
+    writer.writerow(
+        [
+            "STRUCTURE",
+            "STRUCTURE_ID",
+            "ACTION",
+            "FREQ:Frequency",
+            "REF_AREA:Reference area",
+            "UNIT_MEASURE:Unit of measure",
+            "TIME_PERIOD:Time period or range",
+            "OBS_VALUE:Observation Value",
+            "UNIT_MULT:Unit Multiplier",
+            "OBS_CONF:Observation confidentiality",
+            "OBS_STATUS:Observation Status",
+        ]
+    )
+    for month, value, status in (
+        ("2021-12", "0.5", "A: Normal value"),
+        ("2026-10", "NaN", "M: Missing value"),
+        ("2026-11", "2.5", "A: Normal value"),
+    ):
+        writer.writerow(
+            [
+                "dataflow",
+                SOURCES[BIS_CPI].edition + ": Consumer prices statistics",
+                "I",
+                "M: Monthly",
+                "JP: Japan",
+                "771: Year-on-year changes, in per cent",
+                month,
+                value,
+                "0: Units",
+                "F: Free",
+                status,
+            ]
+        )
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("WS_LONG_CPI_csv_flat.csv", text.getvalue())
+    payload = stream.getvalue()
+    received = datetime(2027, 1, 2, 6, tzinfo=UTC)
+    document = accepted_document(
+        BIS_CPI,
+        payload,
+        url=request_url(BIS_CPI, date(2027, 1, 2)),
+        received_at=received,
+        completed_through=date(2027, 1, 2),
+    )
+    path = tmp_path / "economic.sqlite"
+    with closing(initialize_database(path)) as connection, connection:
+        assert store_document(connection, document)
+    before = sha256(path.read_bytes()).hexdigest()
+    args = [
+        "read",
+        BIS_CPI,
+        "--db",
+        str(path),
+        "--series-code",
+        "JP",
+        "--start",
+        "2021-12-01",
+        "--end",
+        "2026-11-30",
+    ]
+    assert economic_main([*args, "--cutoff", received.isoformat()]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["body_sha256"] == sha256(payload).hexdigest()
+    assert result["request_key"] == "current"
+    assert result["area_id"] == "JP"
+    assert result["measure"] == "771"
+    assert result["frequency"] == "monthly"
+    assert result["unit"] == "percent"
+    assert [(row["period_start"], row["period_end"], row["value"]) for row in result["rows"]] == [
+        ("2021-12-01", "2021-12-31", 0.5),
+        ("2026-10-01", "2026-10-31", None),
+        ("2026-11-01", "2026-11-30", 2.5),
+    ]
+    assert result["rows"][1]["native_status"] == "M"
+    assert len(result["not_returned_periods"]) == 57
+    assert "2026-10-01" not in result["not_returned_periods"]
+    assert economic_main([*args, "--cutoff", "2027-01-02T05:00:00+00:00"]) == 1
+    assert "no retained BIS" in capsys.readouterr().err
+    later = [*args[:-1], "2026-12-31"]
+    assert economic_main([*later, "--cutoff", received.isoformat()]) == 1
+    assert "completed period" in capsys.readouterr().err
+    assert sha256(path.read_bytes()).hexdigest() == before
+
+
 def test_read_hong_kong_fixed_private_consumption_does_not_replace_gdp(
     tmp_path, monkeypatch, capsys
 ):
