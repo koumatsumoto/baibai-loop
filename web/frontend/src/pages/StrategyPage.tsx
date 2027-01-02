@@ -4,7 +4,7 @@ import { Link, useLocation, useOutletContext } from 'react-router'
 
 import { pageReads } from '../api/page-reads'
 import { failedDate, strategyDates, type SetDisplayedDates } from '../api/system-dates'
-import { OPPORTUNITY_CONCLUSIONS } from '../api/opportunities'
+import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS } from '../api/opportunities'
 import { parseStrategyView, strategyReadFailure, type StrategyExperiment, type StrategyRow, type StrategyStage } from '../api/strategy'
 import type { StrategyView, TrialReview } from '../api/types'
 import { LoadingIndicator } from '../components/LoadingIndicator'
@@ -70,6 +70,9 @@ function StageNode({ item }: { item: StrategyStage }) {
     {item.details.length > 0 && <ul className={item.id === 'discovery' ? 'grid gap-2 sm:grid-cols-2' : 'grid list-disc gap-1.5 pl-4 type-body text-muted-foreground'}>
       {item.details.map((detail, index) => <li key={index} className={item.id === 'discovery' ? 'min-w-0 rounded-lg bg-surface-subtle p-2 type-body text-foreground report-prose' : 'report-prose'}>{detail}</li>)}
     </ul>}
+    {item.id === 'market' && <Link to={WORLD_PATH} className="route-choice flex min-h-11 items-center justify-between gap-2 px-2 type-body font-medium focus-visible:outline-2 focus-visible:outline-ring">
+      世界経済の観測を見る<ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+    </Link>}
   </article>
 }
 
@@ -112,9 +115,11 @@ export function StrategyMap({ view }: { view: StrategyView }) {
       </div>}
     </div>
   </SectionCard>
-  <Link to={WORLD_PATH} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">
-    <span className="flex items-center gap-2"><Globe aria-hidden="true" className="size-4 shrink-0 text-primary-ink" />世界経済の観測を見る</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" />
-  </Link>
+  <nav aria-label="調査へ進む" className="grid grid-cols-2 gap-2">
+    {Object.entries(OPPORTUNITY_MARKETS).map(([id, market]) => <Link key={id} to={'/opportunities/' + id} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">
+      <span className="flex items-center gap-1.5"><Search aria-hidden="true" className="size-4 shrink-0 text-primary-ink" />{market.label}の調査</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+    </Link>)}
+  </nav>
   </>
 }
 

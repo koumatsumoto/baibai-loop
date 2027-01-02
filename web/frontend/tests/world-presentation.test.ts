@@ -1,5 +1,6 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
 import type { WorldView } from '../src/api/types'
@@ -70,7 +71,7 @@ const view: WorldView = {
 }
 const jp = areas.find(item => item.area_id === 'JP')!
 const ignore = () => {}
-const rendered = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(createElement(TooltipProvider, null, node))
+const rendered = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TooltipProvider, null, node)))
 
 describe('world observation presentation', () => {
   it('maps every country to actual Natural Earth geometry or the source tiny-area point and keeps EA separate', () => {
@@ -149,6 +150,9 @@ describe('world observation presentation', () => {
     expect(html.indexOf('世界の景気')).toBeLessThan(html.indexOf('日本の経済'))
     expect(html.indexOf('日本の経済')).toBeLessThan(html.indexOf('資本移動'))
     expect(html.indexOf('資本移動')).toBeLessThan(html.indexOf('政策・産業'))
+    expect(html.indexOf('政策・産業')).toBeLessThan(html.indexOf('戦略を見る'))
+    expect(html).toMatch(/href="\/strategy"[^>]*>[\s\S]*?戦略を見る/)
+    expect(html).not.toContain('href="/opportunities/')
     expect(html).toContain('物価・前年同月比')
     expect(html).toContain('2030/10')
     expect(html).toContain('政策金利')
