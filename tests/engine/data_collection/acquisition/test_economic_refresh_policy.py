@@ -69,6 +69,9 @@ def test_provider_owned_capability_matches_catalog_recovery_policy():
         "meti_commerce_channels",
         "meti_ita_food_demand",
         "meti_plastic_film",
+        "world_macro",
+        "oecd_bop",
+        "world_policy_official",
     }
     for source in load_sources().values():
         prior = source.provider in full_returned or (
