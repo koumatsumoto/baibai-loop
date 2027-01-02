@@ -225,6 +225,47 @@ describe('world observation presentation', () => {
     expect(yoy).toContain('前年同期比')
   })
   it.each([
+    ['real_gdp_qoq', [0.122377505, 1.061393241, 0.87988557, 0.632517328]],
+    ['real_gdp_yoy', [1.14111584, 3.451824659, 3.272473667, 2.070629763]],
+  ] as const)('marks only explicitly provisional OECD GDP in the overview for %s', (metric, values) => {
+    // Four regression values from the retained 2026 Q3 OECD originals; dates and receipts are synthetic.
+    const point = (id: string, value: number | null, sourceId: string, status: 'P' | 'A' = 'P', older = false): Observation => ({
+      ...observation(id, metric, value, ...(older ? ['2030-04-01', '2030-06-30'] as const : [])),
+      receipt: { ...receipt, source_id: sourceId }, definition: 'source observation status ' + status,
+    })
+    const provisional = ['DE', 'KR', 'MX', 'NL'].map((id, index) =>
+      point(id, values[index]!, id === 'NL' ? 'world_oecd_extra_gdp' : 'world_oecd_g20_gdp'))
+    const witness = { ...view, macro: [...provisional,
+      point('JP', .2, 'world_oecd_g20_gdp', 'A'),
+      point('US', .2, 'synthetic'), point('IN', null, 'world_oecd_g20_gdp'),
+      point('CA', .2, 'world_oecd_g20_gdp', 'P', true),
+    ] }
+    const area = (id: string) => areas.find(row => row.area_id === id)!
+    const map = (id: string, body = witness) => rendered(createElement(WorldMapCard, { view: body, area: area(id), metric, selectArea: ignore, selectMetric: ignore }))
+    const marked = map('DE')
+    const ordinary = map('DE', { ...witness, macro: witness.macro.map(row => ({ ...row, definition: 'source observation status A' })) })
+    expect(marked).toContain('観測 6/28圏（暫定4圏）')
+    expect(ordinary).toContain('観測 6/28圏')
+    expect(ordinary).not.toContain('暫定')
+    expect(marked.match(/>暫定<\/span>/g)).toHaveLength(5) // selected value and four list values
+    expect(map('JP').match(/>暫定<\/span>/g)).toHaveLength(4)
+    for (const row of provisional) {
+      const name = area(row.area_id).name
+      const title = name + '：' + growthRateLabel(row.value!, metric)
+      expect(marked).toContain('<title>' + title + '（暫定）</title>')
+      expect(ordinary).toContain('<title>' + title + '</title>')
+    }
+    const bands = (html: string) => [...html.matchAll(/data-area="([^"]+)"[^>]*class="([^"]+)"/g)].map(match => [match[1], match[2]])
+    expect(bands(marked)).toEqual(bands(ordinary))
+    expect(marked).toContain('<title>インド：未確認</title>')
+    expect(marked).toContain('<title>カナダ：未観測</title>')
+    expect(marked).toContain('<title>米国：' + growthRateLabel(.2, metric) + '</title>')
+    const detail = (id: string) => rendered(createElement(WorldCountryDetail, { view: witness, area: area(id) }))
+    for (const id of ['DE', 'KR', 'MX', 'NL']) expect(detail(id)).toContain('2030年 Q3 · 暫定</dd>')
+    for (const id of ['JP', 'US', 'IN', 'CA']) expect(detail(id)).not.toContain('2030年 Q3 · 暫定</dd>')
+    expect(detail('CA')).toContain('2030年 Q2 · 暫定</dd>')
+  })
+  it.each([
     ['real_gdp_qoq', -.193623871, '-0.2%超'], ['real_gdp_qoq', -.98, '-1.0%超'],
     ['real_gdp_qoq', .19, '+0.2%未満'], ['real_gdp_qoq', .98, '+1.0%未満'],
     ['real_gdp_yoy', -1.98, '-2.0%超'], ['real_gdp_yoy', -.49, '-0.5%超'],
