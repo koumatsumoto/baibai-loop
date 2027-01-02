@@ -187,8 +187,8 @@ def test_new_reserved_sale_cannot_be_linked_after_known_deadline(tmp_path, recor
         occurred_on=reported.date() if date_only else None,
         now=reported,
     )
-    with pytest.raises(BrokerFactRecordingError, match="conflicts with saved order deadline"):
-        if recorder == "broker-fact":
+    if recorder == "broker-fact":
+        with pytest.raises(BrokerFactRecordingError, match="conflicts with saved order deadline"):
             build_broker_fact_draft(
                 ledger,
                 lambda _: pytest.fail("sell must not look up a buy reference"),
@@ -197,7 +197,8 @@ def test_new_reserved_sale_cannot_be_linked_after_known_deadline(tmp_path, recor
                 side="sell",
                 **report,
             )
-        else:
+    else:
+        with pytest.raises(BrokerFactRecordingError, match="conflicts with saved order deadline"):
             build_sell_execution_draft(ledger, **report)
     assert ledger.load_with_head() == (source, head)
     assert (tmp_path / "app.sqlite").read_bytes() == before
