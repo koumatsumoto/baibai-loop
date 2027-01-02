@@ -1339,6 +1339,55 @@ def test_us_real_consumption_requires_complete_collection_confirmation(tmp_path)
     assert read_market_observation(path, as_of=date(2026, 12, 31)).us_real_consumption is None
 
 
+def test_real_disposable_income_uses_its_own_complete_source_and_cutoff(tmp_path):
+    path = tmp_path / "personal-income.sqlite"
+    as_of = date(2027, 1, 2)
+    receipt = datetime(2027, 1, 2, 11, 14, 12, 294554, tzinfo=UTC)
+    prior, latest = date(2025, 11, 1), date(2026, 11, 1)
+    records = {prior: [{"DSPIC96": "18201.5"}], latest: [{"DSPIC96": "18509.0"}]}
+    with closing(initialize_database(path)) as conn, conn:
+        for day, rows in records.items():
+            store_snapshot(
+                conn, source_id="fred-dspic96", observed_at=day, fetched_at=receipt, records=rows
+            )
+    unconfirmed = read_market_observation(path, as_of=as_of)
+    assert "us_real_disposable_income" not in unconfirmed.model_dump(mode="json")
+    with closing(initialize_database(path)) as conn, conn:
+        confirm_source_response(
+            conn, source_id="fred-dspic96", fetched_at=receipt, records_by_day=records
+        )
+    view = read_market_observation(path, as_of=as_of)
+    income = view.us_real_disposable_income
+    assert income is not None
+    assert income.latest.observed_at == latest
+    assert income.previous_year is not None
+    assert income.previous_year.observed_at == prior
+    assert income.year_on_year_pct == pytest.approx(1.6894212015493126)
+    assert income.collection_checked_at == receipt
+    assert income.collection_checked_at in view.confirmation_clocks()
+    assert income.latest in view.all_points()
+    assert income.previous_year in view.all_points()
+    assert view.us_real_consumption is None
+    artifact = build_strategy_artifact(current_strategy_map(), None, None, market_observation=view)
+    with pytest.raises(ValueError, match="precedes its economic observation receipts"):
+        publish_strategy_view(artifact, now=receipt - timedelta(microseconds=1))
+    assert decode_artifact(artifact_bytes(artifact)).market_observation == view
+    with pytest.raises(ValueError, match="received completed month"):
+        read_market_observation(path, as_of=date(2027, 1, 1))
+    # Complete newer edition lacks its prior year; never use the withdrawn old print.
+    with closing(initialize_database(path)) as conn, conn:
+        confirm_source_response(
+            conn,
+            source_id="fred-dspic96",
+            fetched_at=receipt + timedelta(minutes=1),
+            records_by_day={latest: [{"DSPIC96": "18509.0"}]},
+        )
+    incomplete = read_market_observation(path, as_of=as_of).us_real_disposable_income
+    assert incomplete is not None
+    assert incomplete.previous_year is None
+    assert incomplete.year_on_year_pct is None
+
+
 @pytest.mark.parametrize("missing_month", [False, True])
 def test_capital_goods_orders_actual_periods_and_receipt_basis(tmp_path, missing_month):
     from baibai_engine.primitives.dates import add_months_clamped

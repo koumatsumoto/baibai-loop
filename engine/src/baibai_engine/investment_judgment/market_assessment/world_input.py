@@ -62,6 +62,7 @@ def world_assessment_input(
     credit = view.market_observation.credit_conditions if view.market_observation else None
     order_rows = view.market_observation.capital_goods_orders if view.market_observation else ()
     wage_power = view.market_observation.wage_purchasing_power if view.market_observation else None
+    market = view.market_observation
     sources = (
         {row.receipt.source_id for row in view.macro if row.status == "observed" and row.receipt}
         | {row.receipt.source_id for row in view.capital if row.net_inflow is not None}
@@ -70,6 +71,8 @@ def world_assessment_input(
         | ({row.series_id for row in credit.series if row.latest is not None} if credit else set())
         | {row.source_id for row in order_rows if row.latest is not None}
         | ({source for source, _ in _WAGE_SERIES.values()} if wage_power else set())
+        | ({"fred-dspic96"} if market and market.us_real_disposable_income else set())
+        | ({"fred-pcec96"} if market and market.us_real_consumption else set())
         | {
             frame.source_id
             for frame in view.fx
@@ -124,6 +127,10 @@ _WAGE_SERIES = {
     "nominal": ("estat-dashboard-nominal-wage-index", "日本 名目賃金指数（現金給与総額）"),
     "real": ("estat-dashboard-real-wage-index", "日本 実質賃金指数（現金給与総額）"),
 }
+_PERSONAL_AMOUNT_SERIES = {
+    "dpi": ("fred-dspic96", "米国 BEA実質可処分個人所得（2017年連鎖ドル・十億ドル・季調年率）"),
+    "pce": ("fred-pcec96", "米国 BEA実質個人消費（2017年連鎖ドル・十億ドル・季調年率）"),
+}
 _CAPITAL_LABELS = {"direct": "直接投資", "portfolio": "証券投資", "other": "その他投資"}
 _TIC_BASIS_LABELS = {
     "foreign_net_us_acquisition": "外国投資家の米国証券純取得",
@@ -170,6 +177,7 @@ def world_research_input(
     credit: tuple[tuple[str, str], ...] = (),
     orders: tuple[tuple[str, str], ...] = (),
     wage: tuple[tuple[str, str], ...] = (),
+    personal_amount: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, object]:
     """Select exact observations; no inferred company exposure or valuation.
 
@@ -179,12 +187,34 @@ def world_research_input(
     """
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
     if not (
-        macro or capital or policy or trade or trade_index or tic or fx or credit or orders or wage
+        macro
+        or capital
+        or policy
+        or trade
+        or trade_index
+        or tic
+        or fx
+        or credit
+        or orders
+        or wage
+        or personal_amount
     ):
         raise ValueError("world research input requires an explicit observation or policy fact")
     if any(
         len(keys) != len(set(keys))
-        for keys in (macro, capital, policy, trade, trade_index, tic, fx, credit, orders, wage)
+        for keys in (
+            macro,
+            capital,
+            policy,
+            trade,
+            trade_index,
+            tic,
+            fx,
+            credit,
+            orders,
+            wage,
+            personal_amount,
+        )
     ):
         raise ValueError("duplicate world research selection")
     areas = {area.area_id: area.name for area in view.areas}
@@ -456,6 +486,38 @@ def world_research_input(
                     "source_url": definition.source_url,
                     "unit": "index",
                     "point": points[0].model_dump(mode="json"),
+                },
+                "evidence": _evidence(f"{label}（観測月 {observed}）", definition),
+            }
+        )
+    market = view.market_observation
+    for basis, observed in personal_amount:
+        if market is None or basis not in _PERSONAL_AMOUNT_SERIES:
+            raise ValueError(f"world native personal amount is unavailable: {basis} {observed}")
+        amount = market.us_real_disposable_income if basis == "dpi" else market.us_real_consumption
+        if amount is None:
+            raise ValueError(f"world native personal amount is unavailable: {basis} {observed}")
+        matched = [
+            point
+            for point in (amount.latest, amount.previous_year)
+            if point is not None and point.observed_at.isoformat() == observed
+        ]
+        if len(matched) != 1:
+            raise ValueError(f"world native personal amount is unavailable: {basis} {observed}")
+        source_id, label = _PERSONAL_AMOUNT_SERIES[basis]
+        definition = require_source(source_id)
+        sources.add(source_id)
+        selections.append(
+            {
+                "kind": "personal_amount",
+                "observation": amount.model_dump(
+                    mode="json", exclude={"latest", "previous_year", "year_on_year_pct"}
+                )
+                | {
+                    "basis": basis,
+                    "source_id": source_id,
+                    "source_url": definition.source_url,
+                    "point": matched[0].model_dump(mode="json"),
                 },
                 "evidence": _evidence(f"{label}（観測月 {observed}）", definition),
             }

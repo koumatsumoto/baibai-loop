@@ -560,8 +560,8 @@ class ResidentialPriceComparison(BaseModel):
         return self
 
 
-class UsRealConsumptionComparison(BaseModel):
-    """BEA real personal consumption, monthly chained 2017 dollar annual rate."""
+class UsRealPersonalAmountComparison(BaseModel):
+    """BEA real personal amounts, monthly chained 2017 dollar annual rate."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
@@ -576,19 +576,27 @@ class UsRealConsumptionComparison(BaseModel):
     def same_month_and_edition(self) -> Self:
         for point in (self.latest, self.previous_year):
             if point is not None and (point.observed_at.day != 1 or point.value <= 0):
-                raise ValueError("US real consumption requires positive monthly values")
+                raise ValueError("US real personal amount requires positive monthly values")
         _require_previous_year(self.latest, self.previous_year)
         if any(
             point.received_at > self.collection_checked_at
             for point in (self.latest, self.previous_year)
             if point is not None
         ):
-            raise ValueError("US real consumption receipt is after its complete confirmation")
+            raise ValueError("US real personal amount receipt is after its complete confirmation")
         if self.year_on_year_pct != _percent_change(
             self.latest.value, self.previous_year.value if self.previous_year is not None else None
         ):
-            raise ValueError("US real consumption requires a same-month year-on-year change")
+            raise ValueError("US real personal amount requires a same-month year-on-year change")
         return self
+
+
+class UsRealConsumptionComparison(UsRealPersonalAmountComparison):
+    """BEA real personal consumption, monthly chained 2017 dollar annual rate."""
+
+
+class UsRealDisposableIncomeComparison(UsRealPersonalAmountComparison):
+    """BEA real disposable personal income, not median or nominal household income."""
 
 
 class NewLongTermLoanRateComparison(BaseModel):
@@ -996,6 +1004,9 @@ class MarketObservation(BaseModel):
     residential_price: ResidentialPriceComparison | None
     new_long_term_loan_rate: NewLongTermLoanRateComparison | None
     us_real_consumption: UsRealConsumptionComparison | None
+    us_real_disposable_income: UsRealDisposableIncomeComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     renovation_orders: RenovationOrdersComparison | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -1038,6 +1049,12 @@ class MarketObservation(BaseModel):
                 != _recent_real_wage_change(real, end=wage.period_month, as_of=self.as_of)
             ):
                 raise ValueError("wage comparison differs from retained actual real-wage months")
+        if self.us_real_disposable_income is not None and (
+            self.us_real_disposable_income.latest.observed_at >= self.as_of.replace(day=1)
+            or self.us_real_disposable_income.collection_checked_at.astimezone(JST).date()
+            > self.as_of
+        ):
+            raise ValueError("real disposable income requires a received completed month")
         if any(point.observed_at > self.as_of for point in self.all_points()):
             raise ValueError("market observation is after its observation cutoff")
         if self.housing_starts is not None and self.housing_starts.latest.months[
@@ -1117,8 +1134,9 @@ class MarketObservation(BaseModel):
         clocks = []
         if self.existing_housing_volume is not None:
             clocks.append(self.existing_housing_volume.received_at)
-        if self.us_real_consumption is not None:
-            clocks.append(self.us_real_consumption.collection_checked_at)
+        for comparison in (self.us_real_consumption, self.us_real_disposable_income):
+            if comparison is not None:
+                clocks.append(comparison.collection_checked_at)
         for observation in (self.us_bank_delinquency, self.credit_conditions):
             if observation is not None:
                 clocks.extend(
@@ -1156,6 +1174,7 @@ class MarketObservation(BaseModel):
                     self.residential_price,
                     self.new_long_term_loan_rate,
                     self.us_real_consumption,
+                    self.us_real_disposable_income,
                 )
                 if comparison is not None
                 for point in (comparison.latest, comparison.previous_year)
@@ -1510,9 +1529,14 @@ def _credit_conditions(
     return CreditConditions(series=tuple(rows), common_loan_rates=common)
 
 
-def _us_real_consumption(
-    connection: sqlite3.Connection, source: SourceDefinition, *, as_of: date
-) -> UsRealConsumptionComparison | None:
+def _us_real_personal_amount[T: UsRealPersonalAmountComparison](
+    connection: sqlite3.Connection,
+    source: SourceDefinition,
+    *,
+    as_of: date,
+    code: str,
+    comparison_type: type[T],
+) -> T | None:
     # FRED retains only changed physical payloads. The complete-response
     # confirmation is the shared edition, not equality of receive times.
     confirmation = connection.execute(
@@ -1527,7 +1551,7 @@ def _us_real_consumption(
         connection,
         source,
         provider="fred_csv",
-        code="PCEC96",
+        code=code,
         frequency="monthly",
         unit="real_billions_2017_usd_saar",
         as_of=as_of,
@@ -1536,7 +1560,7 @@ def _us_real_consumption(
     if pair is None:
         return None
     current, previous = pair
-    return UsRealConsumptionComparison(
+    return comparison_type(
         unit="real_billions_2017_usd_saar",
         collection_checked_at=datetime.fromisoformat(confirmation[0]),
         collection_sha256=confirmation[1],
@@ -1904,7 +1928,20 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
             if loan_pair is not None
             else None
         )
-        real_consumption = _us_real_consumption(connection, sources["fred-pcec96"], as_of=as_of)
+        real_consumption = _us_real_personal_amount(
+            connection,
+            sources["fred-pcec96"],
+            as_of=as_of,
+            code="PCEC96",
+            comparison_type=UsRealConsumptionComparison,
+        )
+        real_disposable_income = _us_real_personal_amount(
+            connection,
+            sources["fred-dspic96"],
+            as_of=as_of,
+            code="DSPIC96",
+            comparison_type=UsRealDisposableIncomeComparison,
+        )
         renovation = _renovation_orders(connection, sources, as_of=as_of)
         us_delinquency = _us_bank_delinquency(connection, sources, as_of=as_of)
         capital_goods_orders = _capital_goods_orders(connection, by_id, sources, as_of=as_of)
@@ -1918,6 +1955,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         residential_price=residential_price,
         new_long_term_loan_rate=new_long_term_loan_rate,
         us_real_consumption=real_consumption,
+        us_real_disposable_income=real_disposable_income,
         renovation_orders=renovation,
         us_bank_delinquency=us_delinquency,
         credit_conditions=credit_conditions,

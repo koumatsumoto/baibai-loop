@@ -437,6 +437,16 @@ export function JapanMarketObservationCard({ observation }: { observation: Marke
   </SectionCard>
 }
 
+type RealPersonalAmount = NonNullable<MarketObservation['us_real_consumption'] | MarketObservation['us_real_disposable_income']>
+
+function PersonalAmount({ label, observation }: { label: string, observation: RealPersonalAmount }) {
+  return <div className="grid min-w-0 gap-0.5">
+    <dt className="type-meta text-muted-foreground">{label}</dt>
+    <dd className="type-heading"><NumericText text={observation.year_on_year_pct === null ? indexNumber.format(observation.latest.value) : formatSignedChange(observation.year_on_year_pct)} /></dd>
+    <dd className="type-meta text-muted-foreground"><time dateTime={observation.latest.observed_at}>{monthLabel(observation.latest.observed_at)}</time> · {observation.year_on_year_pct === null ? '十億ドル・年率' : '前年同月比'}</dd>
+  </div>
+}
+
 export function UsFundingObservationCard({ observation }: { observation: MarketObservation }) {
   const lower = seriesFor(observation, 'us.fed_funds.lower')
   const upper = seriesFor(observation, 'us.fed_funds.upper')
@@ -446,11 +456,12 @@ export function UsFundingObservationCard({ observation }: { observation: MarketO
   const fx = seriesFor(observation, 'usd_jpy')
   const series = [lower, upper, treasury, hy, ccc, fx]
   const consumption = observation.us_real_consumption
+  const income = observation.us_real_disposable_income
   const orders = observation.capital_goods_orders?.find(row => row.series_id === 'us.core_capex_orders')
   const sloos = observation.credit_conditions?.series.find(row => row.series_id === 'fred-drtscilm')
   const hasSloos = sloos?.latest != null
   const hasCreditSpreads = [hy, ccc].some(item => item.points.length > 0)
-  if (!consumption && !hasSloos && !orders && series.every(item => item.points.length === 0)) return null
+  if (!consumption && !income && !hasSloos && !orders && series.every(item => item.points.length === 0)) return null
   return <SectionCard title="米国景気・資金調達の観測" description={<span className="type-meta">観測基準日 <time dateTime={observation.as_of}>{observation.as_of}</time> · 実際の観測日は各値に表示</span>} padded hint={<div className="grid gap-2">
     <p>FFは政策目標レンジ、国債は市場利回り。債券OASは国債に対するオプション調整後スプレッドで、CCC以下とHY全体では構成が異なります。個社借入金利・民間融資の損失を示すものではありません。</p>
     <p>為替はECB同一日の参考レートから得た円/ドル。実際の約定・将来予測ではありません。いずれも月内の最終観測値で、観測日が異なる場合は同時点の比較ではありません。</p>
@@ -461,13 +472,25 @@ export function UsFundingObservationCard({ observation }: { observation: MarketO
     {orders && <CapitalOrdersEvidence row={orders} />}
     {series.map(sourceReceipt)}
     {consumption && <p>BEA・<a className="underline" href="https://fred.stlouisfed.org/series/PCEC96" target="_blank" rel="noreferrer">実質個人消費（FRED）</a>：季調済み年率・2017年連鎖価格（十億ドル）。同じ完全取得確認の採用原値、同じ月の前年値だけを比較します。完全確認 <time dateTime={consumption.collection_checked_at}>{formatJstDateTime(consumption.collection_checked_at)}</time>。最新値の実保存受領 <time dateTime={consumption.latest.received_at}>{formatJstDateTime(consumption.latest.received_at)}</time>。</p>}
+    {income && <p>BEA・<a className="underline" href="https://fred.stlouisfed.org/series/DSPIC96" target="_blank" rel="noreferrer">実質可処分個人所得（FRED）</a>：個人経常税控除後の実質所得総額、季調済み年率・2017年連鎖価格（十億ドル）。世帯中央値・賃金や個人の貯蓄率ではありません。各系列の完全取得確認と同じ観測月の前年値だけを使います。完全確認 <time dateTime={income.collection_checked_at}>{formatJstDateTime(income.collection_checked_at)}</time>。最新値の実保存受領 <time dateTime={income.latest.received_at}>{formatJstDateTime(income.latest.received_at)}</time>。所得と消費の伸びの差から借入や貯蓄を推定しません。</p>}
   </div>}>
     <div className="grid min-w-0 gap-4 divide-y">
-      {consumption && <div className="grid gap-1 pb-3">
+      {consumption && !income && <div className="grid gap-1 pb-3">
         <h3 className="type-heading">実質個人消費</h3>
         <div className="flex items-baseline justify-between"><time className="type-meta text-muted-foreground" dateTime={consumption.latest.observed_at}>{monthLabel(consumption.latest.observed_at)}</time>
           <div className="text-right type-meta text-muted-foreground">{consumption.year_on_year_pct === null ? '十億ドル・年率 ' : '前年同月比 '}<NumericText className="type-heading text-foreground" text={consumption.year_on_year_pct === null ? indexNumber.format(consumption.latest.value) : formatPct(consumption.year_on_year_pct, { sign: true })} /></div>
         </div>
+        <p className="type-meta text-muted-foreground">企業で確認：現地の需要、価格と数量。日本の消費変化をそのまま当てはめない</p>
+      </div>}
+      {income && <div className="grid gap-2 pb-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <h3 className="type-heading">実質消費・所得</h3>
+          {consumption && <span className="type-meta text-muted-foreground">{consumption.latest.observed_at === income.latest.observed_at ? '同じ観測月' : '観測月が異なる'}</span>}
+        </div>
+        <dl className={consumption ? 'grid grid-cols-2 gap-3' : 'grid gap-2'}>
+          {consumption && <PersonalAmount label="実質個人消費" observation={consumption} />}
+          <PersonalAmount label="実質可処分個人所得" observation={income} />
+        </dl>
         <p className="type-meta text-muted-foreground">企業で確認：現地の需要、価格と数量。日本の消費変化をそのまま当てはめない</p>
       </div>}
       {orders && <CapitalOrders row={orders} />}

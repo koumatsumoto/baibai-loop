@@ -211,6 +211,19 @@ function wagePurchasingPower(value: unknown, asOf: string, realSeries: unknown):
     && typeof recent.change_pct === 'number' && Number.isFinite(recent.change_pct)
 }
 
+function usRealDisposableIncome(value: unknown, asOf: string): boolean {
+  if (!record(value) || value.unit !== 'real_billions_2017_usd_saar'
+    || !isZonedTimestamp(value.collection_checked_at) || !digest(value.collection_sha256)
+    || formatJstDateTime(value.collection_checked_at).slice(0, 10) > asOf) return false
+  const checked = Date.parse(value.collection_checked_at)
+  const point = (raw: unknown): raw is MonthlyPoint => monthlyPoint(raw, asOf) && raw.value > 0
+    && observationMonth(raw.observed_at) < observationMonth(asOf) && Date.parse(raw.received_at) <= checked
+  if (!point(value.latest) || !nullable(value.previous_year, point)) return false
+  if (!point(value.previous_year)) return value.previous_year === null && value.year_on_year_pct === null
+  return observationMonth(value.latest.observed_at) - observationMonth(value.previous_year.observed_at) === 12
+    && value.year_on_year_pct === 100 * (value.latest.value / value.previous_year.value - 1)
+}
+
 export function marketObservation(value: unknown): boolean {
   if (!record(value) || !isCalendarDay(value.as_of) || !digest(value.economic_sha256)
     || !Array.isArray(value.series)) return false
@@ -229,6 +242,7 @@ export function marketObservation(value: unknown): boolean {
     && nullable(value.new_long_term_loan_rate, item => annualComparison(item, 'annual_percent', 'year_on_year_pp'))
     && nullable(value.us_real_consumption, item => record(item) && annualComparison(item, 'real_billions_2017_usd_saar', 'year_on_year_pct')
       && isZonedTimestamp(item.collection_checked_at) && digest(item.collection_sha256))
+    && (value.us_real_disposable_income === undefined || nullable(value.us_real_disposable_income, item => usRealDisposableIncome(item, value.as_of as string)))
     && (value.renovation_orders === undefined || nullable(value.renovation_orders, renovationOrders))
     && (value.us_bank_delinquency === undefined || nullable(value.us_bank_delinquency, usBankDelinquency))
     && (value.credit_conditions === undefined || nullable(value.credit_conditions, item => creditConditions(item, value.as_of as string, value.new_long_term_loan_rate)))
