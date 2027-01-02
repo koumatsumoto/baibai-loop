@@ -69,6 +69,31 @@ def _ustr(text: str, receipt: WorldReceipt) -> WorldPolicyEvent:
         rf"determined to impose {_NUMBER} percent tariffs on products of Indonesia, "
         r"except as provided in Annex I and Annex II, Parts A and L",
     )
+    vietnam = _amount(
+        _section(
+            text,
+            "60. Vietnam: Determination of Action",
+            "III. USTR Responses to Significant Comments",
+        ),
+        rf"determined to impose {_NUMBER} percent tariffs on products of Vietnam, "
+        r"except as provided in Annex I and Annex II, Part A, of this Notice",
+    )
+    china = _amount(
+        _section(
+            text,
+            "12. China, People's Republic of: Determination of Action",
+            "13. Colombia: Determination of Action",
+        ),
+        rf"determined to impose {_NUMBER} percent tariffs on products of China, "
+        r"except as provided in Annex I and Annex II, Part A, of this Notice",
+    )
+    cambodia = _amount(
+        _section(
+            text, "9. Cambodia: Determination of Action", "10. Canada: Determination of Action"
+        ),
+        rf"determined to impose {_NUMBER} percent tariffs on products of Cambodia, "
+        r"except as provided in Annex I and Annex II, Parts A and F, of this Notice",
+    )
     japan_text = _section(
         text, "28. Japan: Determination of Action", "29. Jordan: Determination of Action"
     )
@@ -99,9 +124,10 @@ def _ustr(text: str, receipt: WorldReceipt) -> WorldPolicyEvent:
         sector="貿易・製造業",
         scope=(
             "公示時の制度。60経済圏の該当原産品の米国消費向け通関に適用。"
-            "インドとインドネシアは追加従価税率、日本はMFNとの合算閾値であり、"
-            "MFNが閾値以上なら301条分はゼロ。附属書I・IIの品目等は例外"
-            "（インドはII A、インドネシアはII A・L、日本はII A）。"
+            "インド・インドネシア・ベトナム・中国・カンボジアは追加従価税率、"
+            "日本はMFNとの合算閾値であり、MFNが閾値以上なら301条分はゼロ。"
+            "附属書I・IIの品目等は例外（インド・日本・ベトナム・中国はII A、"
+            "インドネシアはII A・L、カンボジアはII A・F）。"
             "7月24日午前0時01分（米東部）前に積出港で船積みされ最終輸送中であり、"
             "7月28日同時刻前に消費向け通関した貨物は除外。"
             "7月28日はこの経過措置の期限で制度の失効日ではない。"
@@ -123,6 +149,24 @@ def _ustr(text: str, receipt: WorldReceipt) -> WorldPolicyEvent:
             WorldPolicyFact(
                 label="日本原産品のMFN＋301条合算閾値（例外あり）",
                 value=japan,
+                unit="%",
+                meaning="statutory_rate",
+            ),
+            WorldPolicyFact(
+                label="ベトナム原産品の追加制度税率（例外あり）",
+                value=vietnam,
+                unit="%",
+                meaning="statutory_rate",
+            ),
+            WorldPolicyFact(
+                label="中国原産品の追加制度税率（例外あり）",
+                value=china,
+                unit="%",
+                meaning="statutory_rate",
+            ),
+            WorldPolicyFact(
+                label="カンボジア原産品の追加制度税率（例外あり）",
+                value=cambodia,
                 unit="%",
                 meaning="statutory_rate",
             ),
