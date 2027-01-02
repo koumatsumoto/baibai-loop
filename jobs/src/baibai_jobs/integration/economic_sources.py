@@ -181,6 +181,36 @@ def _publication_phase(
             measurements[phase] = (count + 1, elapsed + (perf_counter() - started))
 
 
+def _discard_completed_copies(
+    *, base: Path, candidate: Path, readback: Path, database: Path
+) -> None:
+    """Retire only this successful attempt's derived copies, not evidence or L2 output."""
+
+    def retained(path: Path, error: OSError) -> None:
+        # Publication is already confirmed. A local cleanup problem is not a reason to retry.
+        with suppress(OSError, ValueError):
+            print(
+                f"economic transient cleanup: retained {path.name} ({type(error).__name__})",
+                file=sys.stderr,
+            )
+
+    try:
+        # A SQLite snapshot is logically equal but need not be byte-identical to the
+        # canonical R2 readback. Keep that exact current body if the output differs.
+        same_wire = filecmp.cmp(database, readback, shallow=False)
+        output = database.resolve()
+    except OSError as error:
+        retained(readback, error)
+        return
+    for path in dict.fromkeys((base, candidate, readback)):
+        try:
+            if (path == readback and not same_wire) or path.resolve() == output:
+                continue
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            retained(path, error)
+
+
 def integrate(
     store: EconomicIntegrationStore,
     directory: Path,
@@ -428,6 +458,23 @@ def integrate(
     if retirement_pending:
         report["inputs_retirement_pending"] = retirement_pending
     write_json_atomic(directory / "applied.json", report)
+    if (
+        report["l1_published"]
+        and report["l1_sealed"]
+        and not report.get("inputs_publication_deferred")
+        and not retirement_pending
+        and len(updated) + len(reused) == len(groups)
+        and not any(
+            outcome["failed"]
+            or outcome["recovery"]
+            or outcome["result"].get("acquisition_failures")
+            or outcome["result"].get("acquisition_issues")
+            for outcome in outcomes
+        )
+    ):
+        _discard_completed_copies(
+            base=base, candidate=candidate, readback=readback, database=database
+        )
     return report
 
 

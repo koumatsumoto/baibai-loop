@@ -651,6 +651,10 @@ def test_temporary_next_input_failure_keeps_current_l2_snapshot_and_resumes(
         "not_attempted": groups[failed_at + 1 :],
     }
     assert report == json.loads((tmp_path / "run" / "applied.json").read_text())
+    work = _attempt(tmp_path / "run")
+    assert all(
+        (work / name).is_file() for name in ("base.sqlite", "candidate.sqlite", "readback.sqlite")
+    )
     assert (store.head(key) is not None) is lost_acknowledgement
     assert all(store.head(input_key(name)) is None for name in groups[failed_at + 1 :])
     assert not available_handoffs(store, market=False)
@@ -971,12 +975,87 @@ def test_ordered_seal_failure_never_skips_forward_to_later_source_clock(
     assert run(tmp_path, setup, "retry")["l1_sealed"]
 
 
+def _attempt(directory: Path) -> Path:
+    [attempt] = [path for path in directory.iterdir() if path.is_dir()]
+    assert (attempt / "plan.json").is_file()
+    assert (directory / "applied.json").is_file()
+    return attempt
+
+
+def _assert_completed_copies(tmp_path: Path, name: str, store: VerifiedMemoryR2Store) -> None:
+    work = _attempt(tmp_path / name)
+    output = tmp_path / f"{name}.sqlite"
+    wire = store.values["indicators.sqlite"].body
+    assert output.read_bytes() == wire
+    assert all(
+        not (work / name).exists()
+        for name in ("base.sqlite", "candidate.sqlite", "readback.sqlite")
+    )
+
+
+def test_completed_cleanup_keeps_distinct_current_wire(tmp_path, setup, monkeypatch):
+    from baibai_jobs.integration import economic_sources
+
+    store, _, _ = setup
+    stage(tmp_path, store)
+    snapshot = economic_sources.create_snapshot
+
+    def repack(source, output):
+        snapshot(source, output)
+        if output == tmp_path / "run.sqlite":
+            # Repacking a valid SQLite copy changes the wire, not received facts.
+            with closing(sqlite3.connect(output)) as conn:
+                conn.execute("VACUUM")
+
+    monkeypatch.setattr(economic_sources, "create_snapshot", repack)
+    report = run(tmp_path, setup)
+    assert report["l1_published"]
+    assert report["l1_sealed"]
+    work = _attempt(tmp_path / "run")
+    wire = store.values["indicators.sqlite"].body
+    assert (tmp_path / "run.sqlite").read_bytes() != wire
+    assert (work / "readback.sqlite").read_bytes() == wire
+    assert not (work / "base.sqlite").exists()
+    assert not (work / "candidate.sqlite").exists()
+    assert (work / "receipt-00000" / "receipts.sqlite").is_file()
+    with closing(sqlite3.connect(tmp_path / "run.sqlite")) as conn:
+        assert next(read_snapshots(conn, DAY, DAY, source_id=SOURCE)).records == ({"value": "A"},)
+
+
+def test_completed_cleanup_unlink_failure_does_not_reverse_publication(
+    tmp_path, setup, monkeypatch, capsys
+):
+    store, _, _ = setup
+    stage(tmp_path, store)
+    unlink = Path.unlink
+
+    def fail_base(path, *args, **kwargs):
+        if path.name == "base.sqlite" and path.parent.parent == tmp_path / "run":
+            raise PermissionError("private path detail")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_base)
+    report = run(tmp_path, setup)
+    assert report["l1_published"]
+    assert report["l1_sealed"]
+    work = _attempt(tmp_path / "run")
+    assert (work / "base.sqlite").is_file()
+    assert not (work / "candidate.sqlite").exists()
+    assert (tmp_path / "run.sqlite").is_file()
+    assert store.put_keys.count("indicators.sqlite") == 1
+    assert not available_handoffs(store, market=False)
+    captured = capsys.readouterr()
+    assert "retained base.sqlite (PermissionError)" in captured.err
+    assert "private path detail" not in captured.err
+
+
 def test_current_is_the_only_database_published_and_no_stage_does_not_republish(
     tmp_path, setup, capsys
 ):
     store, _, _ = setup
     stage(tmp_path, store)
     run(tmp_path, setup)
+    _assert_completed_copies(tmp_path, "run", store)
     before = len([key for key in store.put_keys if key == "indicators.sqlite"])
     downloads = store.get_keys.count("indicators.sqlite")
     original = store.head("indicators.sqlite")
@@ -1007,6 +1086,7 @@ def test_current_is_the_only_database_published_and_no_stage_does_not_republish(
     assert json.loads(captured.out)["l1_published"]
     assert store.put_keys == old_writes
     assert not list((tmp_path / "no-new-stage").glob("*/canonical.sqlite"))
+    _assert_completed_copies(tmp_path, "no-new-stage", store)
     assert len([key for key in store.put_keys if key == "indicators.sqlite"]) == before
     assert store.get_keys.count("indicators.sqlite") - downloads == 1
     assert store.head("indicators.sqlite") == original
@@ -1243,6 +1323,10 @@ def test_l1_readback_remains_visible_when_following_seal_fails(tmp_path, setup, 
     report = json.loads((tmp_path / "run/applied.json").read_text())
     assert report["l1_published"]
     assert not report.get("l1_sealed")
+    work = _attempt(tmp_path / "run")
+    assert all(
+        (work / name).is_file() for name in ("base.sqlite", "candidate.sqlite", "readback.sqlite")
+    )
     from baibai_jobs.observability.discord import combined_integration_report
 
     merged = combined_integration_report({}, report)
@@ -1294,6 +1378,7 @@ def test_retained_acquisition_failure_is_a_gap_not_failed_publication(
     assert report["l1_published"]
     assert report["l1_sealed"]
     assert not report["handoffs"][0]["failed"]
+    assert (_attempt(tmp_path / "run") / "base.sqlite").is_file()
     result = report["handoffs"][0]["result"]
     assert result["acquisition_failures"] == [
         {"source_id": SOURCE, "status": "failed", "http_status": 403, **diagnostics}
@@ -1708,6 +1793,7 @@ def test_detached_retirement_failure_allows_l2_and_other_groups_but_bounds_one_g
     stage(tmp_path, store, name="new-boj", source="boj-bank-lending-yoy", group="boj")
     second = run(tmp_path, setup, "second", asof=DAY + timedelta(days=1))
     assert second["inputs_retirement_pending"] == {group: "verified_successor"}
+    assert (_attempt(tmp_path / "second") / "base.sqlite").is_file()
     assert second["inputs_updated"] == [group]
     b = store.values[pointer]
     assert old in store.values
