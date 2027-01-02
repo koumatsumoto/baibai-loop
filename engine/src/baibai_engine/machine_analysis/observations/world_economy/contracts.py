@@ -291,6 +291,59 @@ class WorldTradeIndex(_Record):
         return self
 
 
+class WorldTicObservation(_Record):
+    """One official monthly US TIC line, not a quarterly BOP flow or a holding."""
+
+    reporter_area_id: Literal["US"]
+    series_id: Text
+    source_label: Text
+    source_line: Annotated[int, Field(gt=0)]
+    measure: Literal[
+        "securities_transaction",
+        "other_acquisition_adjustment",
+        "adjusted_acquisition",
+        "custody_liability_change",
+        "bank_liability_change",
+        "mixed_portfolio_inflow",
+    ]
+    sector: Literal["total", "private", "official"]
+    basis: Literal[
+        "foreign_net_us_acquisition",
+        "us_net_foreign_sales",
+        "net_long_term_inflow",
+        "foreign_liability_increase",
+        "bank_net_liability_increase",
+        "net_dollar_portfolio_inflow",
+    ]
+    period_start: date
+    period_end: date
+    published_on: date
+    value_usd_billion: float
+    definition: Text
+    receipt: WorldReceipt
+
+    @model_validator(mode="after")
+    def source_dimensions(self) -> Self:
+        _period(self.period_start, self.period_end, "monthly")
+        if self.published_on < self.period_end:
+            raise ValueError("TIC release is earlier than its completed month")
+        bases = {
+            "securities_transaction": {
+                "foreign_net_us_acquisition",
+                "us_net_foreign_sales",
+                "net_long_term_inflow",
+            },
+            "other_acquisition_adjustment": {"net_long_term_inflow"},
+            "adjusted_acquisition": {"net_long_term_inflow"},
+            "custody_liability_change": {"foreign_liability_increase"},
+            "bank_liability_change": {"bank_net_liability_increase"},
+            "mixed_portfolio_inflow": {"net_dollar_portfolio_inflow"},
+        }
+        if self.basis not in bases[self.measure]:
+            raise ValueError("TIC direction basis differs from the reported measure")
+        return self
+
+
 class WorldPolicyFact(_Record):
     label: Text
     value: float

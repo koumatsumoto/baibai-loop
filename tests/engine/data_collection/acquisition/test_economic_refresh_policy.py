@@ -73,6 +73,7 @@ def test_provider_owned_capability_matches_catalog_recovery_policy():
         "oecd_bop",
         "world_policy_official",
         "world_jp_customs_trade",
+        "world_us_tic_monthly",
     }
     for source in load_sources().values():
         prior = source.provider in full_returned or (

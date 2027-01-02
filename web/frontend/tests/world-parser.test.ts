@@ -107,6 +107,24 @@ describe('world fixed read model', () => {
     ]) expect(() => parseWorldView({ ...world, macro: [invalid] })).toThrow(TypeError)
   })
 
+  it('retains the reported monthly US TIC measure and signed amount without a BOP conversion', () => {
+    expect(parseWorldView(world).tic).toBeUndefined()
+    const row = {
+      reporter_area_id: 'US', series_id: 'domestic_long_term', source_label: 'Net U.S. sales', source_line: 3,
+      measure: 'securities_transaction', sector: 'total', basis: 'foreign_net_us_acquisition',
+      period_start: '2030-10-01', period_end: '2030-10-31', published_on: '2030-12-15',
+      value_usd_billion: -29.1, definition: 'Synthetic TIC net transactions, not holdings', receipt,
+    } satisfies NonNullable<WorldView['tic']>[number]
+    expect(parseWorldView({ ...world, tic: [row] }).tic).toEqual([row])
+    expect(parseWorldView({ ...world, tic: [{ ...row, value_usd_billion: 0 }] }).tic?.[0]?.value_usd_billion).toBe(0)
+    for (const invalid of [
+      { ...row, reporter_area_id: 'JP' }, { ...row, value_usd_billion: null },
+      { ...row, measure: 'bank_liability_change' }, { ...row, source_line: 3.1 },
+      { ...row, period_end: '2030-11-01' }, { ...row, published_on: '2030-10-01' },
+    ]) expect(() => parseWorldView({ ...world, tic: [invalid] })).toThrow(TypeError)
+    expect(() => parseWorldView({ ...world, tic: [row, row] })).toThrow(TypeError)
+  })
+
   it('rejects invalid source links/clock, fake missing figures and mixed periods', () => {
     const first = world.macro[0]!
     const rest = world.macro.slice(1)

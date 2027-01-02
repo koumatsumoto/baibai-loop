@@ -65,7 +65,7 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 39
+    assert schema["schemaVersion"] == 40
     assert schema["roots"]["views/world.json"] == "#/$defs/WorldView"
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
@@ -76,6 +76,10 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     assert "trade_indices" not in definitions["WorldView"]["required"]
     assert definitions["WorldView"]["properties"]["trade_indices"]["items"] == {
         "$ref": "#/$defs/WorldTradeIndex"
+    }
+    assert "tic" not in definitions["WorldView"]["required"]
+    assert definitions["WorldView"]["properties"]["tic"]["items"] == {
+        "$ref": "#/$defs/WorldTicObservation"
     }
     assert set(definitions["StrategyView"]["properties"]) == {
         "schema_version",

@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import type { WorldView } from '../src/api/types'
+import type { WorldTicObservation, WorldView } from '../src/api/types'
 import { WorldCapitalCard, WorldCountryDetail, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS } from '../src/lib/world-presentation'
+import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -246,6 +246,68 @@ describe('world observation presentation', () => {
     expect(same).toMatch(/aria-label="同一受領原本の実質GDP前期比の四半期推移"[\s\S]*?未観測[\s\S]*?2030 Q2/)
     const different = rendered(createElement(WorldContent, { view: { ...view, macro: [...view.macro, { ...earlier, receipt: { ...receipt, body_sha256: 'c'.repeat(64) } }] }, area: 'JP', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
     expect(different).not.toContain('同一受領原本の実質GDP前期比の四半期推移')
+  })
+  it('shows monthly TIC as a US-reported aggregate, preserves original signs and does not mix source editions', () => {
+    // Synthetic source-shaped data only. Missing cells remain unrecorded.
+    const ticReceipt = { ...receipt, source_id: 'world_us_tic_monthly', request_key: '2030-11-30' }
+    const make = (id: string, line: number, measure: WorldTicObservation['measure'], basis: WorldTicObservation['basis'],
+      value: number, month = '2030-11'): WorldTicObservation => ({
+      reporter_area_id: 'US', series_id: id, source_line: line, source_label: '合成原表行 ' + line,
+      measure, basis, sector: 'total', period_start: month + '-01', period_end: month + (month.endsWith('-10') ? '-31' : '-30'),
+      published_on: '2030-12-01', value_usd_billion: value, definition: '試験専用の原表定義', receipt: ticReceipt,
+    })
+    const rows = [
+      make('domestic_long_term', 3, 'securities_transaction', 'foreign_net_us_acquisition', -29.1),
+      make('foreign_long_term', 16, 'securities_transaction', 'us_net_foreign_sales', 15.4),
+      make('net_long_term_transactions', 19, 'securities_transaction', 'net_long_term_inflow', -13.7),
+      make('other_long_term_acquisitions', 20, 'other_acquisition_adjustment', 'net_long_term_inflow', 0),
+      make('net_long_term_acquisitions', 21, 'adjusted_acquisition', 'net_long_term_inflow', -13.7),
+      make('short_term_custody', 22, 'custody_liability_change', 'foreign_liability_increase', 39.5),
+      make('banks_net_dollar_liabilities', 29, 'bank_liability_change', 'bank_net_liability_increase', -6.8),
+      make('monthly_portfolio_inflows', 30, 'mixed_portfolio_inflow', 'net_dollar_portfolio_inflow', 19.1),
+      make('monthly_portfolio_inflows', 30, 'mixed_portfolio_inflow', 'net_dollar_portfolio_inflow', 265.6, '2030-10'),
+      { ...make('foreign_long_term', 16, 'securities_transaction', 'us_net_foreign_sales', 777.7, '2030-10'), receipt: { ...ticReceipt, source_url: 'https://example.com/another-edition' } },
+      { ...make('domestic_long_term_private', 4, 'securities_transaction', 'foreign_net_us_acquisition', -1.1), sector: 'private' as const },
+    ]
+    const compared = ticComparison(rows)!
+    expect(compared.months).toEqual(['2030-10-01', '2030-11-01'])
+    expect(compared.primary).toHaveLength(6)
+    expect(compared.extent).toBe(270)
+    expect(compared.primary.find(series => series.id === 'foreign_long_term')!.points.map(row => row?.value_usd_billion)).toEqual([undefined, 15.4])
+    expect(compared.original.find(({ row }) => row.source_line === 20)?.points[1]?.value_usd_billion).toBe(0)
+    const witness = { ...view, tic: rows }
+    const selected = (id: string, source = witness) => rendered(createElement(WorldCapitalCard, { view: source, area: areas.find(row => row.area_id === id)! }))
+    const us = selected('US')
+    expect(us).toMatch(/<details open=""[^>]*>[\s\S]*?米国の証券・資金移動（月次TIC）/)
+    const japan = selected('JP')
+    expect(japan).not.toMatch(/<details open=""/)
+    expect(japan).toContain('米国報告の対外集計（国別配分ではない）')
+    for (const html of [us, japan]) {
+      expect(html).toContain('2030年 Q3')
+      expect(html).toContain('2030/10〜2030/11')
+      expect(html).toContain('10億米ドル')
+      expect(html).toContain('非季調')
+      expect(html).toContain('TIC総計（混合）')
+      expect(html).toContain('米国による外国長期証券の純売却')
+      expect(html).toContain('+15.<span class="numeric-fraction">4</span>')
+      expect(html).toContain('-29.<span class="numeric-fraction">1</span>')
+      expect(html).toContain('未収録')
+      expect(html).not.toContain('777.<span')
+      expect(html).toContain('上の行を合算しません')
+      expect(html).toContain('20 · 合成原表行 20')
+      expect(html).toContain('収録した原表系列・符号の定義')
+      expect(html).toContain('民間区分には国際・地域機関を含みます。')
+      expect(html).toContain('その他取得の調整')
+      expect(html).toContain('調整後取得')
+      expect(html).toContain('0.<span class="numeric-fraction">0</span>')
+      expect(html).toContain('2030-12-01')
+      expect(html).toContain('https://example.com/test-only')
+    }
+    const noTic = selected('US', { ...witness, tic: [] })
+    expect(noTic).not.toContain('米国の証券・資金移動（月次TIC）')
+    const onlyTic = selected('US', { ...witness, capital: [], capital_common_quarter: null })
+    expect(onlyTic).toContain('比較できる実取引は未確認です。')
+    expect(onlyTic).toContain('米国の証券・資金移動（月次TIC）')
   })
   it('does not call a partial capital view complete or display an absent value as zero', () => {
     const html = rendered(createElement(WorldCapitalCard, { view, area: jp }))

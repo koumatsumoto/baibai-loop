@@ -1011,6 +1011,12 @@ sources:
     provider: world_macro
     acquisition: on_demand
     source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_INDSERV,4.3/AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+USA+ZAF+EA20+CHE+IRL+NLD.M.PRVM.IX.BTE+C.Y._Z._Z.N
+  world_us_tic_monthly:
+    frequency: monthly
+    provider: world_us_tic_monthly
+    provider_series_id: monthly-cross-border-financial-flows
+    acquisition: on_demand
+    source_url: https://home.treasury.gov/data/treasury-international-capital-tic-system/tic-press-releases-by-topic/
   world_jp_customs_trade:
     frequency: monthly
     provider: world_jp_customs_trade

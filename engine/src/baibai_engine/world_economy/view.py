@@ -17,6 +17,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldObservation,
     WorldPolicyEvent,
     WorldReceipt,
+    WorldTicObservation,
     WorldTradeIndex,
     WorldTradeObservation,
     previous_quarter,
@@ -62,6 +63,7 @@ class WorldContent(BaseModel):
     # An unobserved trade panel is absent, not an empty claim about transactions.
     trade: tuple[WorldTradeObservation, ...] = Field(default=(), exclude_if=lambda rows: not rows)
     trade_indices: tuple[WorldTradeIndex, ...] = Field(default=(), exclude_if=lambda rows: not rows)
+    tic: tuple[WorldTicObservation, ...] = Field(default=(), exclude_if=lambda rows: not rows)
     market_observation: MarketObservation | None
 
     def content_sha256(self) -> str:
@@ -73,7 +75,7 @@ class WorldContent(BaseModel):
         )
         # A new receipt of identical bytes is a freshness confirmation, not
         # new economic content. Keep the actual clock in the transmitted view.
-        for group in ("macro", "capital", "policies", "trade", "trade_indices"):
+        for group in ("macro", "capital", "policies", "trade", "trade_indices", "tic"):
             for row in content.get(group, ()):
                 if row["receipt"] is not None:
                     row["receipt"].pop("received_at")
@@ -90,6 +92,7 @@ class WorldContent(BaseModel):
             *(row.receipt for row in self.policies),
             *(row.receipt for row in self.trade),
             *(row.receipt for row in self.trade_indices),
+            *(row.receipt for row in self.tic),
         )
 
     @model_validator(mode="after")
@@ -126,6 +129,9 @@ class WorldContent(BaseModel):
         }
         if len(index_keys) != len(self.trade_indices):
             raise ValueError("world trade index scope contains duplicate coordinates")
+        tic_keys = {(row.series_id, row.period_start) for row in self.tic}
+        if len(tic_keys) != len(self.tic):
+            raise ValueError("world TIC scope contains duplicate coordinates")
         return self
 
 
@@ -154,6 +160,7 @@ class WorldView(WorldContent):
                 row.period_end > self.as_of or row.published_on > self.as_of
                 for row in self.trade_indices
             )
+            or any(row.period_end > self.as_of or row.published_on > self.as_of for row in self.tic)
         ):
             raise ValueError("world view includes an observation after its period cutoff")
         if self.common_quarter != default_quarter(self.macro, as_of=self.as_of):

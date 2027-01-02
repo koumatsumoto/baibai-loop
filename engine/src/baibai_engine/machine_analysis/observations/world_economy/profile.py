@@ -48,7 +48,7 @@ WORLD_AREAS = (
     ),
 )
 
-type WorldSourceFamily = Literal["macro", "capital", "policy", "trade"]
+type WorldSourceFamily = Literal["macro", "capital", "policy", "trade", "tic"]
 WORLD_SOURCE_PROFILE: tuple[tuple[WorldSourceFamily, str], ...] = (
     ("macro", "world_oecd_g20_gdp"),
     ("macro", "world_oecd_extra_gdp"),
@@ -60,6 +60,7 @@ WORLD_SOURCE_PROFILE: tuple[tuple[WorldSourceFamily, str], ...] = (
     ("macro", "world_bis_policy_rate"),
     ("macro", "world_oecd_industrial_production"),
     ("capital", "world_oecd_bop"),
+    ("tic", "world_us_tic_monthly"),
     ("trade", "world_jp_customs_trade"),
     ("policy", "world-us-ustr-2026-15181"),
     ("policy", "world-in-pli-auto-20261125"),
