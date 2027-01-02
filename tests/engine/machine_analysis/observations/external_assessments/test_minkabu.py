@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from tests.helpers.external_assessment_html import minkabu_html as html
 from tests.helpers.external_assessment_html import no_coverage_html
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.native_receipt_fixture import seed_native_receipts
 
@@ -19,7 +20,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.rebuild im
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import (
     ObservationConflictError,
-    save_observations,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 

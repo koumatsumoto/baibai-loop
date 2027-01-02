@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_publication import pair_responses
 from tests.helpers.external_assessment_responses import response
 from tests.jobs.publication.test_receipt_object_set_lineage import graph as graph
@@ -41,7 +42,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.reader import (
     read_observations,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.snapshots import objects
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import LakeHydrateError

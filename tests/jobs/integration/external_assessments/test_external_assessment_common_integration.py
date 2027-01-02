@@ -7,6 +7,9 @@ from datetime import timedelta
 
 import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
+from tests.helpers.external_assessment_observations import (
+    save_observations as external_assessment_save_observations,
+)
 from tests.helpers.external_assessment_publication import (
     RECEIVED,
     FixtureReceiptSource,
@@ -36,9 +39,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.monex_rece
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import monex
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt as external_assessment_decode_attempt,
-)
-from baibai_engine.machine_analysis.observations.external_assessments.store import (
-    save_observations as external_assessment_save_observations,
 )
 from baibai_engine.storage.objects.r2 import (
     LakeCASConflict,

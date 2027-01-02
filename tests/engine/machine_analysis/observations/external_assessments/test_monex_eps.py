@@ -9,6 +9,7 @@ import pytest
 from tests.helpers.external_assessment_html import monex_eps_row as row
 from tests.helpers.external_assessment_html import monex_eps_section as section
 from tests.helpers.external_assessment_html import monex_html
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.native_receipt_fixture import seed_native_receipts
 
@@ -27,7 +28,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.monex_eps import (
     reference_eps,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 
 NOW = datetime(2025, 5, 5, 1, 0, 0, 123456, tzinfo=UTC)
 

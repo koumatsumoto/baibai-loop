@@ -53,6 +53,8 @@ def test_new_generation_drops_retired_values_without_altering_inputs_or_survivor
 def test_current_reads_only_use_active_sources_and_leave_all_observations_intact(
     tmp_path, monkeypatch
 ):
+    from tests.helpers.external_assessment_observations import save_observations
+
     import baibai_engine.machine_analysis.observations.external_assessments.reader as reader
     from baibai_engine.machine_analysis.generation.runners.external_assessment import (
         external_assessment,
@@ -60,9 +62,6 @@ def test_current_reads_only_use_active_sources_and_leave_all_observations_intact
     from baibai_engine.machine_analysis.observations.external_assessments.contract import (
         ANALYST_FORECAST_TABLE,
         ANALYST_RATING_TABLE,
-    )
-    from baibai_engine.machine_analysis.observations.external_assessments.store import (
-        save_observations,
     )
 
     path = tmp_path / "saved.sqlite"

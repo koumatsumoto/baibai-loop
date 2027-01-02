@@ -5,7 +5,12 @@ from contextlib import closing
 from datetime import timedelta
 
 import pytest
-from tests.helpers.external_assessment_observations import RECEIVED, rating, valuation
+from tests.helpers.external_assessment_observations import (
+    RECEIVED,
+    rating,
+    save_observations,
+    valuation,
+)
 
 import baibai_engine.machine_analysis.observations.external_assessments.reader as reader
 from baibai_engine.cli import external_assessment
@@ -21,7 +26,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.history im
 from baibai_engine.machine_analysis.observations.external_assessments.models import (
     QuantsScoreObservation,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 

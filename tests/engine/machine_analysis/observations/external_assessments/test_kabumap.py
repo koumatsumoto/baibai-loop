@@ -7,6 +7,7 @@ from tests.helpers.external_assessment_html import kabumap_html as html
 from tests.helpers.external_assessment_html import kabumap_not_computed_html
 from tests.helpers.external_assessment_http import RawSession as Session
 from tests.helpers.external_assessment_http import connect as connect
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.external_assessment_stages import FakeObjectStore, plan, stage
 
@@ -27,7 +28,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import (
     ObservationConflictError,
-    save_observations,
 )
 from baibai_jobs.acquisition.external_assessments.cohorts import make_plan
 from baibai_jobs.acquisition.external_assessments.raw import RAW_PREFIX, read_raw_bundle
