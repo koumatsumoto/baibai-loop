@@ -26,7 +26,7 @@ export function StrategyYenCashCard({ comparison, review }: { comparison: YenCas
   const count = (value: number) => <><NumericText text={formatGroupedDecimal(String(value))} /><span className="ml-1 type-meta">件</span></>
   return <SectionCard title="米国株と円現金の比較" hint={<div className="grid gap-2">
     <p>同じ評価の1株価格・期末試算を使った配当抜き・税引前の比較です。評価日から期末までの <NumericText text={String(comparison.period_days)} /> 日で、円現金は年率 <Rate value={assumptions.cash_annual_return} />（単利の期間累計 <Rate value={comparison.cash_period_return} />）とします。基準価格の日付は <time dateTime={source.quote_date}>{source.quote_date}</time> です。</p>
-    <p>株式費用：買付 <Rate value={assumptions.cost.buy_fraction} />、売却 <Rate value={assumptions.cost.sell_fraction} />（表示丸め・計算率は各 <NumericText text={assumptions.cost.buy_fraction} />／<NumericText text={assumptions.cost.sell_fraction} />）。為替の仮定は <NumericText text={formatGroupedDecimal(assumptions.reference_jpy_per_usd)} /> 円/ドル、換算費用は片側 <NumericText text={formatGroupedDecimal(assumptions.fx_cost_jpy_per_usd)} /> 円/ドル。円高時も企業価値は変えません。</p>
+    <p>株式費用：買付 <Rate value={assumptions.cost.buy_fraction} />、売却 <Rate value={assumptions.cost.sell_fraction} />（表示丸め）。為替の仮定は <NumericText text={formatGroupedDecimal(assumptions.reference_jpy_per_usd)} /> 円/ドル、換算費用は片側 <NumericText text={formatGroupedDecimal(assumptions.fx_cost_jpy_per_usd)} /> 円/ドル。円高時も企業価値は変えません。</p>
     <p>買値上限は同じ円現金に並ぶ参考価格のセント単位切捨てです。現時点の株価、注文の条件、採否や将来の運用成績ではありません。</p>
   </div>} padded>
     <div className="grid min-w-0 gap-4">
