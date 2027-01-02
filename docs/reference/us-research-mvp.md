@@ -120,6 +120,19 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 
 現行のSEC原本が私有local mirrorに揃っている場合は `--sec-mirror "$MIRROR" "$CHECKPOINT_SHA256"` を加える。SHA-256は保存時に固定した `l1/sec/edgar/v1/current.json.zst` の圧縮原本のものとし、そこから参照する `l1/sec/edgar/v1/objects/<body_sha256>` のサイズ・SHAも照合する。欠落・不一致時にR2や提供元には接続せず、受領時刻や提出の証拠を補わない。指定した締切に利用できた保持原本の確認であり、当時の情報全体の復元ではない。
 
+複数年の営業利益・現金回収・再投資を比較する前に、1発行体の保持済みCompanyFacts原本に含まれる各年のUSD期間原値を調べる。必要なQNameと期間末の範囲を明示し、保存版を変えずに読む。
+
+   ```bash
+   uv run --offline python -m tools.experiments.us_research_report sec-companyfacts-history \
+     --sec-mirror "$MIRROR" "$CHECKPOINT_SHA256" --cik "$CIK" --cutoff "$CUTOFF" \
+     --period-end-from 2022-01-01 --period-end-through 2026-12-31 \
+     --concept us-gaap:NetCashProvidedByUsedInOperatingActivities \
+     --concept us-gaap:PaymentsToAcquirePropertyPlantAndEquipment \
+     --output "$NEW_PRIVATE_HISTORY_JSON"
+   ```
+
+これは現在保全している一つのCompanyFacts版の調査であり、過去の時点で取得できた情報の復元ではない。10-Kと10-K/Aの期間行は提出番号・開始日・終了日・原値・報告された提出日・原本の該当箇所を保持し、通常の年度長（364/365/366/371日）とその他の期間を分ける。通常の年度長でも当該年度の連結原表・訂正範囲の確認は必要。別提出の同じ期間は選ばず残し、同一科目・書式・提出番号・期間で一致する原値は全原本箇所を併記、金額や提出日の矛盾は未解決の候補として残す。提出日を受理・公開・受領時刻に変換しない。USD・正確なQNameだけを比較し、現金取得科目と他の資産取得科目、継続事業と合計、異なる収益範囲を補完・結合しない。欠測は非開示や0を意味しない。同じ提出の本文・注記で会計範囲を確かめてから複数年の普通株主CFを判断する。新規取得・R2接続・L2や選抜への追加は行わない。
+
 提出番号・期末をSubmissionsと提出索引で照合し、原文で対象クラス・会計期間を確認する。SEC本文は受領・原本保持・表紙の読み取りとも同じ64MiBを完全な非圧縮原本の上限とする。上限内でも、本文の完全性や発行体・提出番号・株式クラスの照合が必要。`accepted_at` は同じ提出番号のSEC受理時刻（UTC）で、企業の発表や初回公開の時刻ではない。 固定選抜に対応する当期・先行通期の検証済み提出番号について、正準SEC索引または同じ発行体・提出番号の正準HTML文書URLを引用するときは、その受理より前の観測時刻を認めない。この時刻下限は引用先の本文や主張の検証を意味しない。 当期の比較列がなくても、同じ選択書類・発行体・報告期末の貸借またはDEI株数に対応する検証済み提出索引があれば、その提出の受理時刻を用いる。株数の測定日やシステムの受領時刻を受理時刻に置き換えない。別の提出や企業IRの観測時刻をこの受理時刻に置き換えない。`received_at` はシステムが本文を受領した時刻で、今回の実読時刻ではない。
 
 既に作業用に取り出した本文で借入・信用枠・支払利息等を確認するときは、発行体の開示タグ（QName）と測定日を指定して原本の該当箇所だけを取り出せる。この処理では再取得せず、借入総額や満期を推論しない。

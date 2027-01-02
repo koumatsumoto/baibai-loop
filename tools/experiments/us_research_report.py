@@ -16,6 +16,7 @@ from typing import Never
 from zoneinfo import ZoneInfo
 
 from httpx2 import HTTPTransport
+from tools.experiments.sec_companyfacts_history import read_companyfacts_history
 from tools.experiments.sec_filing_fact_fragments import read_fact_fragments
 
 from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
@@ -297,6 +298,19 @@ def build_parser() -> _Parser:
     fragments.add_argument("--period-end", required=True, type=date.fromisoformat)
     fragments.add_argument("--period-start", type=date.fromisoformat)
     fragments.add_argument("--output", required=True, type=Path)
+    history = commands.add_parser(
+        "sec-companyfacts-history",
+        help="read original annual-filing USD durations from one saved edition",
+    )
+    history.add_argument("--cik", required=True)
+    history.add_argument("--concept", action="append", required=True)
+    history.add_argument("--period-end-from", required=True, type=date.fromisoformat)
+    history.add_argument("--period-end-through", required=True, type=date.fromisoformat)
+    history.add_argument(
+        "--sec-mirror", nargs=2, required=True, metavar=("ROOT", "CHECKPOINT_SHA256")
+    )
+    history.add_argument("--cutoff", required=True)
+    history.add_argument("--output", required=True, type=Path)
     captured = commands.add_parser(
         "captured-close", help="verify one current raw SIP close from a fixed local capture"
     )
@@ -458,6 +472,21 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 period_start=args.period_start,
                 period_end=args.period_end,
                 checked_at=checked_time(),
+            )
+            write_private_bytes_new(args.output, (canonical_json(found) + "\n").encode())
+        elif args.command == "sec-companyfacts-history":
+            stage = "retained SEC CompanyFacts history"
+            cutoff = read_transfer_time(args.cutoff)
+            if cutoff > checked_time() or os.path.lexists(args.output):
+                raise ValueError("use the actual cutoff and a new private output")
+            found = read_companyfacts_history(
+                Path(args.sec_mirror[0]),
+                checkpoint_sha256=args.sec_mirror[1],
+                cik=args.cik,
+                concepts=tuple(args.concept),
+                period_end_from=args.period_end_from,
+                period_end_through=args.period_end_through,
+                cutoff=cutoff,
             )
             write_private_bytes_new(args.output, (canonical_json(found) + "\n").encode())
         elif args.command == "captured-close":
