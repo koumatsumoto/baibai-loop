@@ -67,6 +67,53 @@ const synthetic = {
   },
 } satisfies StrategyView
 
+const marketJudgment = {
+  context_id: 'market-context-assessment-2029-12-31-fixture',
+  as_of: '2029-12-31',
+  known_at: '2029-12-31T10:00:00Z',
+  published_at: '2029-12-31T11:00:00Z',
+  recorded_at: '2029-12-31T12:00:00Z',
+  summary: '合成：輸出額と数量は別の観測。',
+  changes: [{ summary: '名目と数量を分ける。', source_ids: ['world'] }],
+  counter_evidence: [{ summary: '地域全体で一様に事業需要が落ちるとは限らない。', source_ids: ['world'] }],
+  uncertainties: [{ summary: '企業の受注と費用は未確認。', source_ids: ['saved'] }],
+  implications: [{ summary: '受注・回収・普通株主現金を確認する。', source_ids: ['world', 'public'] }],
+  sources: [
+    { input_id: 'world', observation_as_of: '2029-12-31', available_at: '2029-12-31T09:00:00Z', status: 'ok',
+      reference: 'baibai-serving/views/world.json#generation=' + 'c'.repeat(64) + '&sha256=' + 'd'.repeat(64) },
+    { input_id: 'public', observation_as_of: '2029-12-31', available_at: '2029-12-31T09:00:00Z', status: 'ok',
+      reference: 'https://www.boj.or.jp/statistics/synthetic.html' },
+    { input_id: 'saved', observation_as_of: null, available_at: '2029-12-31T09:00:00Z', status: 'missing', reference: null },
+  ],
+} satisfies NonNullable<StrategyView['market_assessment']>
+
+describe('same authored market judgment on the strategy map', () => {
+  it('shows the assessment date and actual research conditions without rerunning or changing the lab', () => {
+    const view = parseStrategyView({ ...synthetic, market_assessment: marketJudgment })
+    const html = render(createElement(StrategyMap, { view }))
+    expect(html.indexOf('市場判断')).toBeLessThan(html.indexOf('現行の戦略'))
+    expect(html).toContain('2029-12-31')
+    expect(html).toContain(marketJudgment.summary)
+    expect(html).toContain('次の銘柄調査で確認すること')
+    expect(html).toContain(marketJudgment.implications[0]!.summary)
+    expect(html).toContain(marketJudgment.counter_evidence[0]!.summary)
+    expect(html).toContain('世界経済の固定観測版')
+    expect(html).toContain('保存資料 · 未確認')
+    expect(html).toContain('href="https://www.boj.or.jp/statistics/synthetic.html"')
+    expect(html).not.toContain('href="baibai-serving/')
+    expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: parseStrategyView(synthetic) })))
+    expect(render(createElement(StrategyMap, { view: parseStrategyView(synthetic) }))).not.toContain('市場判断')
+  })
+  it('rejects an impossible source or assessment clock, dangling citation, or private link', () => {
+    for (const market_assessment of [
+      { ...marketJudgment, recorded_at: '2030-01-01T01:00:00Z' },
+      { ...marketJudgment, implications: [{ summary: '不明な出典', source_ids: ['unknown'] }] },
+      { ...marketJudgment, sources: [{ ...marketJudgment.sources[0]!, available_at: '2030-01-01T01:00:00Z' }, ...marketJudgment.sources.slice(1)] },
+      { ...marketJudgment, sources: [{ ...marketJudgment.sources[0]!, reference: '/private/path' }, ...marketJudgment.sources.slice(1)] },
+    ]) expect(() => parseStrategyView({ ...synthetic, market_assessment })).toThrow('Invalid strategy view')
+  })
+})
+
 const discovery = {
   source: { market: 'JP', as_of: '2030-01-01', population_count: 120, before_method: 'opportunity-discovery-v3', after_method: 'opportunity-discovery-v4', before_published_at: '2030-01-01T01:00:00Z', after_published_at: '2030-01-01T02:00:00Z' },
   counts: { reported_cash_added: 17, ordinary_added: 16, nonpublic_event_overlap: 1, prior_finance_paths_absent: 5, lane_changed: 3, changed_to_research: 2, changed_to_input_review: 1 },

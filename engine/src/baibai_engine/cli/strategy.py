@@ -6,7 +6,7 @@ import argparse
 import json
 import sqlite3
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from baibai_engine.primitives.json import encode_json, unique_json_object
@@ -71,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--market-observation", type=Path, help="fixed private MarketObservation JSON"
     )
     build.add_argument(
+        "--market-context-db", type=Path, help="fixed App copy with a reviewed market judgment"
+    )
+    build.add_argument("--market-context-asof", type=date.fromisoformat)
+    build.add_argument("--market-context-known-at", type=datetime.fromisoformat)
+    build.add_argument(
         "--reviews", type=Path, help="authored comparison-bound StrategyReviews JSON"
     )
     build.add_argument("--out", required=True, type=Path, help="new private artifact outside Git")
@@ -121,6 +126,7 @@ def _build(args: argparse.Namespace) -> None:
 
     reviews: StrategyReviews | None
     retained_market = None
+    market_assessment = None
     if args.base_artifact is not None:
         if any(
             value is not None
@@ -135,6 +141,7 @@ def _build(args: argparse.Namespace) -> None:
             raise ValueError("a base artifact cannot replace its fixed comparison inputs")
         base = decode_artifact(args.base_artifact.read_bytes())
         retained_market = base.market_observation
+        market_assessment = base.market_assessment
         fixed, result = base.source_input, base.experiment
         yen_cash = base.yen_cash_input
         discovery, observation, reviews = (
@@ -178,6 +185,25 @@ def _build(args: argparse.Namespace) -> None:
             if args.reviews is not None
             else None
         )
+    context_options = (
+        args.market_context_db,
+        args.market_context_asof,
+        args.market_context_known_at,
+    )
+    if any(value is not None for value in context_options):
+        if not all(value is not None for value in context_options):
+            raise ValueError("market context requires a fixed App copy and both cutoff inputs")
+        from baibai_engine.investment_judgment.market_assessment.query import latest_assessment
+        from baibai_engine.strategy_lab.market_assessment import strategy_market_assessment
+
+        record = latest_assessment(
+            args.market_context_db,
+            as_of=args.market_context_asof,
+            known_at=args.market_context_known_at,
+        )
+        if record is None:
+            raise ValueError("market judgment is unavailable at the selected cutoff")
+        market_assessment = strategy_market_assessment(record)
     artifact = build_strategy_artifact(
         current_strategy_map(),
         result,
@@ -189,6 +215,7 @@ def _build(args: argparse.Namespace) -> None:
         market_observation=read_market_observation_input(args.market_observation)
         if args.market_observation is not None
         else retained_market,
+        market_assessment=market_assessment,
     )
     write_private_bytes_new(args.out, artifact_bytes(artifact))
 

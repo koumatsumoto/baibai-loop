@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -49,6 +49,13 @@ def validate_input_known_at(known_at: datetime, *, now: datetime) -> None:
         raise ValueError("execution time must have a timezone")
     if known_at > now:
         raise ValueError("input_known_at is after execution time")
+
+
+def validate_generation_cutoff(
+    generation_as_of: date, evaluation_time: datetime, *, as_of: date, known_at: datetime
+) -> None:
+    if generation_as_of > as_of or evaluation_time > known_at:
+        raise ValueError("chosen generation is after the research cutoff")
 
 
 class _Contract(BaseModel):

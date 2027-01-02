@@ -4,7 +4,7 @@ import { Link, useLocation, useOutletContext } from 'react-router'
 
 import { pageReads } from '../api/page-reads'
 import { failedDate, strategyDates, type SetDisplayedDates } from '../api/system-dates'
-import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS } from '../api/opportunities'
+import { OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, publicOpportunityEvidence } from '../api/opportunities'
 import { parseStrategyView, strategyReadFailure, type StrategyExperiment, type StrategyRow, type StrategyStage } from '../api/strategy'
 import type { StrategyView, TrialReview } from '../api/types'
 import { LoadingIndicator } from '../components/LoadingIndicator'
@@ -19,7 +19,7 @@ import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
-import { formatComparisonFraction, formatEstimatedAmount, formatGroupedDecimal, formatLocalAmount } from '../lib/format'
+import { formatComparisonFraction, formatEstimatedAmount, formatGroupedDecimal, formatJstDateTime, formatLocalAmount } from '../lib/format'
 import { STRATEGY_PATH, WORLD_PATH } from '../lib/nav'
 import { STRATEGY_GROUPS, strategyReportHref } from '../lib/strategy-presentation'
 
@@ -76,6 +76,52 @@ function StageNode({ item }: { item: StrategyStage }) {
   </article>
 }
 
+function MarketAssessmentCard({ assessment }: { assessment: NonNullable<StrategyView['market_assessment']> }) {
+  const groups = [
+    ['観測した変化', assessment.changes],
+    ['反対の見方', assessment.counter_evidence],
+    ['未確認の条件', assessment.uncertainties],
+  ] as const
+  return <SectionCard title="市場判断" description={<time dateTime={assessment.as_of}>{assessment.as_of}</time>} padded
+    hint="観測をもとにしたその時点の判断です。実際の個社の需要・費用・資金調達への波及を確認してから評価します。恒久的な戦略や固定の検証結果は変更しません。">
+    <div className="grid gap-3">
+      <p className="type-body report-prose">{assessment.summary}</p>
+      {assessment.implications.length > 0 && <div className="grid gap-2 border-t pt-3">
+        <h3 className="type-heading">次の銘柄調査で確認すること</h3>
+        <ul className="grid list-disc gap-2 pl-4 type-body">{assessment.implications.map((claim, i) =>
+          <li className="report-prose" key={i}>{claim.summary}</li>)}</ul>
+      </div>}
+      <details className="border-t pt-2 type-body">
+        <CardDisclosureSummary>根拠・反証・出典</CardDisclosureSummary>
+        <div className="mt-2 grid gap-3">
+          {groups.map(([title, claims]) => claims.length > 0 && <div key={title} className="grid gap-1.5">
+            <h4 className="type-heading">{title}</h4>
+            <ul className="grid list-disc gap-1.5 pl-4">{claims.map((claim, i) =>
+              <li className="report-prose" key={i}>{claim.summary}</li>)}</ul>
+          </div>)}
+          {assessment.sources.length > 0 && <ul className="grid gap-1.5 border-t pt-2 type-meta text-muted-foreground">
+            {assessment.sources.map(source => {
+              const url = publicOpportunityEvidence(source.reference)
+              const title = source.reference?.startsWith('baibai-serving/views/world.json#')
+                ? '世界経済の固定観測版' : url ? new URL(url).hostname : '保存資料'
+              return <li key={source.input_id}>
+                {url ? <a className="text-foreground underline underline-offset-2" href={url} target="_blank" rel="noreferrer noopener">{title}</a> : title}
+                {source.observation_as_of && <> · {source.observation_as_of}</>}
+                {source.status === 'missing' ? ' · 未確認' : source.status === 'failed' ? ' · 取得失敗' : null}
+                {' · 利用可能 '}<time dateTime={source.available_at}>{formatJstDateTime(source.available_at)} JST</time>
+              </li>
+            })}
+          </ul>}
+          <p className="type-meta text-muted-foreground">
+            情報締切 <time dateTime={assessment.known_at}>{formatJstDateTime(assessment.known_at)} JST</time>
+            {' · 判断受付 '}<time dateTime={assessment.recorded_at}>{formatJstDateTime(assessment.recorded_at)} JST</time>
+          </p>
+        </div>
+      </details>
+    </div>
+  </SectionCard>
+}
+
 export function StrategyMap({ view }: { view: StrategyView }) {
   const byId = new Map(view.map.map(stage => [stage.id, stage]))
   const reviewedTopics = [
@@ -89,6 +135,7 @@ export function StrategyMap({ view }: { view: StrategyView }) {
     <Target aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary-ink" />
     <p className="type-body report-prose">{view.objective}</p>
   </div>
+  {view.market_assessment && <MarketAssessmentCard assessment={view.market_assessment} />}
   <SectionCard title="現行の戦略" padded>
     <div className="grid gap-4">
       <ol className="grid gap-3">

@@ -49,7 +49,7 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
   --market JP --generation-id "$JP_GENERATION_ID" --runs-path "$PINNED_RUNS" --subject market
 ```
 
-これはUS選抜ではなく調査の別根拠。返された `as_of` がマクロの調査対象日以前、`evaluation_time`・JP選抜の `published_at`・Machineの公開結果が研究の `known_at` 以前であることを照合し、`input_identities.economic` と `reading.series` の観測日・vintage・欠測・履歴範囲を確認する。Readingの `known_at_applied=false` / `point_in_time_guaranteed=false` に従い、過去US選抜への遡及や当時の公表値の再現には使わない。
+これはUS選抜ではなく調査の別根拠。返された `as_of` がマクロの調査対象日以前、`evaluation_time`・JP選抜の `published_at`・Machineの公開結果が研究の `known_at` 以前であることを照合し、`input_identities.economic` と `reading.series` の観測日・vintage・欠測・履歴範囲を確認する。Readingの `known_at_applied=false` / `point_in_time_guaranteed=false` に従い、過去US選抜への遡及や当時の公表値の再現には使わない。著者が査読・保存した世界経済の判断を個社調査に使うときは、[日米共通の固定締切での市場判断読取](../../.agents/skills/market-context-assessment/SKILL.md#個社調査の時点で使える判断を選ぶ)を利用する（市場判断の日は日本時間で、NYの価格日とは別）。
 
 ### 財務の期間と出典
 

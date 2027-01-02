@@ -47,7 +47,7 @@ uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" show 
 
 ## 個社調査の時点で使える判断を選ぶ
 
-日米とも `opportunity evidence` で市場・業種の観測を読めても、Appに保存した市場判断は含まれない。日本株の `selection-context` で個社詳細を開くと、利用できる判断の要点が `saved_market_context_assessment` に入る。本文を読むには、調査と同じ対象日・情報締切を `latest` に指定する。
+日米とも、`--model` なしの個社・共有観測を読む `opportunity evidence` に `--market-context-db "$APP_DB" --market-context-asof "$MARKET_ASOF_JST" --market-context-known-at "$KNOWN_AT"` をすべて付けると、同じ情報締切までにAppが受け付けた市場判断の要点を `saved_market_context_assessment` に一度だけ含められる。米国株でも市場判断の対象日は日本時間で指定し、NY立会日や価格日とは分ける。照合済みの固定Runsを使い、生成時刻から公開時刻を推定しない。該当判断がなければnull、実受付のない旧形式や不整合なら停止し、別版で補わない。指定しなければ従来の観測だけを読む。日本株の `selection-context` の個社詳細も既存の同じ要点を返す。本文だけを読むには、調査の市場判断対象日・情報締切を `latest` に指定する。
 
 ```bash
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" latest --asof "${ASOF:?}" --known-at "${AWARE_DATETIME:?}"

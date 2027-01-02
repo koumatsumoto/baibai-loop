@@ -31,6 +31,7 @@ from baibai_engine.strategy_lab.historical_price import (
     HistoricalPriceObservation,
     observe_historical_prices,
 )
+from baibai_engine.strategy_lab.market_assessment import StrategyMarketAssessment
 from baibai_engine.strategy_lab.market_observation import MarketObservation
 from baibai_engine.strategy_lab.source import StrategyInput, StrategySourceReceipt
 from baibai_engine.strategy_lab.yen_cash import YenCashComparison, YenCashInput, compare_yen_cash
@@ -95,6 +96,9 @@ class _StrategyContent(BaseModel):
     )
     reviews: StrategyReviews
     market_observation: MarketObservation | None
+    market_assessment: StrategyMarketAssessment | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     generation: HexDigest
 
     @model_validator(mode="after")
@@ -211,6 +215,11 @@ class StrategyView(_StrategyContent):
 
     @model_validator(mode="after")
     def _validate_publication_time(self) -> Self:
+        if (
+            self.market_assessment is not None
+            and self.market_assessment.recorded_at > self.published_at
+        ):
+            raise ValueError("strategy publication precedes the market judgment receipt")
         if self.market_observation is not None:
             volume = self.market_observation.existing_housing_volume
             consumption = self.market_observation.us_real_consumption
@@ -279,6 +288,7 @@ def build_strategy_artifact(
     yen_cash_input: YenCashInput | None = None,
     reviews: StrategyReviews | None = None,
     market_observation: MarketObservation | None = None,
+    market_assessment: StrategyMarketAssessment | None = None,
 ) -> StrategyArtifact:
     """Bind strategy intent, fixed inputs and comparison to one version."""
     discovery = compare_discovery_method(discovery_input) if discovery_input is not None else None
@@ -309,6 +319,8 @@ def build_strategy_artifact(
     }
     if yen_cash_input is not None:
         content["yen_cash_comparison"] = compare_yen_cash(yen_cash_input).model_dump(mode="json")
+    if market_assessment is not None:
+        content["market_assessment"] = market_assessment.model_dump(mode="json")
     return StrategyArtifact.model_validate(
         {
             **content,
