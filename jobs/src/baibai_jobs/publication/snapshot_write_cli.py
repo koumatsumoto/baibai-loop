@@ -13,6 +13,7 @@ from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.hydrate import LakeHydrateError, dehydrate_market_store
 from baibai_engine.storage.snapshots.objects import (
     LakeCredentialError,
+    LakeObjectCache,
     LakeObjectError,
     LakeObjectSource,
     open_lake,
@@ -21,7 +22,10 @@ from baibai_engine.storage.snapshots.objects import (
 from baibai_engine.storage.snapshots.reader import (
     FixedRelease,
     LakeReadError,
+    materialize_release_metadata,
+    partition_objects,
     recheck_current_release,
+    resolve_release,
 )
 from baibai_engine.storage.snapshots.retention import LakeRetentionError, apply_gc, plan_gc
 from baibai_engine.storage.sqlite.source_cache.lake_origin import LakeStoreOriginError
@@ -44,6 +48,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    mirror = commands.add_parser(
+        "mirror", help="retain and verify every object of one fixed published Lake release"
+    )
+    mirror.set_defaults(handler=_mirror)
+    mirror.add_argument("--mirror", type=Path, required=True)
+    mirror.add_argument("--release", required=True)
+    mirror.add_argument("--manifest-sha256", required=True)
+    mirror.add_argument(
+        "--bucket", help="fetch missing or damaged objects; omit for local verification"
+    )
+
     for command, mode, help_text in (
         ("hydrate", "full", "fill a fixed Market's SQLite tables (native originals stay in Lake)"),
         (
@@ -114,6 +129,53 @@ def _resolve_write_target(
     if not follows_current:
         return release, None
     return release, lambda: recheck_current_release(source, release)
+
+
+def _mirror(args: argparse.Namespace) -> int:
+    """Retain the physical closure, including originals omitted from SQLite hydration."""
+    try:
+        with open_lake_source(mirror=args.mirror, bucket=args.bucket) as source:
+            release = resolve_release(source, args.release, manifest_sha256=args.manifest_sha256)
+            cache = LakeObjectCache(root=args.mirror, source=source)
+            # Manifest validation already prohibits repeated keys and binds each to its dataset.
+            # Do not use the hydration cache: its large-object eviction is for temporary stores.
+            for name in release.dataset_names():
+                for item in partition_objects(release.dataset_manifest(name).partitions):
+                    cache.materialize(item)
+            materialize_release_metadata(cache, release)
+    except (
+        LakeCredentialError,
+        LakeObjectError,
+        LakeReadError,
+        LakePublishError,
+        OSError,
+        ValueError,
+    ) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    transfers = cache.transfers
+    print(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "kind": "lake_mirror",
+                "status": "ok",
+                "complete": True,
+                "release_id": release.release_id,
+                "manifest_sha256": release.manifest_sha256,
+                "data_as_of": release.data_as_of.isoformat(),
+                "objects": transfers.fetched_objects + transfers.reused_objects,
+                "bytes": transfers.fetched_bytes + transfers.reused_bytes,
+                "dataset_coverage": {
+                    name: release.dataset_manifest(name).coverage_status
+                    for name in release.dataset_names()
+                },
+                "transfers": transfers.as_dict(),
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
 
 
 def _hydrate(args: argparse.Namespace) -> int:
