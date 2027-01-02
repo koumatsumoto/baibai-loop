@@ -6,6 +6,7 @@ import json
 import shutil
 import tempfile
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -105,6 +106,7 @@ def publish_input(
     generations: dict[str, str],
     group: str,
     economic_readback: Path | None = None,
+    measure_phase: Callable[[str], AbstractContextManager[None]] | None = None,
 ) -> str:
     key = input_key(group)
     guarded = store if isinstance(store, GuardedInputStore) else None
@@ -119,25 +121,26 @@ def publish_input(
     with tempfile.TemporaryDirectory(prefix="baibai-source-input-") as temporary:
         directory = Path(temporary)
         path = directory / "receipts.sqlite"
-        if has_day_input(group):
-            export_day_input(economic, path, group=group)
-        else:
-            source_ids = sorted(
-                source.source_id
-                for source in acquisition_group_sources(group.removeprefix("economic-"))
-                # Neither a complete archive nor a current page needs old seed rows.
-                if not retains_all_returned_periods(source)
-                and not economic_source_policy(source).current_only
-            )
-            if group == "economic-spglobal_pmi":
-                export_pmi_input(economic, path, source_ids=source_ids)
+        with measure_phase("export") if measure_phase is not None else nullcontext():
+            if has_day_input(group):
+                export_day_input(economic, path, group=group)
             else:
-                export_economic_receipts(
-                    economic,
-                    path,
-                    source_ids=source_ids,
-                    since=datetime.min.replace(tzinfo=UTC),
+                source_ids = sorted(
+                    source.source_id
+                    for source in acquisition_group_sources(group.removeprefix("economic-"))
+                    # Neither a complete archive nor a current page needs old seed rows.
+                    if not retains_all_returned_periods(source)
+                    and not economic_source_policy(source).current_only
                 )
+                if group == "economic-spglobal_pmi":
+                    export_pmi_input(economic, path, source_ids=source_ids)
+                else:
+                    export_economic_receipts(
+                        economic,
+                        path,
+                        source_ids=source_ids,
+                        since=datetime.min.replace(tzinfo=UTC),
+                    )
         issued = datetime.now(UTC)
         report: dict[str, object] = {
             "group": group,
@@ -223,6 +226,7 @@ def publish_input(
                     prior_directory,
                     stage=old_stage,
                     generations=old_pointer["canonical_generations"],
+                    measure_phase=measure_phase,
                 )
 
             try:
@@ -262,6 +266,7 @@ def publish_input(
                 economic_readback,
                 stage=stage_id,
                 generations=old_pointer["canonical_generations"],
+                measure_phase=measure_phase,
             )
             return stage_id
         pointer_value: dict[str, object] = {
@@ -278,7 +283,12 @@ def publish_input(
             )
         if economic_readback is not None:
             _confirm_economic_input(
-                reader, group, economic_readback, stage=stage_id, generations=generations
+                reader,
+                group,
+                economic_readback,
+                stage=stage_id,
+                generations=generations,
+                measure_phase=measure_phase,
             )
             if predecessor is not None and stage_id != old_stage:
                 assert deleter is not None
@@ -303,10 +313,12 @@ def _confirm_economic_input(
     *,
     stage: str,
     generations: object,
+    measure_phase: Callable[[str], AbstractContextManager[None]] | None = None,
 ) -> None:
-    metadata = load_input(store, group, None, directory, expected_stage=stage)
-    if metadata["canonical_generations"] != generations:
-        raise LakePublishError("economic scoped input generation changed during readback")
+    with measure_phase("confirm") if measure_phase is not None else nullcontext():
+        metadata = load_input(store, group, None, directory, expected_stage=stage)
+        if metadata["canonical_generations"] != generations:
+            raise LakePublishError("economic scoped input generation changed during readback")
 
 
 def load_input(

@@ -10,10 +10,12 @@ import shutil
 import sqlite3
 import sys
 import uuid
-from collections.abc import Callable
-from contextlib import closing, suppress
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager, suppress
 from datetime import date
+from functools import partial
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Protocol
 
 from baibai_engine.data_collection.acquisition.policy import acquisition_groups
@@ -133,6 +135,49 @@ def _publish_current(
     if sha256_file(readback) != digest:
         raise LakePublishError(f"economic PUT is not confirmed: {KEY}; keep original handoffs")
     return remote
+
+
+def _log_timing(
+    phase: str,
+    started: float,
+    outcome: str,
+    *,
+    group: str | None = None,
+    measurements: dict[str, tuple[int, float]] | None = None,
+) -> None:
+    if sys.stderr is None:
+        return
+    details = f" group={group}" if group is not None else ""
+    details += f" outcome={outcome} elapsed_seconds={perf_counter() - started:.3f}"
+    if measurements is not None:
+        for name in ("export", "confirm"):
+            count, elapsed = measurements.get(name, (0, 0.0))
+            details += f" {name}_count={count} {name}_elapsed_seconds={elapsed:.3f}"
+    with suppress(OSError, ValueError):
+        print(f"economic L1 handoff: phase={phase}{details}", file=sys.stderr, flush=True)
+
+
+@contextmanager
+def _publication_phase(
+    phase: str,
+    *,
+    enabled: bool,
+    measurements: dict[str, tuple[int, float]] | None = None,
+) -> Iterator[None]:
+    if not enabled:
+        yield
+        return
+    started = perf_counter()
+    outcome = "failed"
+    try:
+        yield
+        outcome = "completed"
+    finally:
+        if measurements is None:
+            _log_timing(phase, started, outcome)
+        else:
+            count, elapsed = measurements.get(phase, (0, 0.0))
+            measurements[phase] = (count + 1, elapsed + (perf_counter() - started))
 
 
 def integrate(
@@ -292,9 +337,10 @@ def integrate(
     if log_publication:
         # Emit only this actual readback, never a previous attempt's local report.
         print(json.dumps(report, sort_keys=True), flush=True)
-    for index, outcome in enumerate(outcomes):
-        if outcome["applied"]:
-            verify_stores(work / f"receipt-{index:05d}" / "accepted.sqlite", readback)
+    with _publication_phase("verify_accepted_handoffs", enabled=log_publication):
+        for index, outcome in enumerate(outcomes):
+            if outcome["applied"]:
+                verify_stores(work / f"receipt-{index:05d}" / "accepted.sqlite", readback)
 
     def before_put() -> None:
         verify_held(store, handle)
@@ -302,25 +348,31 @@ def integrate(
         if current is None or current.etag != published.etag:
             raise LakeCASConflict("economic canonical changed before source-state publication")
 
-    before_put()
+    with _publication_phase("verify_owner_before_snapshot", enabled=log_publication):
+        before_put()
     # L2 receives these verified bytes, never an empty fallback or another latest read.
-    database.parent.mkdir(parents=True, exist_ok=True)
-    create_snapshot(readback, database)
+    with _publication_phase("l2_snapshot", enabled=log_publication):
+        database.parent.mkdir(parents=True, exist_ok=True)
+        create_snapshot(readback, database)
     guarded = GuardedInputStore(store, before_put)
     # Ordered sealing: do not pass a failed write and advance the same source watermark.
-    for outcome in outcomes:
-        if not outcome["entry"].get("invalid"):
-            seal_integrated(
-                guarded, outcome["entry"], generations=generations, recovery=outcome["recovery"]
-            )
-    report["l1_sealed"] = True
-    write_json_atomic(directory / "applied.json", report)
+    with _publication_phase("seal_handoffs", enabled=log_publication):
+        for outcome in outcomes:
+            if not outcome["entry"].get("invalid"):
+                seal_integrated(
+                    guarded, outcome["entry"], generations=generations, recovery=outcome["recovery"]
+                )
+        report["l1_sealed"] = True
+        write_json_atomic(directory / "applied.json", report)
     updated: list[str] = []
     reused: list[str] = []
     retirement_pending: dict[str, str] = {}
     # Resume all groups from the current verified readback on each run.
     groups = ["economic-" + group for group in acquisition_groups()]
     for index, name in enumerate(groups):
+        started = perf_counter() if log_publication else 0.0
+        phase_measurements: dict[str, tuple[int, float]] = {}
+        input_outcome = "failed"
         try:
             stage = publish_input(
                 guarded,
@@ -330,10 +382,16 @@ def integrate(
                 generations=generations,
                 group=name,
                 economic_readback=work / ("input-" + name.removeprefix("economic-")),
+                measure_phase=(
+                    partial(_publication_phase, enabled=True, measurements=phase_measurements)
+                    if log_publication
+                    else None
+                ),
             )
         except EconomicRetirementDeferred as error:
             accepted_stage = error.accepted_stage
             retirement_pending[name] = "verified_successor" if accepted_stage else "advance_blocked"
+            input_outcome = "retirement_" + retirement_pending[name]
             if accepted_stage is None:
                 continue
             stage = accepted_stage
@@ -343,15 +401,28 @@ def integrate(
                 raise
             # The previous PUT may have succeeded. Do not retry, infer the pointer,
             # or issue further acquisition inputs during a possible outage.
+            input_outcome = "publication_deferred"
             report["inputs_publication_deferred"] = {
                 "unconfirmed_group": name,
                 "reason": reason,
                 "not_attempted": groups[index + 1 :],
             }
             break
+        else:
+            input_outcome = "updated" if stage == f"{name}-{identity}" else "reused"
+        finally:
+            if log_publication:
+                _log_timing(
+                    "source_input",
+                    started,
+                    input_outcome,
+                    group=name,
+                    measurements=phase_measurements,
+                )
         (updated if stage == f"{name}-{identity}" else reused).append(name)
     # Even a deferred input requires the lease and economic canonical to remain current.
-    before_put()
+    with _publication_phase("verify_owner_after_inputs", enabled=log_publication):
+        before_put()
     report.update(inputs_updated=updated, inputs_reused=reused)
     if retirement_pending:
         report["inputs_retirement_pending"] = retirement_pending
