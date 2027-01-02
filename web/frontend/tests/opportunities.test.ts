@@ -1159,8 +1159,9 @@ describe('published opportunities', () => {
 
   it('uses the same market range scale after searching, including the excluded extremes', () => {
     const entries = [
-      { ...item, assessment_id: 'smaller', ticker: 'AAA', company_name: '検索対象', conclusion: 'supported' as const },
-      { ...item, assessment_id: 'larger', ticker: 'BBB' },
+      // Sector text is the report's original classification, not a macro exposure map.
+      { ...item, assessment_id: 'smaller', ticker: 'AAA', company_name: '検索対象', sector: '2833 Medicinal Chemicals & Botanical Products', conclusion: 'supported' as const },
+      { ...item, assessment_id: 'larger', ticker: 'BBB', sector: '7372 Services-Prepackaged Software' },
     ].map((entry, index) => ({
       ...entry, scenarios: [-(index + 1) * 20, (index + 1) * 20].map(percent => ({
         ...item.scenarios[0], terminal_value: String(100 + percent), profit_per_share: String(percent),
@@ -1184,6 +1185,11 @@ describe('published opportunities', () => {
     const searched = render('?q=aaa&conclusion=supported')
     expect(searched).toContain('href="/opportunities/us?q=aaa&amp;conclusion=supported&amp;assessment=smaller"')
     expect(line(searched)).toEqual([['25', '75']])
+    const industry = render('?q=MEDICINAL&conclusion=supported')
+    expect(line(industry)).toEqual([['25', '75']])
+    expect(industry).toContain('href="/opportunities/us?q=MEDICINAL&amp;conclusion=supported&amp;assessment=smaller"')
+    expect(industry).not.toContain('id="candidate-larger"')
+    expect(render('?ticker=2833')).not.toContain('id="candidate-smaller"')
     expect(render('?conclusion=unknown')).toContain('id="candidate-larger"')
   })
 
