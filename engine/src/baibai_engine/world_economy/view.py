@@ -1,0 +1,202 @@
+"""The independently versioned, authenticated world observation read model."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from datetime import date
+from hashlib import sha256
+from typing import Literal, Self
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
+
+from baibai_engine.machine_analysis.observations.world_economy.contracts import (
+    Digest,
+    WorldArea,
+    WorldCapitalFlow,
+    WorldObservation,
+    WorldPolicyEvent,
+    WorldReceipt,
+    previous_quarter,
+    quarter_start,
+)
+from baibai_engine.machine_analysis.observations.world_economy.profile import (
+    PILOT_AREAS,
+    WORLD_AREAS,
+)
+from baibai_engine.primitives.json import canonical_json, unique_json_object
+from baibai_engine.strategy_lab.market_observation import MarketObservation
+
+
+def default_quarter(rows: tuple[WorldObservation, ...], *, as_of: date) -> date:
+    """Latest quarter with a meaningful pilot comparison, not a country rank."""
+    coverage: dict[date, set[str]] = defaultdict(set)
+    for row in rows:
+        if row.metric == "real_gdp_qoq" and row.status == "observed" and row.period_end <= as_of:
+            coverage[row.period_start].add(row.area_id)
+    ready = [period for period, areas in coverage.items() if len(areas & PILOT_AREAS) >= 4]
+    if ready:
+        return max(ready)
+    # An incomplete pilot remains visible and honestly incomplete, rather than
+    # silently substituting another metric or a later unobserved quarter.
+    return max(coverage, default=previous_quarter(quarter_start(as_of)))
+
+
+class WorldContent(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        allow_inf_nan=False,
+        json_schema_serialization_defaults_required=True,
+    )
+
+    schema_version: Literal[1] = 1
+    common_quarter: date
+    capital_common_quarter: date | None
+    areas: tuple[WorldArea, ...]
+    macro: tuple[WorldObservation, ...]
+    capital: tuple[WorldCapitalFlow, ...]
+    policies: tuple[WorldPolicyEvent, ...]
+    market_observation: MarketObservation | None
+
+    def content_sha256(self) -> str:
+        # The full economic DB checksum is exact lineage, but unrelated source
+        # updates in that DB must not create a new world content generation.
+        content = self.model_dump(
+            mode="json",
+            exclude={"generation", "as_of", "known_at", "published_at"},
+        )
+        # A new receipt of identical bytes is a freshness confirmation, not
+        # new economic content. Keep the actual clock in the transmitted view.
+        for group in ("macro", "capital", "policies"):
+            for row in content[group]:
+                if row["receipt"] is not None:
+                    row["receipt"].pop("received_at")
+        if self.market_observation is not None:
+            content["market_observation"] = self.market_observation.model_dump(
+                mode="json", exclude={"economic_sha256", "as_of"}
+            )
+        return sha256(canonical_json(content).encode()).hexdigest()
+
+    def receipts(self) -> tuple[WorldReceipt, ...]:
+        return (
+            *(row.receipt for row in self.macro if row.receipt is not None),
+            *(row.receipt for row in self.capital),
+            *(row.receipt for row in self.policies),
+        )
+
+    @model_validator(mode="after")
+    def scope(self) -> Self:
+        if self.areas != WORLD_AREAS or self.common_quarter != quarter_start(self.common_quarter):
+            raise ValueError("world view requires the defined economic areas and calendar quarter")
+        allowed = {area.area_id for area in self.areas}
+        for rows, key in (
+            (self.macro, tuple((r.area_id, r.metric, r.period_start) for r in self.macro)),
+            (self.capital, tuple((r.area_id, r.category, r.period_start) for r in self.capital)),
+            (self.policies, tuple((r.event_id,) for r in self.policies)),
+        ):
+            if len(key) != len(set(key)) or any(row.area_id not in allowed for row in rows):
+                raise ValueError(
+                    "world observation scope contains duplicate or unknown coordinates"
+                )
+        return self
+
+
+class WorldView(WorldContent):
+    generation: Digest
+    as_of: date
+    known_at: AwareDatetime
+    published_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def identity_and_cutoff(self) -> Self:
+        if self.generation != self.content_sha256():
+            raise ValueError("world generation differs from exact scoped observations")
+        if self.known_at > self.published_at or any(
+            receipt.received_at > self.known_at for receipt in self.receipts()
+        ):
+            raise ValueError("world publication precedes a retained observation receipt")
+        if (
+            any(row.period_end > self.as_of for row in self.macro)
+            or any(row.period_end > self.as_of for row in self.capital)
+            or any(event.published_on > self.as_of for event in self.policies)
+        ):
+            raise ValueError("world view includes an observation after its period cutoff")
+        if self.common_quarter != default_quarter(self.macro, as_of=self.as_of):
+            raise ValueError("world comparison does not match the current common quarter")
+        if self.capital_common_quarter != capital_quarter(self.capital):
+            raise ValueError("world capital comparison does not match its common quarter")
+        market = self.market_observation
+        if market is not None:
+            extra_clocks = []
+            if market.existing_housing_volume is not None:
+                extra_clocks.append(market.existing_housing_volume.received_at)
+            if market.us_real_consumption is not None:
+                extra_clocks.append(market.us_real_consumption.collection_checked_at)
+            if market.us_bank_delinquency is not None:
+                extra_clocks.extend(
+                    item.collection_checked_at
+                    for item in market.us_bank_delinquency.series
+                    if item.collection_checked_at is not None
+                )
+            if (
+                market.as_of != self.as_of
+                or any(point.received_at > self.known_at for point in market.all_points())
+                or any(clock > self.known_at for clock in extra_clocks)
+            ):
+                raise ValueError("JP/US observations differ from the world receipt cutoff")
+        return self
+
+
+def world_view_bytes(view: WorldView) -> bytes:
+    return canonical_json(view.model_dump(mode="json")).encode()
+
+
+def decode_world_view(payload: bytes) -> WorldView:
+    return WorldView.model_validate(json.loads(payload, object_pairs_hook=unique_json_object))
+
+
+CAPITAL_PRIORITY_AREAS = frozenset(("JP", "US", "CN", "IN", "ID", "EA"))
+_CAPITAL_CATEGORIES = frozenset(("direct", "portfolio", "other"))
+
+
+def _complete_capital_areas(rows: tuple[WorldCapitalFlow, ...], *, quarter: date) -> set[str]:
+    categories: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        if row.period_start == quarter and row.net_inflow is not None:
+            categories[row.area_id].add(row.category)
+    return {area for area, present in categories.items() if present == _CAPITAL_CATEGORIES}
+
+
+def capital_quarter(rows: tuple[WorldCapitalFlow, ...]) -> date | None:
+    """Choose the capital panel's own shared period; never fill it with proxy data."""
+    quarters = {row.period_start for row in rows if row.net_inflow is not None}
+    ready = [
+        quarter
+        for quarter in quarters
+        if len(_complete_capital_areas(rows, quarter=quarter) & CAPITAL_PRIORITY_AREAS) >= 4
+    ]
+    return max(ready) if ready else max(quarters, default=None)
+
+
+def require_world_publication_ready(view: WorldView) -> None:
+    """An incomplete pilot can be inspected privately, not advertised as live."""
+    for metric in ("real_gdp_qoq", "headline_cpi_yoy", "policy_rate"):
+        areas = {
+            row.area_id
+            for row in view.macro
+            if row.metric == metric
+            and row.status == "observed"
+            and (metric != "real_gdp_qoq" or row.period_start == view.common_quarter)
+            and row.period_end >= view.common_quarter
+        }
+        if len(areas & PILOT_AREAS) < 4:
+            raise ValueError(f"world pilot has insufficient actual {metric} observations")
+    quarter = view.capital_common_quarter
+    if (
+        quarter is None
+        or len(_complete_capital_areas(view.capital, quarter=quarter) & CAPITAL_PRIORITY_AREAS) < 4
+    ):
+        raise ValueError("world pilot has insufficient comparable capital transactions")
+    if len(view.policies) < 3 or len({event.area_id for event in view.policies}) < 2:
+        raise ValueError("world pilot has insufficient reported policy events")
