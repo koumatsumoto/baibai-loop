@@ -262,13 +262,18 @@ def test_supplemental_issuer_facts_are_original_amounts_without_growth_projectio
     assert "FCF" not in report
     if other_tags:
         assert "3,610,000" not in report
-        # Common-stock issuance is now independently supported, not an alias
-        # for long-term debt issuance. Unsupported counterpart tags stay absent.
-        separate_tag = (
-            "ProceedsFromIssuanceOfCommonStock"
-            if tag == "ProceedsFromIssuanceOfLongTermDebt"
-            else None
-        )
+        # These separately supported originals are not aliases for the target.
+        # Unsupported counterpart tags stay absent.
+        separate_tag, separate = {
+            "ProceedsFromIssuanceOfLongTermDebt": (
+                "ProceedsFromIssuanceOfCommonStock",
+                "common_stock_issuance_cash_received",
+            ),
+            "PaymentsToAcquireInvestments": (
+                "PaymentsToAcquireBusinessesNetOfCashAcquired",
+                "business_acquisition_cash_paid_net_of_cash_acquired",
+            ),
+        }.get(tag, (None, None))
 
         def assert_other_originals(output):
             for other in other_tags:
@@ -276,7 +281,6 @@ def test_supplemental_issuer_facts_are_original_amounts_without_growth_projectio
                     assert f"`us-gaap:{other}`" not in output
             assert output.count("9,999,999") == (1 if separate_tag else 0)
             if separate_tag:
-                separate = "common_stock_issuance_cash_received"
                 assert (
                     f"{separate} (annual, current) {subject['period_start']}〜{subject['period_end']}: "
                     f"USD 9,999,999; `us-gaap:{separate_tag}`; "
