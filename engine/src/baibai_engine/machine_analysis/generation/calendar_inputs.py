@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from pydantic import JsonValue
@@ -69,6 +70,6 @@ def retain_calendar_input(
 
 
 def read_calendar_input(
-    store: ObjectStore, descriptor: dict[str, JsonValue], *, days: Sequence[date]
+    store: ObjectStore | Path, descriptor: dict[str, JsonValue], *, days: Sequence[date]
 ) -> dict[str, Any]:
     return read_full_day_input(store, descriptor, days=days, contract=_CONTRACT)

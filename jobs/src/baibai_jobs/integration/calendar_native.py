@@ -237,7 +237,7 @@ def saved_interval(saved: InputSnapshot) -> tuple[date, date]:
 
 
 def read_verified_saved_calendar(
-    store: ObjectStore,
+    store: ObjectStore | Path,
     saved: InputSnapshot,
     *,
     days: Sequence[date],

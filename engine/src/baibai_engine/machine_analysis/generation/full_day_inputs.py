@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, JsonValue, model_validator
 
+from baibai_engine.data_collection.providers.jquants.native_objects import read_local_fixed_bytes
 from baibai_engine.machine_analysis.generation.contracts import Digest
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import (
@@ -114,23 +115,29 @@ def _key(kind: str, digest: str, contract: FullDayInputContract) -> str:
     return contract.prefix + kind + "/" + digest + ".json"
 
 
-def _read(store: ObjectStore, key: str, digest: str, *, after_put: bool = False) -> dict[str, Any]:
-    cache = _active(store)
-    payload = cache.bodies.get(key) if cache is not None and not after_put else None
-    if payload is None:
-        if isinstance(store, ObjectMetadataReader):
-            response = store.get_bytes_with_metadata(key)
-            if response is None:
-                raise LakePublishError("fixed full-day input object is unavailable")
-            payload = response[0]
-        else:
-            if store.head(key) is None:
-                raise LakePublishError("fixed full-day input object is unavailable")
-            payload = store.get_bytes(key)
-        if hashlib.sha256(payload).hexdigest() != digest:
-            raise LakePublishError("fixed full-day input object failed integrity")
-        if cache is not None:
-            cache.remember(key, payload)
+def _read(
+    store: ObjectStore | Path, key: str, digest: str, *, after_put: bool = False
+) -> dict[str, Any]:
+    payload: bytes | None
+    if isinstance(store, Path):
+        payload = read_local_fixed_bytes(store, key, digest)
+    else:
+        cache = _active(store)
+        payload = cache.bodies.get(key) if cache is not None and not after_put else None
+        if payload is None:
+            if isinstance(store, ObjectMetadataReader):
+                response = store.get_bytes_with_metadata(key)
+                if response is None:
+                    raise LakePublishError("fixed full-day input object is unavailable")
+                payload = response[0]
+            else:
+                if store.head(key) is None:
+                    raise LakePublishError("fixed full-day input object is unavailable")
+                payload = store.get_bytes(key)
+            if hashlib.sha256(payload).hexdigest() != digest:
+                raise LakePublishError("fixed full-day input object failed integrity")
+            if cache is not None:
+                cache.remember(key, payload)
     value = json.loads(payload)
     if not isinstance(value, dict):
         raise ValueError("fixed full-day input object must be an object")
@@ -318,7 +325,7 @@ def _bounded_input(
 
 
 def read_full_day_input(
-    store: ObjectStore,
+    store: ObjectStore | Path,
     descriptor: dict[str, JsonValue],
     *,
     days: Sequence[date] | None,

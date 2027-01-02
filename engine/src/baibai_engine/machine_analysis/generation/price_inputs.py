@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 from pydantic import JsonValue
@@ -184,7 +185,7 @@ def rehydrate_price_input(
 
 
 def read_price_input(
-    store: ObjectStore, descriptor: dict[str, JsonValue], *, days: Sequence[date]
+    store: ObjectStore | Path, descriptor: dict[str, JsonValue], *, days: Sequence[date]
 ) -> dict[str, Any]:
     """Read the raw selection independently of the code that projected it."""
     _require_price_format(descriptor.get("format"))
