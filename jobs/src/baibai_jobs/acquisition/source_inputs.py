@@ -98,26 +98,30 @@ def input_key(group: str) -> str:
 
 
 def publish_input(
-    store: ObjectStore,
+    store: GuardedInputStore,
     *,
     economic: Path,
     identity: str,
     asof: date,
     generations: dict[str, str],
     group: str,
-    economic_readback: Path | None = None,
+    economic_readback: Path,
     measure_phase: Callable[[str], AbstractContextManager[None]] | None = None,
 ) -> str:
     key = input_key(group)
-    guarded = store if isinstance(store, GuardedInputStore) else None
-    reader = guarded.store if guarded is not None else store
-    deleter = (
-        reader
-        if economic_readback is not None and isinstance(reader, ImmutableObjectDeleter)
-        else None
-    )
-    if economic_readback is not None and (guarded is None or deleter is None):
-        raise ValueError("economic input retirement requires the economic publication owner")
+    if not isinstance(cast(object, store), GuardedInputStore) or not isinstance(
+        cast(object, economic_readback), Path
+    ):
+        raise ValueError("economic input publication requires the economic publication owner")
+    reader = store.store
+    if not isinstance(reader, ImmutableObjectDeleter):
+        raise ValueError("economic input publication owner requires immutable retirement")
+    if (
+        set(generations) != {"economic_etag"}
+        or not isinstance(generations.get("economic_etag"), str)
+        or not generations["economic_etag"]
+    ):
+        raise ValueError("invalid economic input generation")
     with tempfile.TemporaryDirectory(prefix="baibai-source-input-") as temporary:
         directory = Path(temporary)
         path = directory / "receipts.sqlite"
@@ -171,37 +175,32 @@ def publish_input(
                         result = candidate.get("result") if isinstance(candidate, dict) else None
                         if isinstance(result, dict) and result.get("group") == group:
                             reusable = candidate
+                            old_generations = old_pointer.get("canonical_generations")
+                            predecessor = verified_predecessor(
+                                group, old_stage, old_handoff, generations=old_generations
+                            )
                             unchanged: dict[str, object] = {
                                 "stage_id": old_stage,
-                                "canonical_generations": generations,
+                                "canonical_generations": old_generations,
                             }
-                            comparable_report: dict[str, object] | None = report
-                            if economic_readback is not None:
-                                old_generations = old_pointer.get("canonical_generations")
-                                predecessor = verified_predecessor(
-                                    group, old_stage, old_handoff, generations=old_generations
-                                )
-                                unchanged["canonical_generations"] = old_generations
-                                if "retired" in old_pointer:
-                                    unchanged["retired"] = old_pointer["retired"]
-                                # Only the issued date and canonical ETag may differ;
-                                # save_handoff still compares this group's exact body and wire.
-                                issued_day = result.get("asof")
-                                comparable_report = (
-                                    {
-                                        **report,
-                                        "asof": issued_day,
-                                        "canonical_generations": old_generations,
-                                    }
-                                    if predecessor is not None
-                                    and isinstance(issued_day, str)
-                                    and date.fromisoformat(issued_day).isoformat() == issued_day
-                                    else None
-                                )
+                            if "retired" in old_pointer:
+                                unchanged["retired"] = old_pointer["retired"]
+                            # Only the issued date and canonical ETag may differ;
+                            # save_handoff still compares this group's exact body and wire.
+                            issued_day = result.get("asof")
+                            comparable_report = (
+                                {
+                                    **report,
+                                    "asof": issued_day,
+                                    "canonical_generations": old_generations,
+                                }
+                                if predecessor is not None
+                                and isinstance(issued_day, str)
+                                and date.fromisoformat(issued_day).isoformat() == issued_day
+                                else None
+                            )
                             if (
                                 comparable_report is not None
-                                and set(generations) == {"economic_etag"}
-                                and generations["economic_etag"]
                                 and old_pointer == unchanged
                                 and isinstance(result.get("created_at"), str)
                                 and result
@@ -213,8 +212,6 @@ def publish_input(
                 # Unusable old metadata must not prevent publishing a fresh input.
                 pass
         if prior is not None and "retired" in old_pointer:
-            if economic_readback is None or guarded is None or deleter is None:
-                raise LakePublishError("economic input cleanup requires its publication owner")
             prior_directory = economic_readback.with_suffix(".prior")
 
             def confirm_current() -> None:
@@ -230,22 +227,22 @@ def publish_input(
                 )
 
             try:
-                pending = outstanding_retirement(deleter, group, old_pointer)
+                pending = outstanding_retirement(reader, group, old_pointer)
             except EconomicRetirementDeferred:
                 # A temporarily unavailable detached manifest is not proof that
                 # the previous CAS and its exact selected input were accepted.
                 confirm_current()
-                verify_retirement_selection(deleter, key, prior, guarded.before_put)
+                verify_retirement_selection(reader, key, prior, store.before_put)
                 raise
             if pending is not None:
                 confirm_current()
                 if not retire_confirmed_predecessor(
-                    deleter,
+                    reader,
                     group,
                     key,
                     prior,
                     pending,
-                    before_delete=guarded.before_put,
+                    before_delete=store.before_put,
                 ):
                     raise EconomicRetirementDeferred(accepted_stage=None)
         stage_id = save_handoff(
@@ -257,7 +254,7 @@ def publish_input(
             current_input_stage=current_stage,
             input_group=group,
         )
-        if economic_readback is not None and stage_id == current_stage:
+        if stage_id == current_stage:
             # save_handoff confirmed the same wire and body. Read back the
             # existing selection as issued; never claim a newer canonical ETag.
             _confirm_economic_input(
@@ -281,28 +278,25 @@ def publish_input(
             published = put_private(
                 store, key, pointer, previous_etag=prior.etag if prior else None
             )
-        if economic_readback is not None:
-            _confirm_economic_input(
+        _confirm_economic_input(
+            reader,
+            group,
+            economic_readback,
+            stage=stage_id,
+            generations=generations,
+            measure_phase=measure_phase,
+        )
+        if predecessor is not None and stage_id != old_stage:
+            assert published is not None
+            if not retire_confirmed_predecessor(
                 reader,
                 group,
-                economic_readback,
-                stage=stage_id,
-                generations=generations,
-                measure_phase=measure_phase,
-            )
-            if predecessor is not None and stage_id != old_stage:
-                assert deleter is not None
-                assert guarded is not None
-                assert published is not None
-                if not retire_confirmed_predecessor(
-                    deleter,
-                    group,
-                    key,
-                    published,
-                    predecessor,
-                    before_delete=guarded.before_put,
-                ):
-                    raise EconomicRetirementDeferred(accepted_stage=stage_id)
+                key,
+                published,
+                predecessor,
+                before_delete=store.before_put,
+            ):
+                raise EconomicRetirementDeferred(accepted_stage=stage_id)
         return stage_id
 
 

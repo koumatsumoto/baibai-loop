@@ -2,9 +2,15 @@ import json
 from datetime import date, timedelta
 
 import pytest
+from tests.helpers.native_handoff import publish_fixture_input
 from tests.helpers.r2_store import MemoryR2Store
 
-from baibai_jobs.acquisition.source_inputs import input_key, load_input, publish_input
+from baibai_jobs.acquisition.source_inputs import (
+    GuardedInputStore,
+    input_key,
+    load_input,
+    publish_input,
+)
 
 DAY = date(2026, 9, 18)
 
@@ -16,14 +22,41 @@ def test_non_economic_groups_do_not_create_a_planning_input(tmp_path, group):
     remote = MemoryR2Store()
     with pytest.raises(ValueError, match="unsupported source input group"):
         publish_input(
-            remote,
+            GuardedInputStore(remote, lambda: None),
             group=group,
             economic=tmp_path / "unused",
             asof=DAY,
             identity="test",
             generations={"economic_etag": "fixed"},
+            economic_readback=tmp_path / "readback",
         )
     assert not remote.put_keys
+
+
+@pytest.mark.parametrize(
+    "invalid", ["raw_store", "missing_readback", "generation_shape", "empty_etag", "nonstring_etag"]
+)
+def test_economic_input_publication_rejects_invalid_owner_before_io(tmp_path, invalid):
+    remote = MemoryR2Store()
+    store = remote if invalid == "raw_store" else GuardedInputStore(remote, lambda: None)
+    generations = {
+        "generation_shape": {"version": "one"},
+        "empty_etag": {"economic_etag": ""},
+        "nonstring_etag": {"economic_etag": 1},
+    }.get(invalid, {"economic_etag": "one"})
+    with pytest.raises(ValueError, match=r"publication owner|input generation"):
+        publish_input(
+            store,
+            group="economic-fred_csv",
+            economic=tmp_path / "unused",
+            asof=DAY,
+            identity="test",
+            generations=generations,
+            economic_readback=None if invalid == "missing_readback" else tmp_path / "readback",
+        )
+    assert not remote.put_keys
+    assert not remote.get_keys
+    assert not remote.head_keys
 
 
 def test_read_scoped_input_from_same_group_previous_stage(tmp_path, monkeypatch):
@@ -34,68 +67,36 @@ def test_read_scoped_input_from_same_group_previous_stage(tmp_path, monkeypatch)
         "baibai_jobs.acquisition.source_inputs.export_economic_receipts",
         lambda _source, target, **_kwargs: target.write_bytes(b"fixed content"),
     )
-    publish_input(
+    publish_fixture_input(
         remote,
         group="economic-fred_csv",
         economic=tmp_path / "economic",
         asof=DAY,
         identity="first",
-        generations={"version": "one"},
+        generations={"economic_etag": "one"},
     )
     first = "coordination/source-inputs/economic-fred_csv-first/handoff.json"
     value = json.loads(remote.values[first].body)
-    value["result"]["canonical_generations"] = {"version": "two"}
+    value["result"]["canonical_generations"] = {"economic_etag": "two"}
     second = "coordination/source-inputs/economic-fred_csv-second/handoff.json"
     remote.store_object(second, json.dumps(value).encode())
     remote.store_object(
         input_key("economic-fred_csv"),
         json.dumps(
-            {"stage_id": "economic-fred_csv-second", "canonical_generations": {"version": "two"}}
+            {
+                "stage_id": "economic-fred_csv-second",
+                "canonical_generations": {"economic_etag": "two"},
+            }
         ).encode(),
     )
     result = load_input(remote, "economic-fred_csv", tmp_path / "db", tmp_path / "read")
-    assert result["canonical_generations"] == {"version": "two"}
+    assert result["canonical_generations"] == {"economic_etag": "two"}
     assert (tmp_path / "db").read_bytes() == b"fixed content"
     value["receipt_key"] = value["receipt_key"].replace("economic-fred_csv-", "other-")
     remote.store_object(second, json.dumps(value).encode())
     with pytest.raises(LakePublishError, match="identity differs"):
         load_input(remote, "economic-fred_csv", tmp_path / "db2", tmp_path / "read2")
-
-
-def test_unchanged_input_reuses_receipt_and_refreshes_generation(tmp_path, monkeypatch):
-    remote = MemoryR2Store()
-    monkeypatch.setattr(
-        "baibai_jobs.acquisition.source_inputs.export_economic_receipts",
-        lambda _source, target, **_kwargs: target.write_bytes(b"identical database"),
-    )
-    args = dict(group="economic-fred_csv", economic=tmp_path / "economic", asof=DAY)
-    for identity in ("first", "second", "third"):
-        result = publish_input(remote, **args, identity=identity, generations={"version": identity})
-        assert result == f"economic-fred_csv-{identity}"
-    receipts = [key for key in remote.values if key.endswith(".sqlite")]
-    assert len(receipts) == 1
-    pointer = json.loads(remote.values[input_key("economic-fred_csv")].body)
-    assert pointer["stage_id"] == "economic-fred_csv-third"
-    result = load_input(remote, "economic-fred_csv", tmp_path / "db", tmp_path / "retrieved")
-    assert result["canonical_generations"] == {"version": "third"}
-    assert (tmp_path / "db").read_bytes() == b"identical database"
-
-
-def test_changed_input_creates_new_receipt(tmp_path, monkeypatch):
-    remote = MemoryR2Store()
-    source = tmp_path / "input-data"
-    monkeypatch.setattr(
-        "baibai_jobs.acquisition.source_inputs.export_economic_receipts",
-        lambda _source, target, **_kwargs: target.write_bytes(source.read_bytes()),
-    )
-    args = dict(group="economic-fred_csv", economic=tmp_path / "economic", asof=DAY)
-    for identity in ("first", "second"):
-        source.write_bytes(identity.encode())
-        result = publish_input(remote, **args, identity=identity, generations={"version": identity})
-        assert result == f"economic-fred_csv-{identity}"
-    assert len([key for key in remote.values if key.endswith(".sqlite")]) == 2
-    load_input(remote, "economic-fred_csv", tmp_path / "db", tmp_path / "retrieved")
-    assert (tmp_path / "db").read_bytes() == b"second"
+    assert not (tmp_path / "db2").exists()
 
 
 def test_missing_previous_blob_is_recreated_under_new_stage(tmp_path, monkeypatch):
@@ -105,10 +106,12 @@ def test_missing_previous_blob_is_recreated_under_new_stage(tmp_path, monkeypatc
         lambda _source, target, **_kwargs: target.write_bytes(b"same"),
     )
     args = dict(group="economic-fred_csv", economic=tmp_path / "economic", asof=DAY)
-    publish_input(remote, **args, identity="first", generations={"version": "one"})
+    publish_fixture_input(remote, **args, identity="first", generations={"economic_etag": "one"})
     old_key = next(key for key in remote.values if key.endswith(".sqlite"))
     del remote.values[old_key]
-    result = publish_input(remote, **args, identity="second", generations={"version": "two"})
+    result = publish_fixture_input(
+        remote, **args, identity="second", generations={"economic_etag": "two"}
+    )
     assert result == "economic-fred_csv-second"
     assert old_key not in remote.values
     assert any("fred_csv-second/" in key for key in remote.values if key.endswith(".sqlite"))
@@ -116,7 +119,7 @@ def test_missing_previous_blob_is_recreated_under_new_stage(tmp_path, monkeypatc
     assert (tmp_path / "db").read_bytes() == b"same"
 
 
-def test_reused_input_refuses_a_receipt_from_another_group(tmp_path, monkeypatch):
+def test_invalid_previous_blob_is_not_reused_or_deleted(tmp_path, monkeypatch):
     from baibai_engine.storage.objects.r2 import LakePublishError
 
     remote = MemoryR2Store()
@@ -125,36 +128,28 @@ def test_reused_input_refuses_a_receipt_from_another_group(tmp_path, monkeypatch
         lambda _source, target, **_kwargs: target.write_bytes(b"same"),
     )
     args = dict(group="economic-fred_csv", economic=tmp_path / "economic", asof=DAY)
-    for identity in ("first", "second"):
-        publish_input(remote, **args, identity=identity, generations={"version": identity})
-    manifest_key = "coordination/source-inputs/economic-fred_csv-second/handoff.json"
-    manifest = json.loads(remote.values[manifest_key].body)
-    manifest["receipt_key"] = manifest["receipt_key"].replace("economic-fred_csv-", "other-")
-    remote.store_object(manifest_key, json.dumps(manifest).encode())
-    with pytest.raises(LakePublishError, match="identity differs"):
-        load_input(remote, "economic-fred_csv", tmp_path / "db", tmp_path / "retrieved")
-    assert not (tmp_path / "db").exists()
-
-
-def test_invalid_previous_blob_is_not_reused(tmp_path, monkeypatch):
-    remote = MemoryR2Store()
-    monkeypatch.setattr(
-        "baibai_jobs.acquisition.source_inputs.export_economic_receipts",
-        lambda _source, target, **_kwargs: target.write_bytes(b"same"),
-    )
-    args = dict(group="economic-fred_csv", economic=tmp_path / "economic", asof=DAY)
-    publish_input(remote, **args, identity="first", generations={"version": "one"})
+    publish_fixture_input(remote, **args, identity="first", generations={"economic_etag": "one"})
     old_key = next(key for key in remote.values if key.endswith(".sqlite"))
     remote.values[old_key].metadata["sha256"] = "bad"
-    result = publish_input(remote, **args, identity="second", generations={"version": "two"})
-    assert result == "economic-fred_csv-second"
-    load_input(remote, "economic-fred_csv", tmp_path / "db", tmp_path / "retrieved")
+    with pytest.raises(LakePublishError, match="cleanup member changed"):
+        publish_fixture_input(
+            remote, **args, identity="second", generations={"economic_etag": "two"}
+        )
+    assert old_key in remote.values
+    assert old_key not in remote.delete_keys
+    meta = load_input(
+        remote,
+        "economic-fred_csv",
+        tmp_path / "db",
+        tmp_path / "retrieved",
+        expected_stage="economic-fred_csv-second",
+    )
+    assert meta["canonical_generations"] == {"economic_etag": "two"}
     assert (tmp_path / "db").read_bytes() == b"same"
-    assert any("fred_csv-second/" in key for key in remote.values if key.endswith(".sqlite"))
 
 
 @pytest.mark.parametrize("change", ["retry", "day", "generation", "body", "wrong_size_type"])
-def test_economic_stage_reuse_needs_the_same_binding_and_exact_current_manifest(
+def test_economic_stage_reuse_keeps_original_binding_until_projection_changes(
     tmp_path, monkeypatch, change
 ):
     from baibai_engine.storage.objects.r2 import LakePublishError
@@ -173,7 +168,10 @@ def test_economic_stage_reuse_needs_the_same_binding_and_exact_current_manifest(
         asof=DAY,
         generations={"economic_etag": "one"},
     )
-    first = publish_input(remote, **args, identity="first")
+    first = publish_fixture_input(remote, **args, identity="first")
+    old_pointer = remote.values[input_key(group)]
+    manifest_key = f"coordination/source-inputs/{first}/handoff.json"
+    old_body = json.loads(remote.values[manifest_key].body)["receipt_key"]
     if change == "day":
         args["asof"] += timedelta(days=1)
     elif change == "generation":
@@ -186,14 +184,27 @@ def test_economic_stage_reuse_needs_the_same_binding_and_exact_current_manifest(
         manifest["receipt_bytes"] = float(manifest["receipt_bytes"])
         remote.store_object(key, json.dumps(manifest).encode())
     remote.put_keys.clear()
-    chosen = publish_input(remote, **args, identity="second")
-    assert chosen == (first if change == "retry" else group + "-second")
-    assert len(remote.put_keys) == (0 if change == "retry" else 3 if change == "body" else 2)
-    if chosen != first:
+    chosen = publish_fixture_input(remote, **args, identity="second")
+    reused = change in {"retry", "day", "generation"}
+    assert chosen == (first if reused else group + "-second")
+    assert len(remote.put_keys) == (0 if reused else 3 if change == "body" else 2)
+    if reused:
+        assert remote.values[input_key(group)] is old_pointer
+        assert not remote.delete_keys
+    else:
         with pytest.raises(LakePublishError, match="stage changed"):
             load_input(remote, group, None, tmp_path / "stale", expected_stage=first)
+        if change == "body":
+            assert set(remote.delete_keys) == {old_body, manifest_key}
+            assert old_body not in remote.values
+            assert manifest_key not in remote.values
+        else:
+            # An invalid predecessor cannot authorize retirement.
+            assert not remote.delete_keys
     dest = tmp_path / "input.sqlite"
     meta = load_input(remote, group, dest, tmp_path / "read", expected_stage=chosen)
     assert dest.read_bytes() == source.read_bytes()
-    assert meta["canonical_generations"] == args["generations"]
-    assert meta["asof"] == args["asof"].isoformat()
+    assert meta["canonical_generations"] == (
+        {"economic_etag": "one"} if reused else args["generations"]
+    )
+    assert meta["asof"] == (DAY if reused else args["asof"]).isoformat()

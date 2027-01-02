@@ -12,6 +12,7 @@ import pytest
 from tests.helpers.native_handoff import (
     accept_and_merge,
     prepare_acquisition_input,
+    publish_fixture_input,
     receipt_state,
     recovery_plans,
 )
@@ -292,7 +293,7 @@ def test_daily_boj_plan_excludes_retained_on_demand_research_sources(tmp_path):
     before = canonical.read_bytes()
     original = receipt_state(canonical)
     remote = MemoryR2Store()
-    inputs.publish_input(
+    publish_fixture_input(
         remote,
         economic=canonical,
         identity="fixed",

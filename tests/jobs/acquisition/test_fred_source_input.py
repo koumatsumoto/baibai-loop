@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from tests.helpers.native_handoff import publish_fixture_input
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.policy as policy
@@ -27,7 +28,7 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import (
     export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
-from baibai_jobs.acquisition.economic_staging import load_handoff
+from baibai_jobs.acquisition.economic_staging import load_handoff, save_handoff
 from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 SOURCE = SourceDefinition(
@@ -103,18 +104,18 @@ def harness(monkeypatch):
         root.mkdir()
         control.clock = WHEN + timedelta(hours=hour)
         control.payload = payload
-        remote = MemoryR2Store()
-        with monkeypatch.context() as scoped:
-            if mode == "full":
-                # Old generation-bound full inputs remain readable after the writer switches.
-                scoped.setattr(
-                    inputs,
-                    "export_economic_receipts",
-                    lambda source, target, **kw: export_receipts(
-                        source, target, source_ids=[SOURCE.source_id], since=kw["since"]
-                    ),
-                )
-            published = inputs.publish_input(
+        database = root / "input.sqlite"
+        if mode == "full":
+            export_receipts(
+                seed,
+                database,
+                source_ids=[SOURCE.source_id],
+                since=datetime.min.replace(tzinfo=UTC),
+            )
+        else:
+            assert mode == "empty"
+            remote = MemoryR2Store()
+            published = publish_fixture_input(
                 remote,
                 economic=seed,
                 identity="test",
@@ -122,10 +123,9 @@ def harness(monkeypatch):
                 generations={"economic_etag": "fixed-seed"},
                 group=GROUP,
             )
-        assert published == f"{GROUP}-test"
-        database = root / "input.sqlite"
-        metadata = inputs.load_input(remote, GROUP, database, root / "loaded")
-        assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}
+            assert published == f"{GROUP}-test"
+            metadata = inputs.load_input(remote, GROUP, database, root / "loaded")
+            assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}
         seed_rows = state(database)
         if mode == "empty":
             assert all(not values for values in seed_rows.values())
@@ -536,34 +536,47 @@ def test_same_payload_with_different_record_count_is_not_noop(work, harness):
     assert all(after[table] == before[table] for table in TABLES if table != "economic_source_runs")
 
 
-def test_actual_new_input_is_empty_and_fixed_old_input_remains_readable(work, harness, monkeypatch):
+def test_actual_empty_input_replaces_verified_legacy_full_input(work, harness):
     seed = work / "canonical.sqlite"
     receive(seed, 0, {DAY: "A", OTHER: "B"})
     original = seed.read_bytes()
     remote = MemoryR2Store()
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            inputs,
-            "export_economic_receipts",
-            lambda source, target, **kw: export_receipts(
-                source, target, source_ids=[SOURCE.source_id], since=kw["since"]
-            ),
+    legacy = work / "legacy"
+    legacy.mkdir()
+    export_receipts(
+        seed,
+        legacy / "receipts.sqlite",
+        source_ids=[SOURCE.source_id],
+        since=datetime.min.replace(tzinfo=UTC),
+    )
+    old_stage = GROUP + "-legacy"
+    old_generations = {"economic_etag": "old"}
+    (legacy / "result.json").write_text(
+        json.dumps(
+            {
+                "group": GROUP,
+                "canonical_generations": old_generations,
+                "asof": WHEN.date().isoformat(),
+            }
         )
-        stage = inputs.publish_input(
-            remote,
-            economic=seed,
-            identity="legacy",
-            asof=WHEN.date(),
-            generations={"economic_etag": "old"},
-            group=GROUP,
-        )
-        assert stage == f"{GROUP}-legacy"
+    )
+    save_handoff(remote, old_stage, legacy, namespace="source-inputs")
+    remote.store_object(
+        inputs.input_key(GROUP),
+        json.dumps({"stage_id": old_stage, "canonical_generations": old_generations}).encode(),
+    )
     old = work / "old.sqlite"
-    inputs.load_input(remote, GROUP, old, work / "old")
+    inputs.load_input(remote, GROUP, old, work / "old", expected_stage=old_stage)
     assert rows(old, "economic_source_records")
-    # This invocation exercises the candidate's actual branch, without replacing
-    # its export function. No new input format or implicit missing seed is used.
-    stage = inputs.publish_input(
+    load_handoff(
+        remote, old_stage, work / "fixed-old", namespace="source-inputs", input_group=GROUP
+    )
+    assert (work / "fixed-old/receipts.sqlite").read_bytes() == old.read_bytes()
+    manifest_key = f"coordination/source-inputs/{old_stage}/handoff.json"
+    old_body = json.loads(remote.values[manifest_key].body)["receipt_key"]
+
+    # The real owner publishes the empty seed and retires only the detached legacy input.
+    stage = publish_fixture_input(
         remote,
         economic=seed,
         identity="new",
@@ -573,13 +586,10 @@ def test_actual_new_input_is_empty_and_fixed_old_input_remains_readable(work, ha
     )
     assert stage == f"{GROUP}-new"
     new = work / "new.sqlite"
-    metadata = inputs.load_input(remote, GROUP, new, work / "new")
+    metadata = inputs.load_input(remote, GROUP, new, work / "new", expected_stage=stage)
     assert metadata["canonical_generations"] == {"economic_etag": "new"}
     assert all(not values for values in state(new).values())
-    load_handoff(
-        remote, GROUP + "-legacy", work / "fixed-old", namespace="source-inputs", input_group=GROUP
-    )
-    assert (work / "fixed-old/receipts.sqlite").read_bytes() == old.read_bytes()
+    assert remote.delete_keys == [old_body, manifest_key]
     assert seed.read_bytes() == original
 
 

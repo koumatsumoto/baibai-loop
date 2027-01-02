@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.native_handoff import publish_fixture_input
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -31,7 +32,7 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import export
 from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 from baibai_engine.storage.objects.r2 import R2Error
 from baibai_jobs.acquisition.economic_staging import load_handoff, save_handoff, stage_prefix
-from baibai_jobs.acquisition.source_inputs import input_key, load_input, publish_input
+from baibai_jobs.acquisition.source_inputs import input_key, load_input
 from baibai_jobs.integration.economic_handoff import acquire
 
 DAY = date(2026, 11, 6)
@@ -399,7 +400,7 @@ def test_only_registered_groups_publish_planning_envelopes(tmp_path):
     assert len(groups) == 16
     for group in groups:
         name = "economic-" + group
-        stage = publish_input(
+        stage = publish_fixture_input(
             remote,
             economic=canonical,
             identity="reader-only",

@@ -9,7 +9,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from tests.helpers.native_handoff import accept_and_merge, receipt_state, recovery_plans
+from tests.helpers.native_handoff import (
+    accept_and_merge,
+    publish_fixture_input,
+    receipt_state,
+    recovery_plans,
+)
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -193,23 +198,20 @@ def source(monkeypatch):
     return control
 
 
-def _input(directory, canonical, mode, monkeypatch, *, remote=None, identity="fixed"):
-    remote = remote or MemoryR2Store()
+def _input(directory, canonical, mode, *, remote=None, identity="fixed"):
     before = canonical.read_bytes()
-    with monkeypatch.context() as patch:
-        if mode == "full":
-            patch.setattr(
-                inputs,
-                "export_day_input",
-                lambda original, target, **_: export_receipts(
-                    original,
-                    target,
-                    source_ids=[item.source_id for item in SOURCES],
-                    since=datetime.min.replace(tzinfo=UTC),
-                ),
-            )
-            patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        stage = inputs.publish_input(
+    database = directory / "input.sqlite"
+    if mode == "full":
+        export_receipts(
+            canonical,
+            database,
+            source_ids=[item.source_id for item in SOURCES],
+            since=datetime.min.replace(tzinfo=UTC),
+        )
+    else:
+        assert mode == "planning"
+        remote = remote or MemoryR2Store()
+        stage = publish_fixture_input(
             remote,
             economic=canonical,
             identity=identity,
@@ -217,16 +219,14 @@ def _input(directory, canonical, mode, monkeypatch, *, remote=None, identity="fi
             generations={"economic_etag": identity},
             group=GROUP,
         )
-        assert stage == f"{GROUP}-{identity}"
-    database = directory / "input.sqlite"
-    inputs.load_input(remote, GROUP, database, directory / "loaded")
+        inputs.load_input(remote, GROUP, database, directory / "loaded", expected_stage=stage)
     assert canonical.read_bytes() == before
     assert recovery_plans(database, SOURCES, DAY) == recovery_plans(canonical, SOURCES, DAY)
     return database, remote
 
 
-def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
-    database, _ = _input(directory, canonical, mode, monkeypatch)
+def _acquire(directory, canonical, mode, source, selected=""):
+    database, _ = _input(directory, canonical, mode)
     source.calls.clear()
     packet = directory / "packet"
     status = handoff.acquire("jquants", selected, DAY, packet, database)
@@ -334,9 +334,7 @@ def test_stored_days_unions_bounded_real_and_seed_days_without_crossing_sources(
     assert canonical.read_bytes() == before
 
 
-def test_group_http_requests_receipts_recovery_and_a_b_a_match_full_seed(
-    tmp_path, source, monkeypatch
-):
+def test_group_http_requests_receipts_recovery_and_a_b_a_match_full_seed(tmp_path, source):
     results = []
     for mode in ("full", "planning"):
         with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
@@ -359,7 +357,7 @@ def test_group_http_requests_receipts_recovery_and_a_b_a_match_full_seed(
                 )
                 with tempfile.TemporaryDirectory(dir=root) as work:
                     directory = Path(work)
-                    raw, status, report = _acquire(directory, canonical, mode, source, monkeypatch)
+                    raw, status, report = _acquire(directory, canonical, mode, source)
                     assert status == int(phase == 1)
                     accepted = _integrate(raw, canonical, directory / "accepted.sqlite")
                     assert not accepted["late_recovery_required"]
@@ -418,7 +416,7 @@ def test_group_http_requests_receipts_recovery_and_a_b_a_match_full_seed(
 
 @pytest.mark.parametrize("mode", ["recent", "rebuild", "explicit"])
 def test_options_request_days_match_full_seed_including_known_empty_and_unknown(
-    tmp_path, source, monkeypatch, mode
+    tmp_path, source, mode
 ):
     results = []
     old_empty, old_nonempty, unknown, fail = (date(2016, 11, day) for day in (7, 8, 9, 10))
@@ -443,7 +441,7 @@ def test_options_request_days_match_full_seed_including_known_empty_and_unknown(
             source.calls.clear()
             source.failures = {(OPTIONS, fail)} if mode != "recent" else set()
             source.empty_days = {(OPTIONS, old_empty), (OPTIONS, unknown)}
-            database, _ = _input(root, canonical, seed, monkeypatch)
+            database, _ = _input(root, canonical, seed)
             outcomes = acquisition.refresh_sources(
                 [OPTIONS],
                 db_path=database,
@@ -487,7 +485,7 @@ def test_options_request_days_match_full_seed_including_known_empty_and_unknown(
 @pytest.mark.parametrize("owner", TABLES)
 @pytest.mark.parametrize("hour", [1, 2])
 def test_stale_input_cannot_roll_back_or_conflict_with_fresh_canonical(
-    tmp_path, source, monkeypatch, owner, hour
+    tmp_path, source, owner, hour
 ):
     original = tmp_path / "seed.sqlite"
     _seed(original)
@@ -502,7 +500,7 @@ def test_stale_input_cannot_roll_back_or_conflict_with_fresh_canonical(
                 source.changes, source.failures = {owner: {"value": value}}, set()
                 with tempfile.TemporaryDirectory(dir=root) as work:
                     directory = Path(work)
-                    raw, status, _ = _acquire(directory, original, mode, source, monkeypatch, owner)
+                    raw, status, _ = _acquire(directory, original, mode, source, owner)
                     assert status == 0
                     current = receipt_state(canonical)
                     if index == 1 and hour == 2:
@@ -519,38 +517,64 @@ def test_stale_input_cannot_roll_back_or_conflict_with_fresh_canonical(
     assert original.read_bytes() == before
 
 
-def test_old_new_old_inputs_and_planning_blob_reuse_keep_original_bytes(
-    tmp_path, source, monkeypatch
-):
+def test_selected_legacy_full_reader_then_planning_reuse_keeps_original_bytes(tmp_path, source):
     canonical = tmp_path / "canonical.sqlite"
     _seed(canonical)
+    before = canonical.read_bytes()
     remote = MemoryR2Store()
-    manifests = []
-    for number, mode in enumerate(("full", "planning", "planning", "full")):
-        root = tmp_path / str(number)
-        root.mkdir()
-        database, _ = _input(
-            root, canonical, mode, monkeypatch, remote=remote, identity=str(number)
-        )
-        manifests.append(
-            json.loads(
-                remote.get_bytes(f"coordination/source-inputs/{GROUP}-{number}/handoff.json")
-            )
-        )
-        if mode == "full":
-            assert receipt_state(database) == receipt_state(canonical)
-            assert "receipt_key" in manifests[-1]
-            assert "planning_key" not in manifests[-1]
-        else:
-            validate_planning_input(database, GROUP)
-    assert manifests[1]["planning_key"] == manifests[2]["planning_key"]
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    export_receipts(
+        canonical,
+        legacy / "receipts.sqlite",
+        source_ids=[item.source_id for item in SOURCES],
+        since=datetime.min.replace(tzinfo=UTC),
+    )
+    old_stage = GROUP + "-legacy"
+    generations = {"economic_etag": "legacy"}
+    (legacy / "result.json").write_text(
+        json.dumps({"group": GROUP, "asof": DAY.isoformat(), "canonical_generations": generations})
+    )
+    staging.save_handoff(remote, old_stage, legacy, namespace="source-inputs")
+    remote.store_object(
+        inputs.input_key(GROUP),
+        json.dumps({"stage_id": old_stage, "canonical_generations": generations}).encode(),
+    )
+    old = json.loads(remote.get_bytes(f"coordination/source-inputs/{old_stage}/handoff.json"))
+    assert "receipt_key" in old
+    assert "planning_key" not in old
+    old_db = tmp_path / "legacy-read.sqlite"
+    assert (
+        inputs.load_input(
+            remote, GROUP, old_db, tmp_path / "legacy-read", expected_stage=old_stage
+        )["canonical_generations"]
+        == generations
+    )
+    assert receipt_state(old_db) == receipt_state(canonical)
+    assert old_db.read_bytes() == (legacy / "receipts.sqlite").read_bytes()
+
+    first, second = (tmp_path / label for label in ("one", "two"))
+    first.mkdir()
+    second.mkdir()
+    database, _ = _input(first, canonical, "planning", remote=remote, identity="one")
+    validate_planning_input(database, GROUP)
+    pointer = remote.values[inputs.input_key(GROUP)]
+    stage = json.loads(pointer.body)["stage_id"]
+    assert stage == GROUP + "-one"
+    manifest_key = f"coordination/source-inputs/{stage}/handoff.json"
+    manifest = remote.values[manifest_key].body
+    puts = list(remote.put_keys)
+    again, _ = _input(second, canonical, "planning", remote=remote, identity="two")
+    validate_planning_input(again, GROUP)
+    assert remote.values[inputs.input_key(GROUP)] is pointer
+    assert remote.values[manifest_key].body == manifest
+    assert remote.put_keys == puts
+    assert again.read_bytes() == database.read_bytes()
     staging.load_handoff(
-        remote, GROUP + "-0", tmp_path / "old-fixed", namespace="source-inputs", input_group=GROUP
+        remote, old_stage, tmp_path / "old-fixed", namespace="source-inputs", input_group=GROUP
     )
-    assert (tmp_path / "old-fixed/receipts.sqlite").read_bytes() == remote.get_bytes(
-        manifests[0]["receipt_key"]
-    )
-    assert len([key for key in remote.values if key.endswith(".sqlite")]) == 3
+    assert (tmp_path / "old-fixed/receipts.sqlite").read_bytes() == old_db.read_bytes()
+    assert canonical.read_bytes() == before
     assert all(key.startswith("coordination/source-inputs/") for key in remote.put_keys)
 
 
@@ -567,10 +591,10 @@ def test_old_new_old_inputs_and_planning_blob_reuse_keep_original_bytes(
         "integer_format",
     ],
 )
-def test_planning_wire_cannot_be_loaded_in_another_scope(tmp_path, source, monkeypatch, damage):
+def test_planning_wire_cannot_be_loaded_in_another_scope(tmp_path, source, damage):
     canonical = tmp_path / "canonical.sqlite"
     _seed(canonical)
-    _, remote = _input(tmp_path, canonical, "planning", monkeypatch)
+    _, remote = _input(tmp_path, canonical, "planning")
     key = f"coordination/source-inputs/{GROUP}-fixed/handoff.json"
     manifest = json.loads(remote.get_bytes(key))
     options = {"namespace": "source-inputs", "input_group": GROUP}

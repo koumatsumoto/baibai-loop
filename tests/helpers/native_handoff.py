@@ -1,8 +1,10 @@
 """経済原受領の有限handoffを作る合成fixture。実storeを参照しない。"""
 
 import json
+import tempfile
 from contextlib import closing
 from datetime import UTC, datetime
+from pathlib import Path
 
 from baibai_engine.data_collection.acquisition.policy import (
     explicit_recovery_ranges,
@@ -103,6 +105,20 @@ def accept_and_merge(raw, canonical, accepted):
     return result
 
 
+def publish_fixture_input(store, *, economic, identity, asof, generations, group):
+    """Publish a real scoped seed in a synthetic store, without exercising the lease."""
+    with tempfile.TemporaryDirectory(prefix="fixture-input-", dir=economic.parent) as readback:
+        return source_inputs.publish_input(
+            source_inputs.GuardedInputStore(store, lambda: None),
+            economic=economic,
+            identity=identity,
+            asof=asof,
+            generations=generations,
+            group=group,
+            economic_readback=Path(readback),
+        )
+
+
 def prepare_acquisition_input(directory, canonical, mode, *, group, sources, day):
     """実発行する省容量入力と、同じ原本から直接作る比較用の全行入力を区別する。"""
     database = directory / "input.sqlite"
@@ -118,7 +134,7 @@ def prepare_acquisition_input(directory, canonical, mode, *, group, sources, day
         assert mode == "planning"
         remote = MemoryR2Store()
         generations = {"economic_etag": "fixed-seed"}
-        stage = source_inputs.publish_input(
+        stage = publish_fixture_input(
             remote,
             economic=canonical,
             identity="fixed",

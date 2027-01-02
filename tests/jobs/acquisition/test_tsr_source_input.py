@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import requests
+from tests.helpers.native_handoff import publish_fixture_input
 from tests.helpers.provider_fixtures import _FakeResponse
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -27,7 +28,6 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import (
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
 )
-from baibai_jobs.acquisition.economic_staging import load_handoff
 from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 SOURCE = "tsr-bankruptcies"
@@ -92,46 +92,40 @@ def rows(path, table):
         return sorted(tuple(row) for row in conn.execute(f"SELECT * FROM {table}"))  # nosec B608
 
 
-def publish(remote, path, identity, monkeypatch, *, full_seed=False):
-    with monkeypatch.context() as patch:
-        if full_seed:
-            # Equivalence control only: read a complete fixture through the same public entry.
-            patch.setattr(
-                inputs,
-                "export_economic_receipts",
-                lambda source, target, **kwargs: export_receipts(
-                    source, target, source_ids=[SOURCE], since=kwargs["since"]
-                ),
-            )
-        result = inputs.publish_input(
-            remote,
-            economic=path,
-            identity=identity,
-            asof=DAY,
-            generations={"economic_etag": identity},
-            group=GROUP,
-        )
-    assert result == f"{GROUP}-{identity}"
+def publish(remote, path, identity):
+    return publish_fixture_input(
+        remote,
+        economic=path,
+        identity=identity,
+        asof=DAY,
+        generations={"economic_etag": identity},
+        group=GROUP,
+    )
 
 
-def test_seed_is_empty_and_reusable_but_still_bound_to_current_canonical(tmp_path, monkeypatch):
+def test_seed_is_empty_and_reusable_but_still_bound_to_original_issue(tmp_path):
     canonical = tmp_path / "canonical.sqlite"
     save(canonical, document())
     original = canonical.read_bytes()
     remote = MemoryR2Store()
-    for identity in ("one", "two"):
-        publish(remote, canonical, identity, monkeypatch)
-        target = tmp_path / f"{identity}.sqlite"
-        result = inputs.load_input(remote, GROUP, target, tmp_path / identity)
-        assert result["canonical_generations"] == {"economic_etag": identity}
-        for table in (*native_store.RECEIPT_KEYS, *native_store.CONFIRMATION_TABLES):
-            assert rows(target, table) == []
+    stage = publish(remote, canonical, "one")
+    assert stage == GROUP + "-one"
+    pointer = remote.values[inputs.input_key(GROUP)]
+    puts = list(remote.put_keys)
+    assert publish(remote, canonical, "two") == stage
+    assert remote.values[inputs.input_key(GROUP)] is pointer
+    assert remote.put_keys == puts
+    target = tmp_path / "input.sqlite"
+    result = inputs.load_input(remote, GROUP, target, tmp_path / "read", expected_stage=stage)
+    assert result["canonical_generations"] == {"economic_etag": "one"}
+    for table in (*native_store.RECEIPT_KEYS, *native_store.CONFIRMATION_TABLES):
+        assert rows(target, table) == []
     assert len([key for key in remote.values if key.endswith(".sqlite")]) == 1
     assert canonical.read_bytes() == original
     with closing(native_store.open_connection(canonical)) as conn, conn:
         conn.execute("PRAGMA user_version=12")
     with pytest.raises(native_store.EconomicSchemaError, match="expected 13"):
-        publish(remote, canonical, "invalid", monkeypatch)
+        publish(remote, canonical, "invalid")
 
 
 @pytest.mark.parametrize("full_seed", [False, True])
@@ -177,18 +171,24 @@ def test_original_get_corrections_failures_and_l2_are_unchanged(tmp_path, monkey
         (6, b"[]", 0, 0, None),  # valid empty body is not the older value
         (7, b'{"unrecognized": null}', 0, 0, "unreadable"),
     ]
+    initial_input = None
     for index, (hours, payload, unchanged, late, expected) in enumerate(events):
         clock = WHEN + timedelta(hours=hours)
         database, packet = tmp_path / f"copy{index}.sqlite", tmp_path / f"packet{index}"
         if late:
-            fixed = tmp_path / f"input{index}"
-            load_handoff(
-                remote, GROUP + "-cycle0", fixed, namespace="source-inputs", input_group=GROUP
+            assert initial_input is not None
+            database.write_bytes(initial_input)
+        elif full_seed:
+            export_receipts(
+                canonical, database, source_ids=[SOURCE], since=datetime.min.replace(tzinfo=UTC)
             )
-            database.write_bytes((fixed / "receipts.sqlite").read_bytes())
         else:
-            publish(remote, canonical, f"cycle{index}", monkeypatch, full_seed=full_seed)
-            inputs.load_input(remote, GROUP, database, tmp_path / f"input{index}")
+            stage = publish(remote, canonical, f"cycle{index}")
+            inputs.load_input(
+                remote, GROUP, database, tmp_path / f"input{index}", expected_stage=stage
+            )
+        if index == 0:
+            initial_input = database.read_bytes()
         failed = payload is None or payload == b"not JSON"
         assert handoff.acquire("tsr_bankruptcies", "", DAY, packet, database) == int(failed)
         assert len(requests_seen) == index + 1

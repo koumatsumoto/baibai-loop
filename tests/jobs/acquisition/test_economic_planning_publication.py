@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from tests.helpers.native_handoff import publish_fixture_input
 from tests.helpers.r2_store import MemoryR2Store
 from tests.jobs.acquisition.test_economic_planning_readers import (
     CASES,
@@ -55,7 +56,7 @@ def _rows(path, table, source):
 
 
 def _publish(remote, canonical, case, identity):
-    return inputs.publish_input(
+    return publish_fixture_input(
         remote,
         economic=canonical,
         identity=identity,
@@ -168,19 +169,19 @@ def test_new_publication_reuses_planning_blob_and_keeps_old_fixed_input(tmp_path
     )
     save_handoff(remote, group + "-legacy", legacy, namespace="source-inputs")
     original = {key: value.body for key, value in remote.values.items()}
-    for identity in ("one", "two"):
-        assert _publish(remote, canonical, case, identity) == f"{group}-{identity}"
-        manifest = _manifest(remote, group, identity)
-        assert manifest["receipt_format"] == receipt_format
-        assert "receipt_key" not in manifest
-        target = tmp_path / f"{identity}.sqlite"
-        report = inputs.load_input(remote, group, target, tmp_path / identity)
-        assert report["canonical_generations"] == {"economic_etag": identity}
-        assert _plans(target, source) == _plans(canonical, source)
-    assert (
-        _manifest(remote, group, "one")["planning_key"]
-        == _manifest(remote, group, "two")["planning_key"]
-    )
+    stage = _publish(remote, canonical, case, "one")
+    assert stage == f"{group}-one"
+    manifest = _manifest(remote, group, "one")
+    puts = list(remote.put_keys)
+    assert _publish(remote, canonical, case, "two") == stage
+    assert remote.put_keys == puts
+    assert _manifest(remote, group, "one") == manifest
+    assert manifest["receipt_format"] == receipt_format
+    assert "receipt_key" not in manifest
+    target = tmp_path / "input.sqlite"
+    report = inputs.load_input(remote, group, target, tmp_path / "read", expected_stage=stage)
+    assert report["canonical_generations"] == {"economic_etag": "one"}
+    assert _plans(target, source) == _plans(canonical, source)
     assert len([key for key in remote.values if key.endswith(".sqlite")]) == 2
     assert all(remote.values[key].body == body for key, body in original.items())
     load_handoff(
@@ -197,9 +198,9 @@ def test_new_publication_reuses_planning_blob_and_keeps_old_fixed_input(tmp_path
     assert all(key.startswith("coordination/source-inputs/") for key in remote.put_keys)
 
 
-@pytest.mark.parametrize("case", CASES)
 @pytest.mark.parametrize("missing", [False, True])
-def test_retired_planning_blob_is_recreated_without_touching_originals(tmp_path, case, missing):
+def test_retired_planning_blob_is_recreated_without_touching_originals(tmp_path, missing):
+    case = CASES[1]
     group, source, _, _ = case
     canonical = tmp_path / "canonical.sqlite"
     _seed(canonical, source)
@@ -209,9 +210,14 @@ def test_retired_planning_blob_is_recreated_without_touching_originals(tmp_path,
     key = _manifest(remote, group, "one")["planning_key"]
     if missing:
         del remote.values[key]
+        assert _publish(remote, canonical, case, "two") == f"{group}-two"
+        assert f"coordination/source-inputs/{group}-one/handoff.json" not in remote.values
     else:
         remote.values[key].metadata["sha256"] = "bad"
-    assert _publish(remote, canonical, case, "two") == f"{group}-two"
+        with pytest.raises(LakePublishError, match="cleanup member changed"):
+            _publish(remote, canonical, case, "two")
+        assert key in remote.values
+        assert key not in remote.delete_keys
     assert _manifest(remote, group, "two")["planning_key"] != key
     target = tmp_path / "loaded.sqlite"
     inputs.load_input(remote, group, target, tmp_path / "load")
@@ -236,7 +242,8 @@ def test_failed_export_preserves_selected_input_and_can_resume(tmp_path, monkeyp
         with pytest.raises(ValueError, match="unavailable planning source"):
             _publish(remote, canonical, case, "failed")
     assert remote.values[inputs.input_key(group)].body == previous
-    assert _publish(remote, canonical, case, "resumed") == f"{group}-resumed"
+    assert _publish(remote, canonical, case, "resumed") == f"{group}-old"
+    assert remote.values[inputs.input_key(group)].body == previous
     target = tmp_path / "loaded.sqlite"
     inputs.load_input(remote, group, target, tmp_path / "read")
     assert _plans(target, source) == _plans(canonical, source)

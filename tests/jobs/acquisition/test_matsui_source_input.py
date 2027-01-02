@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from tests.helpers.native_handoff import publish_fixture_input
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -29,7 +30,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.validation 
     UnavailableObservationError,
 )
 from baibai_engine.storage.objects.r2 import LakePublishError
-from baibai_jobs.acquisition.economic_staging import load_handoff
+from baibai_jobs.acquisition.economic_staging import load_handoff, save_handoff
 from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 SOURCE = "matsui-margin"
@@ -72,26 +73,19 @@ def save(path, *documents, status="ok"):
             )
 
 
-def publish(remote, database, identity, monkeypatch, *, legacy=False):
-    with monkeypatch.context() as patch:
-        if legacy:
-            # The previous writer exported this group's entire receipt history.
-            patch.setattr(
-                inputs,
-                "export_economic_receipts",
-                lambda source, target, **kwargs: export_receipts(
-                    source, target, source_ids=[SOURCE], since=kwargs["since"]
-                ),
-            )
-        result = inputs.publish_input(
-            remote,
-            economic=database,
-            identity=identity,
-            asof=DAY,
-            generations={"economic_etag": identity},
-            group=GROUP,
-        )
-    assert result == f"{GROUP}-{identity}"
+def publish(remote, database, identity):
+    return publish_fixture_input(
+        remote,
+        economic=database,
+        identity=identity,
+        asof=DAY,
+        generations={"economic_etag": identity},
+        group=GROUP,
+    )
+
+
+def full_seed(database, target):
+    export_receipts(database, target, source_ids=[SOURCE], since=datetime.min.replace(tzinfo=UTC))
 
 
 def rows(path, table):
@@ -99,30 +93,38 @@ def rows(path, table):
         return [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")]  # nosec B608
 
 
-def test_empty_input_reuses_bytes_preserves_canonical_and_reads_fixed_old_input(
-    tmp_path, monkeypatch
-):
+def test_empty_input_reuses_bytes_preserves_canonical_and_reads_fixed_old_input(tmp_path):
     canonical = tmp_path / "canonical.sqlite"
     save(canonical, document(), document(WHEN + timedelta(days=1)), status="failed")
     original = canonical.read_bytes()
     remote = MemoryR2Store()
-    publish(remote, canonical, "legacy", monkeypatch, legacy=True)
-    old = tmp_path / "old.sqlite"
-    inputs.load_input(remote, GROUP, old, tmp_path / "old-input")
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    old = legacy / "receipts.sqlite"
+    full_seed(canonical, old)
+    (legacy / "result.json").write_text(
+        json.dumps({"group": GROUP, "canonical_generations": {"economic_etag": "legacy"}})
+    )
+    save_handoff(remote, GROUP + "-legacy", legacy, namespace="source-inputs")
     assert len(rows(old, "economic_source_documents")) == 2
     assert len(rows(old, "economic_source_runs")) == 2
 
-    for identity in ("small1", "small2"):
-        publish(remote, canonical, identity, monkeypatch)
-        target = tmp_path / f"{identity}.sqlite"
-        result = inputs.load_input(remote, GROUP, target, tmp_path / identity)
-        assert result["canonical_generations"] == {"economic_etag": identity}
-        for table in (*native_store.RECEIPT_KEYS, *native_store.CONFIRMATION_TABLES):
-            assert rows(target, table) == []
-    assert (tmp_path / "small1.sqlite").read_bytes() == (tmp_path / "small2.sqlite").read_bytes()
+    stage = publish(remote, canonical, "small1")
+    assert stage == GROUP + "-small1"
+    pointer_key = inputs.input_key(GROUP)
+    pointer = remote.values[pointer_key]
+    puts = list(remote.put_keys)
+    assert publish(remote, canonical, "small2") == stage
+    assert remote.values[pointer_key] is pointer
+    assert remote.put_keys == puts
+    target = tmp_path / "small.sqlite"
+    result = inputs.load_input(remote, GROUP, target, tmp_path / "small", expected_stage=stage)
+    assert result["canonical_generations"] == {"economic_etag": "small1"}
+    for table in (*native_store.RECEIPT_KEYS, *native_store.CONFIRMATION_TABLES):
+        assert rows(target, table) == []
     assert len([key for key in remote.values if key.endswith(".sqlite")]) == 2
     assert canonical.read_bytes() == original
-    # Advancing the mutable pointer does not change a previously fixed stage.
+    # The deliberately unselected legacy fixture still has its fixed reader.
     load_handoff(
         remote,
         GROUP + "-legacy",
@@ -140,14 +142,14 @@ def test_empty_input_reuses_bytes_preserves_canonical_and_reads_fixed_old_input(
         inputs.load_input(MemoryR2Store(), GROUP, tmp_path / "missing", tmp_path / "no-input")
 
 
-def test_empty_seed_still_requires_a_current_canonical_schema(tmp_path, monkeypatch):
+def test_empty_seed_still_requires_a_current_canonical_schema(tmp_path):
     canonical = tmp_path / "canonical.sqlite"
     save(canonical, document())
     with closing(native_store.open_connection(canonical)) as conn, conn:
         conn.execute("PRAGMA user_version=12")
     remote = MemoryR2Store()
     with pytest.raises(native_store.EconomicSchemaError, match="expected 13"):
-        publish(remote, canonical, "invalid", monkeypatch)
+        publish(remote, canonical, "invalid")
     assert remote.values == {}
 
 
@@ -189,24 +191,24 @@ def test_current_get_rechecks_corrections_failure_and_l2_ignore_input_history(
         (WHEN + timedelta(days=1, hours=1), None, 0, 0),  # failed request
         (WHEN + timedelta(days=1, hours=2), "未公表", 0, 0),  # latest unreadable correction
     ]
+    initial_input = None
     for index, (clock, value, unchanged, late) in enumerate(events):
         identity = f"cycle{index}"
         database, packet = tmp_path / f"{identity}.sqlite", tmp_path / f"packet{index}"
         if late:
             # This acquisition began from an older fixed input; its handoff
             # reached canonical only after the later correction was accepted.
-            fixed_input = tmp_path / f"input{index}"
-            load_handoff(
-                remote,
-                GROUP + "-cycle0",
-                fixed_input,
-                namespace="source-inputs",
-                input_group=GROUP,
-            )
-            database.write_bytes((fixed_input / "receipts.sqlite").read_bytes())
+            assert initial_input is not None
+            database.write_bytes(initial_input)
+        elif legacy:
+            full_seed(canonical, database)
         else:
-            publish(remote, canonical, identity, monkeypatch, legacy=legacy)
-            inputs.load_input(remote, GROUP, database, tmp_path / f"input{index}")
+            stage = publish(remote, canonical, identity)
+            inputs.load_input(
+                remote, GROUP, database, tmp_path / f"input{index}", expected_stage=stage
+            )
+        if index == 0:
+            initial_input = database.read_bytes()
         payload = None if value is None else document(clock, value).payload
         assert handoff.acquire(
             "matsui_margin", "", DAY, packet, database, current_only_now=True
@@ -241,55 +243,51 @@ def test_current_get_rechecks_corrections_failure_and_l2_ignore_input_history(
     assert [row[6] for row in rows(canonical, "economic_source_runs")].count("failed") == 1
 
 
-def test_synthetic_input_transfer_and_retention_comparison(tmp_path, monkeypatch):
-    results = {}
-    for legacy in (True, False):
-        directory = tmp_path / ("legacy" if legacy else "small")
-        database = directory / "canonical.sqlite"
-        save(
-            database,
-            *(document(WHEN - timedelta(days=offset), padding=8192) for offset in range(120)),
+def test_synthetic_input_transfer_and_retention_comparison(tmp_path):
+    database = tmp_path / "canonical.sqlite"
+    save(
+        database,
+        *(document(WHEN - timedelta(days=offset), padding=8192) for offset in range(120)),
+    )
+    remote = MemoryR2Store()
+    pointer_key = inputs.input_key(GROUP)
+    first_stage = None
+    first_pointer = None
+    first_body = None
+    for index in range(3):
+        if index:
+            save(database, document(WHEN + timedelta(days=index), padding=8192))
+        before = database.read_bytes()
+        legacy = tmp_path / f"full{index}.sqlite"
+        full_seed(database, legacy)
+        remote.put_keys.clear()
+        stage = publish(remote, database, f"cycle{index}")
+        manifest_key = f"coordination/source-inputs/{stage}/handoff.json"
+        body_key = json.loads(remote.values[manifest_key].body)["receipt_key"]
+        if index == 0:
+            first_stage, first_pointer, first_body = (
+                stage,
+                remote.values[pointer_key],
+                remote.values[body_key],
+            )
+        else:
+            assert stage == first_stage
+            assert remote.values[pointer_key] is first_pointer
+            assert remote.values[body_key] is first_body
+            assert not remote.put_keys
+        remote.get_keys.clear()
+        remote.head_keys.clear()
+        copied = tmp_path / f"copy{index}.sqlite"
+        result = inputs.load_input(
+            remote, GROUP, copied, tmp_path / f"input{index}", expected_stage=stage
         )
-        remote = MemoryR2Store()
-        cycles = []
-        for index in range(3):
-            if index:
-                save(database, document(WHEN + timedelta(days=index), padding=8192))
-            remote.get_keys.clear()
-            remote.put_keys.clear()
-            remote.head_keys.clear()
-            publish(remote, database, f"cycle{index}", monkeypatch, legacy=legacy)
-            publication = {
-                "get_count": len(remote.get_keys),
-                "put_count": len(remote.put_keys),
-                "put_bytes": sum(len(remote.values[key].body) for key in remote.put_keys),
-            }
-            remote.get_keys.clear()
-            remote.head_keys.clear()
-            inputs.load_input(
-                remote, GROUP, directory / f"copy{index}.sqlite", directory / f"input{index}"
-            )
-            cycles.append(
-                {
-                    "publish": publication,
-                    "load_get_count": len(remote.get_keys),
-                    "load_get_bytes": sum(len(remote.values[key].body) for key in remote.get_keys),
-                    "load_head_count": len(remote.head_keys),
-                }
-            )
-        results["legacy" if legacy else "small"] = {
-            "cycles": cycles,
-            "retained_bytes": sum(len(value.body) for value in remote.values.values()),
-            "sqlite_count": sum(key.endswith(".sqlite") for key in remote.values),
-        }
-    old, new = results["legacy"], results["small"]
-    assert old["sqlite_count"] == 3
-    assert new["sqlite_count"] == 1
-    assert new["retained_bytes"] < old["retained_bytes"] / 10
-    for before, after in zip(old["cycles"], new["cycles"], strict=True):
-        assert before["load_get_count"] == after["load_get_count"] == 3
-        assert before["load_head_count"] == after["load_head_count"]
-        assert before["publish"]["get_count"] == after["publish"]["get_count"]
-        assert after["load_get_bytes"] < before["load_get_bytes"] / 10
-    assert new["cycles"][-1]["publish"]["put_count"] == 2
-    assert new["cycles"][-1]["publish"]["put_bytes"] < 2000
+        assert result["canonical_generations"] == {"economic_etag": "cycle0"}
+        assert remote.get_keys == [pointer_key, manifest_key, body_key]
+        assert remote.head_keys == [pointer_key, pointer_key, manifest_key, manifest_key, body_key]
+        assert copied.read_bytes() == remote.values[body_key].body
+        assert (
+            sum(len(remote.values[key].body) for key in remote.get_keys)
+            < legacy.stat().st_size / 10
+        )
+        assert database.read_bytes() == before
+    assert sum(key.endswith(".sqlite") for key in remote.values) == 1
