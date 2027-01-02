@@ -22,6 +22,7 @@ from baibai_engine.data_collection.providers.world_macro_document import (
     GDP_G20,
     OECD_LONG_HISTORY_START,
     SOURCES,
+    read_bis_monthly_history,
     read_macro_rows,
     request_url,
 )
@@ -272,6 +273,16 @@ def test_cpi_monthly_year_on_year_and_explicit_missing():
                     *fixed,
                     "JP: Japan",
                     "771: Year-on-year changes, in per cent",
+                    "2021-12",
+                    "0.5",
+                    "0: Units",
+                    "F: Free",
+                    "A: Normal value",
+                ],
+                [
+                    *fixed,
+                    "JP: Japan",
+                    "771: Year-on-year changes, in per cent",
                     "2026-11",
                     "0",
                     "0: Units",
@@ -302,6 +313,27 @@ def test_cpi_monthly_year_on_year_and_explicit_missing():
     )
     assert doc.metadata["completed_through"] == "2026-11-30"
     assert _accept(BIS_CPI, body, date(2027, 1, 1)).metadata == doc.metadata
+    history, unreturned = read_bis_monthly_history(
+        BIS_CPI, body, area_id="JP", start=date(2021, 12, 1), end=date(2026, 11, 30)
+    )
+    assert [(row.period_start, row.value, row.native_status) for row in history] == [
+        (date(2021, 12, 1), 0.5, "A"),
+        (date(2026, 11, 1), 0, "A"),
+    ]
+    assert len(unreturned) == 58
+    assert unreturned[0] == date(2022, 1, 1)
+    assert unreturned[-1] == date(2026, 10, 1)
+    missing, unreturned = read_bis_monthly_history(
+        BIS_CPI, body, area_id="US", start=date(2026, 10, 1), end=date(2026, 11, 30)
+    )
+    assert len(missing) == 1
+    assert missing[0].value is None
+    assert missing[0].native_status == "M"
+    assert unreturned == (date(2026, 11, 1),)
+    with pytest.raises(ValueError, match="sixty complete calendar months"):
+        read_bis_monthly_history(
+            BIS_CPI, body, area_id="JP", start=date(2021, 11, 1), end=date(2026, 11, 30)
+        )
 
 
 _RATE_FIELDS = [
@@ -380,3 +412,35 @@ def test_policy_rate_daily_as_reported_never_monthly_or_proxy():
     wrong = _zip("WS_CBPOL_csv_col.csv", _csv(_RATE_FIELDS, [_rate_row("JP", series="D:US")]))
     with pytest.raises(ValueError, match="series identity"):
         read_macro_rows(BIS_RATE, wrong, completed_through=date(2027, 1, 2))
+
+
+def test_policy_rate_monthly_history_reads_native_months_not_daily_fallback():
+    fields = [*_RATE_FIELDS[:13], "2021-12", "2022-01", "2026-10", "2026-11", "2026-10-30"]
+    body = _zip(
+        "WS_CBPOL_csv_col.csv",
+        _csv(
+            fields,
+            [
+                _rate_row("JP", freq="M", values=("0", "NaN", "", "1.25", "")),
+                _rate_row("JP", values=("", "", "", "", "1.5")),
+                _rate_row("US", freq="M", values=("0.125", "", "", "4", "")),
+            ],
+        ),
+    )
+    history, unreturned = read_bis_monthly_history(
+        BIS_RATE, body, area_id="JP", start=date(2021, 12, 1), end=date(2026, 11, 30)
+    )
+    assert [(row.period_start, row.period_end, row.value) for row in history] == [
+        (date(2021, 12, 1), date(2021, 12, 31), 0),
+        (date(2022, 1, 1), date(2022, 1, 31), None),
+        (date(2026, 11, 1), date(2026, 11, 30), 1.25),
+    ]
+    assert history[1].native_status == "missing (native NaN)"
+    assert all("actual monthly end-of-period value" in row.native_definition for row in history)
+    assert len(unreturned) == 57
+    assert date(2026, 10, 1) in unreturned
+    daily = read_macro_rows(BIS_RATE, body, completed_through=date(2026, 12, 31))
+    assert [(row.area_id, row.period_start, row.value) for row in daily] == [
+        ("JP", date(2026, 10, 30), 1.5)
+    ]
+    assert "actual daily end-of-period value" in daily[0].native_definition

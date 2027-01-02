@@ -64,6 +64,7 @@ BIS_CPI = "world_bis_headline_cpi"
 BIS_RATE = "world_bis_policy_rate"
 REQUEST_KEY = "current"
 FIRST_DAY = date(2024, 1, 1)
+_BIS_DAILY_FIRST = date(2026, 1, 1)
 OECD_LONG_HISTORY_START = date(2017, 1, 1)
 OECD_TERMS = "https://www.oecd.org/en/about/terms-conditions.html"
 BIS_TERMS = "https://data.bis.org/help/legal"
@@ -414,7 +415,14 @@ def _code(label: str) -> str:
     return label.partition(":")[0].strip()
 
 
-def _bis_flat_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
+def _bis_flat_rows(
+    source_id: str,
+    payload: bytes,
+    *,
+    history_start: date = FIRST_DAY,
+    history_end: date | None = None,
+    native_area: str | None = None,
+) -> Iterator[NativeMacroRow]:
     # BIS publishes the entire original as one compressed CSV file. Read the
     # bounded member as a stream; the receipt keeps the original ZIP bytes.
     source = SOURCES[source_id]
@@ -458,12 +466,13 @@ def _bis_flat_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
                 area = _code(row["REF_AREA:Reference area"])
                 if (
                     area not in _BIS_AREAS
+                    or (native_area is not None and area != native_area)
                     or _code(row["FREQ:Frequency"]) != "M"
                     or _code(row["UNIT_MEASURE:Unit of measure"]) != "771"
                 ):
                     continue
                 first, last = _month(row["TIME_PERIOD:Time period or range"])
-                if first < FIRST_DAY:
+                if first < history_start or (history_end is not None and last > history_end):
                     continue
                 if (
                     _code(row["UNIT_MULT:Unit Multiplier"]) != "0"
@@ -490,7 +499,14 @@ def _bis_flat_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
                 )
 
 
-def _bis_rate_rows(payload: bytes) -> Iterator[NativeMacroRow]:
+def _bis_rate_rows(
+    payload: bytes,
+    *,
+    monthly: bool = False,
+    history_start: date = _BIS_DAILY_FIRST,
+    history_end: date | None = None,
+    native_area: str | None = None,
+) -> Iterator[NativeMacroRow]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(payload))
     except zipfile.BadZipFile as exc:
@@ -527,28 +543,47 @@ def _bis_rate_rows(payload: bytes) -> Iterator[NativeMacroRow]:
             if fields[: len(fixed)] != fixed or len(fields) != len(set(fields)):
                 raise ValueError("BIS policy rate CSV dimensions differ")
             # The original contains both monthly and daily observations. Keep
-            # only actual daily dates, including the latest policy rate changes.
-            # Recent daily history is intentionally bounded; the complete ZIP
-            # (including monthly and earlier history) remains the L1 original.
-            periods = {
-                index: date.fromisoformat(field)
-                for index, field in enumerate(fields[len(fixed) :], start=len(fixed))
-                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", field) and field >= "2026-01-01"
-            }
-            if not periods:
-                raise ValueError("BIS policy rate original lacks daily observation dates")
+            # only actual daily dates for the existing World projection. The
+            # explicit research reader can select the separate native monthly series.
+            frequency_code = "M" if monthly else "D"
+            frequency_label = "Monthly" if monthly else "Daily"
+            period_pattern = r"\d{4}-\d{2}" if monthly else r"\d{4}-\d{2}-\d{2}"
+            floor = history_start.isoformat()[:7] if monthly else history_start.isoformat()
+            periods: dict[int, tuple[date, date]] = {}
+            has_period_columns = False
+            for index, field in enumerate(fields[len(fixed) :], start=len(fixed)):
+                if not re.fullmatch(period_pattern, field):
+                    continue
+                has_period_columns = True
+                if field < floor:
+                    continue
+                if monthly:
+                    first, last = _month(field)
+                else:
+                    first = last = date.fromisoformat(field)
+                if history_end is None or last <= history_end:
+                    periods[index] = first, last
+            if not has_period_columns or (not monthly and not periods):
+                raise ValueError(
+                    f"BIS policy rate original lacks {frequency_label.lower()} observation dates"
+                )
             seen: set[str] = set()
             for row in reader:
                 if len(row) != len(fields):
                     raise ValueError("BIS policy rate row does not match its columns")
                 frequency, area = row[0], row[2]
-                if frequency != "D" or area not in _BIS_AREAS or area == "SG":
+                if (
+                    frequency != frequency_code
+                    or area not in _BIS_AREAS
+                    or area == "SG"
+                    or (native_area is not None and area != native_area)
+                ):
                     continue
                 if (
-                    row[1] != "Daily"
-                    or row[12] != "D:" + area
+                    row[1] != frequency_label
+                    or row[12] != frequency_code + ":" + area
                     or "Central bank policy rates" not in row[11]
-                    or "Daily - End of period" not in row[11]
+                    or frequency_label + " - End of period" not in row[11]
                     or not row[6]
                     or not row[9]
                     or area in seen
@@ -559,12 +594,12 @@ def _bis_rate_rows(payload: bytes) -> Iterator[NativeMacroRow]:
                 seen.add(area)
                 definition = (
                     "BIS policy rate reference series, percent per year; "
-                    "actual daily end-of-period value; "
+                    f"actual {frequency_label.lower()} end-of-period value; "
                     f"source: {row[9]}; compilation: {row[6]}"
                 )
                 if row[10]:
                     definition += "; series breaks: " + row[10]
-                for index, day in periods.items():
+                for index, (first, last) in periods.items():
                     raw = row[index].strip()
                     if not raw:
                         continue  # Blank wide cells are not reported observations.
@@ -575,12 +610,56 @@ def _bis_rate_rows(payload: bytes) -> Iterator[NativeMacroRow]:
                     yield NativeMacroRow(
                         "EA" if area == "XM" else area,
                         "policy",
-                        day,
-                        day,
+                        first,
+                        last,
                         value,
                         status,
                         definition,
                     )
+
+
+def read_bis_monthly_history(
+    source_id: str,
+    payload: bytes,
+    *,
+    area_id: str,
+    start: date,
+    end: date,
+) -> tuple[tuple[NativeMacroRow, ...], tuple[date, ...]]:
+    """Read one area's fixed original; absent periods are distinct from native null rows."""
+    count = (end.year - start.year) * 12 + end.month - start.month + 1
+    if (
+        start.day != 1
+        or end.day != calendar.monthrange(end.year, end.month)[1]
+        or not 1 <= count <= 60
+    ):
+        raise ValueError("BIS history requires one to sixty complete calendar months")
+    native_area = "XM" if area_id == "EA" else area_id
+    if area_id == "XM" or native_area not in _BIS_AREAS:
+        raise ValueError("unsupported BIS history area")
+    if source_id == BIS_CPI:
+        iterator = _bis_flat_rows(
+            source_id, payload, history_start=start, history_end=end, native_area=native_area
+        )
+    elif source_id == BIS_RATE:
+        iterator = _bis_rate_rows(
+            payload, monthly=True, history_start=start, history_end=end, native_area=native_area
+        )
+    else:
+        raise ValueError("unsupported BIS monthly history source")
+    rows: dict[date, NativeMacroRow] = {}
+    for row in iterator:
+        if row.period_start in rows:
+            raise ValueError("duplicate BIS monthly observation coordinate")
+        rows[row.period_start] = row
+    first_month = start.year * 12 + start.month - 1
+    requested = tuple(
+        date(month // 12, month % 12 + 1, 1) for month in range(first_month, first_month + count)
+    )
+    return (
+        tuple(rows[day] for day in sorted(rows)),
+        tuple(day for day in requested if day not in rows),
+    )
 
 
 def _require_expenditure_coverage(

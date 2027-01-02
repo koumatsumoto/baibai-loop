@@ -46,8 +46,11 @@ from baibai_engine.data_collection.providers.world_bis_cn_property_document impo
     read_price_document,
 )
 from baibai_engine.data_collection.providers.world_macro_document import (
+    BIS_CPI,
+    BIS_RATE,
     REQUEST_KEY,
     SOURCES,
+    read_bis_monthly_history,
     request_history_start,
 )
 from baibai_engine.data_collection.providers.world_national_gdp_document import (
@@ -63,6 +66,7 @@ from baibai_engine.data_collection.providers.world_nbs_property_document import 
 )
 from baibai_engine.data_collection.providers.zenshinhoren import read_saved_credit_guarantees
 from baibai_engine.data_collection.receipts.native_sources.documents import (
+    SourceDocument,
     latest_retained_document_date,
     read_documents,
     read_retained_document_receipts,
@@ -107,7 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help=(
             "METI ITA item code or MLIT prime-orders column (repeatable), "
-            "or one HK/TW national expenditure component"
+            "or one HK/TW national expenditure component or BIS history area"
         ),
     )
     reading.add_argument("--start", type=date.fromisoformat)
@@ -241,6 +245,33 @@ def _read_property_original(args: argparse.Namespace) -> dict[str, object]:
         }
 
 
+def _read_current_world_document(
+    db: Path, source_id: str, cutoff: datetime, *, label: str
+) -> tuple[SourceDocument, date]:
+    with closing(open_read_only_connection(db)) as connection:
+        validate_current_schema(connection)
+        connection.execute("BEGIN")
+        documents = tuple(
+            read_documents(connection, source_id, request_key=REQUEST_KEY, cutoff=cutoff)
+        )
+        if not documents:
+            raise ValueError(f"no retained {label} source receipt by cutoff")
+        (document,) = documents
+    source = SOURCES[document.source_id]
+    completed_raw = document.metadata.get("completed_through")
+    if not isinstance(completed_raw, str):
+        raise ValueError(f"{label} receipt lacks its completed period")
+    completed = date.fromisoformat(completed_raw)
+    request_history_start(document.source_id, completed, document.source_url)
+    if (
+        document.content_type != source.content_type
+        or document.metadata.get("edition") != source.edition
+        or completed > document.fetched_at.astimezone(JST).date()
+    ):
+        raise ValueError(f"{label} receipt identity or clock differs")
+    return document, completed
+
+
 def _read_national_expenditure(args: argparse.Namespace) -> dict[str, object]:
     cutoff = args.cutoff
     if (
@@ -261,27 +292,9 @@ def _read_national_expenditure(args: argparse.Namespace) -> dict[str, object]:
             "national expenditure read requires one --series-code and aware --cutoff only"
         )
     (component,) = args.series_code
-    with closing(open_read_only_connection(args.db)) as connection:
-        validate_current_schema(connection)
-        connection.execute("BEGIN")
-        documents = tuple(
-            read_documents(connection, args.source_id, request_key=REQUEST_KEY, cutoff=cutoff)
-        )
-        if not documents:
-            raise ValueError("no retained national GDP source receipt by cutoff")
-        (document,) = documents
-    source = SOURCES[document.source_id]
-    completed_raw = document.metadata.get("completed_through")
-    if not isinstance(completed_raw, str):
-        raise ValueError("national GDP receipt lacks its completed period")
-    completed = date.fromisoformat(completed_raw)
-    request_history_start(document.source_id, completed, document.source_url)
-    if (
-        document.content_type != source.content_type
-        or document.metadata.get("edition") != source.edition
-        or completed > document.fetched_at.astimezone(JST).date()
-    ):
-        raise ValueError("national GDP receipt identity or clock differs")
+    document, completed = _read_current_world_document(
+        args.db, args.source_id, cutoff, label="national GDP"
+    )
     unit = (
         "HKD million chained 2024"
         if args.source_id == HK_GDP
@@ -310,6 +323,63 @@ def _read_national_expenditure(args: argparse.Namespace) -> dict[str, object]:
                 component=component,
                 completed_through=completed,
             )
+        ],
+    }
+
+
+def _read_bis_history(args: argparse.Namespace) -> dict[str, object]:
+    cutoff = args.cutoff
+    if (
+        cutoff is None
+        or cutoff.utcoffset() is None
+        or args.start is None
+        or args.end is None
+        or args.published_on is not None
+        or args.fiscal_year is not None
+        or args.latest_retained
+        or args.fetched_at is not None
+        or args.list_receipts
+        or args.nonempty
+        or not args.series_code
+        or len(args.series_code) != 1
+    ):
+        raise ValueError("BIS history requires one area, --start/--end and aware --cutoff only")
+    (area_id,) = args.series_code
+    document, completed = _read_current_world_document(args.db, args.source_id, cutoff, label="BIS")
+    if args.end > completed:
+        raise ValueError("BIS history end exceeds the retained receipt's completed period")
+    rows, unreturned = read_bis_monthly_history(
+        document.source_id,
+        document.payload,
+        area_id=area_id,
+        start=args.start,
+        end=args.end,
+    )
+    return {
+        "source_id": document.source_id,
+        "request_key": document.request_key,
+        "scope": "retained_native_bis_monthly_history",
+        "area_id": area_id,
+        "measure": "771" if document.source_id == BIS_CPI else "policy",
+        "frequency": "monthly",
+        "unit": "percent",
+        "start": args.start.isoformat(),
+        "end": args.end.isoformat(),
+        "source_url": document.source_url,
+        "fetched_at": document.fetched_at.isoformat(timespec="microseconds"),
+        "cutoff": cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+        "body_sha256": sha256(document.payload).hexdigest(),
+        "metadata": dict(document.metadata),
+        "not_returned_periods": [day.isoformat() for day in unreturned],
+        "rows": [
+            {
+                **asdict(row),
+                "period_start": row.period_start.isoformat(),
+                "period_end": row.period_end.isoformat(),
+                "frequency": "monthly",
+                "unit": "percent",
+            }
+            for row in rows
         ],
     }
 
@@ -352,6 +422,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         return _read_property_original(args)
     if args.source_id in {HK_GDP, TW_GDP} and args.series_code is not None:
         return _read_national_expenditure(args)
+    if args.source_id in {BIS_CPI, BIS_RATE}:
+        return _read_bis_history(args)
     if args.nonempty and (args.start is None or args.end is None or args.list_receipts):
         raise ValueError("--nonempty requires an observation range read without --list-receipts")
     if args.list_receipts:
