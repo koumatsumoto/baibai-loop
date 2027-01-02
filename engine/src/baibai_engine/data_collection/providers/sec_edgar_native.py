@@ -290,20 +290,75 @@ def _body_sizes(checkpoint: SecIntakeCurrent) -> dict[str, int]:
     return sizes
 
 
-def read_sec_intake_current(store: ObjectStore) -> SavedSecIntakeCurrent | None:
-    saved = read_private(store, SEC_INTAKE_CURRENT_KEY, max_bytes=_MAX_CURRENT_BYTES)
-    if saved is None:
-        return None
+def _decode_intake_checkpoint(body: bytes) -> SecIntakeCurrent:
     dec = zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max: 23})
     try:
-        payload = dec.decompress(saved.payload, _MAX_EXPANDED_BYTES + 1)
+        payload = dec.decompress(body, _MAX_EXPANDED_BYTES + 1)
     except zstd.ZstdError as error:
         raise LakePublishError("SEC intake checkpoint is not a zstd frame") from error
     if len(payload) > _MAX_EXPANDED_BYTES or not dec.eof or dec.unused_data:
         raise LakePublishError("SEC intake checkpoint is not a complete bounded frame")
     checkpoint = SecIntakeCurrent.model_validate_json(payload)
     _body_sizes(checkpoint)
-    return SavedSecIntakeCurrent(checkpoint, saved.etag)
+    return checkpoint
+
+
+def read_sec_intake_current(store: ObjectStore) -> SavedSecIntakeCurrent | None:
+    saved = read_private(store, SEC_INTAKE_CURRENT_KEY, max_bytes=_MAX_CURRENT_BYTES)
+    if saved is None:
+        return None
+    return SavedSecIntakeCurrent(_decode_intake_checkpoint(saved.payload), saved.etag)
+
+
+def _read_local_sec_bytes(
+    root: Path,
+    key: str,
+    *,
+    digest: str,
+    max_bytes: int,
+    exact_size: int | None = None,
+) -> bytes:
+    # Local reads use an independently fixed digest, not synthesized S3 metadata.
+    if re.fullmatch(_DIGEST, digest) is None:
+        raise ValueError("invalid local SEC object SHA-256")
+    try:
+        root = root.resolve()
+        path = (root / key).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            raise LakePublishError("local SEC object is unavailable")
+        with path.open("rb") as stream:
+            body = stream.read(max_bytes + 1)
+    except OSError as error:
+        raise LakePublishError("local SEC object is unavailable") from error
+    if (
+        not 0 < len(body) <= max_bytes
+        or (exact_size is not None and len(body) != exact_size)
+        or sha256(body).hexdigest() != digest
+    ):
+        raise LakePublishError("local SEC object failed integrity")
+    return body
+
+
+def read_local_sec_intake(root: Path, *, checkpoint_sha256: str) -> SecIntakeCurrent:
+    """Read the independently fixed bytes of one retained SEC intake checkpoint."""
+    return _decode_intake_checkpoint(
+        _read_local_sec_bytes(
+            root,
+            SEC_INTAKE_CURRENT_KEY,
+            digest=checkpoint_sha256,
+            max_bytes=_MAX_CURRENT_BYTES,
+        )
+    )
+
+
+def read_local_sec_original(root: Path, receipt: SecRawReceipt) -> bytes:
+    return _read_local_sec_bytes(
+        root,
+        _body_key(receipt.body_sha256),
+        digest=receipt.body_sha256,
+        max_bytes=receipt.size,
+        exact_size=receipt.size,
+    )
 
 
 def _require_identity_progress(old: SecIntakeCurrent, new: SecIntakeCurrent) -> None:

@@ -59,6 +59,7 @@ from baibai_engine.storage.objects.r2 import (
 from baibai_jobs.integration.us_daily_handoff import receive_us_daily_calendar, write_calendar_proof
 from baibai_jobs.integration.us_sec_source import (
     RetainedSecFilingUnavailable,
+    read_local_retained_sec_filing,
     read_retained_sec_filing,
 )
 from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
@@ -277,6 +278,12 @@ def build_parser() -> _Parser:
     filing.add_argument("--period-end", type=date.fromisoformat, required=True)
     filing.add_argument("--cutoff", required=True)
     filing.add_argument(
+        "--sec-mirror",
+        nargs=2,
+        metavar=("ROOT", "CHECKPOINT_SHA256"),
+        help="read only this private local mirror and its independently fixed SEC checkpoint",
+    )
+    filing.add_argument(
         "--output",
         type=Path,
         required=True,
@@ -397,24 +404,35 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             if os.path.lexists(args.output):
                 stage = "retained SEC output"
                 raise FileExistsError("use a new private output")
-            stage = "retained SEC storage setup"
-            store = Boto3R2Store(bucket="baibai-stores")
-            stage = "retained SEC filing"
             try:
-                with closing(store):
-                    raw, accepted_at = read_retained_sec_filing(
-                        store,
+                if args.sec_mirror is not None:
+                    raw, accepted_at = read_local_retained_sec_filing(
+                        Path(args.sec_mirror[0]),
+                        checkpoint_sha256=args.sec_mirror[1],
                         cik=args.cik,
                         accession=args.accession,
                         period_end=args.period_end,
                         cutoff=cutoff,
                     )
+                else:
+                    stage = "retained SEC storage setup"
+                    store = Boto3R2Store(bucket="baibai-stores")
+                    stage = "retained SEC filing"
+                    with closing(store):
+                        raw, accepted_at = read_retained_sec_filing(
+                            store,
+                            cik=args.cik,
+                            accession=args.accession,
+                            period_end=args.period_end,
+                            cutoff=cutoff,
+                        )
             except RetainedSecFilingUnavailable as error:
                 print(f"FAIL retained SEC filing: {error.reason}", file=sys.stderr)
                 return 2
             except R2Error:
                 # A read failure says nothing about whether the issuer filed.
-                stage = "retained SEC storage read"
+                if stage != "retained SEC storage setup":
+                    stage = "retained SEC storage read"
                 raise
             filing_json = canonical_json(
                 {

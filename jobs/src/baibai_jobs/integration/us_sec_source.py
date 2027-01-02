@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from functools import partial
 from pathlib import Path
 from threading import Lock
 from time import monotonic, sleep
@@ -51,6 +52,8 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     SecOriginalStore,
     SecRawReceipt,
     SecYearEndReleaseReceipts,
+    read_local_sec_intake,
+    read_local_sec_original,
     read_sec_intake_current,
     read_sec_original,
     write_sec_intake_current,
@@ -309,15 +312,24 @@ def read_saved_sec_directory(
 def read_saved_sec_json(
     store: VerifiedObjectMetadataReader, receipt: SecRawReceipt, query: SecEdgarQuery
 ) -> SecEdgarReceipt:
+    return _restore_saved_sec_json(receipt, query, partial(_read_saved_sec_body, store))
+
+
+def _read_saved_sec_body(store: VerifiedObjectMetadataReader, ref: SecRawReceipt) -> bytes:
+    return read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size)
+
+
+def _restore_saved_sec_json(
+    receipt: SecRawReceipt, query: SecEdgarQuery, read_body: Callable[[SecRawReceipt], bytes]
+) -> SecEdgarReceipt:
     if receipt.url != query.url or receipt.attempt_id is None or receipt.receipt_id is None:
         raise ValueError("SEC JSON ref differs from the native request")
-    body = read_sec_original(store, body_sha256=receipt.body_sha256, size=receipt.size)
     return restore_sec_edgar_receipt(
         query,
         received_at=receipt.received_at,
         attempt_id=receipt.attempt_id,
         receipt_id=receipt.receipt_id,
-        body=body,
+        body=read_body(receipt),
     )
 
 
@@ -328,6 +340,16 @@ def _read_saved_sec_archive(
     *,
     read_body: Callable[[SecRawReceipt], bytes] | None = None,
 ) -> SecFilingDocumentReceipt:
+    return _restore_saved_sec_archive(
+        ref, query, read_body if read_body is not None else partial(_read_saved_sec_body, store)
+    )
+
+
+def _restore_saved_sec_archive(
+    ref: SecRawReceipt,
+    query: SecFilingDocumentQuery,
+    read_body: Callable[[SecRawReceipt], bytes],
+) -> SecFilingDocumentReceipt:
     if ref.url != query.url or ref.attempt_id is None:
         raise ValueError("saved SEC archive does not identify the requested original")
     raw = SecFilingDocumentReceipt(
@@ -335,9 +357,7 @@ def _read_saved_sec_archive(
         ref.attempt_id,
         ref.received_at,
         ref.status_code,
-        read_body(ref)
-        if read_body is not None
-        else read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size),
+        read_body(ref),
         None,
         ref.headers,
     )
@@ -435,12 +455,56 @@ def read_retained_sec_filing(
     store: SecOriginalStore, *, cik: str, accession: str, period_end: date, cutoff: datetime
 ) -> tuple[SecFilingDocumentReceipt, datetime]:
     """Return the retained primary body and SEC acceptance clock for this exact filing."""
+
+    def read_checkpoint() -> SecIntakeCurrent | None:
+        saved = read_sec_intake_current(store)
+        return None if saved is None else saved.checkpoint
+
+    return _read_retained_sec_filing(
+        read_checkpoint,
+        partial(_read_saved_sec_body, store),
+        cik=cik,
+        accession=accession,
+        period_end=period_end,
+        cutoff=cutoff,
+    )
+
+
+def read_local_retained_sec_filing(
+    mirror: Path,
+    *,
+    checkpoint_sha256: str,
+    cik: str,
+    accession: str,
+    period_end: date,
+    cutoff: datetime,
+) -> tuple[SecFilingDocumentReceipt, datetime]:
+    """Return the same filing evidence from a fixed private local checkpoint only."""
+    return _read_retained_sec_filing(
+        partial(read_local_sec_intake, mirror, checkpoint_sha256=checkpoint_sha256),
+        partial(read_local_sec_original, mirror),
+        cik=cik,
+        accession=accession,
+        period_end=period_end,
+        cutoff=cutoff,
+    )
+
+
+def _read_retained_sec_filing(
+    read_checkpoint: Callable[[], SecIntakeCurrent | None],
+    read_body: Callable[[SecRawReceipt], bytes],
+    *,
+    cik: str,
+    accession: str,
+    period_end: date,
+    cutoff: datetime,
+) -> tuple[SecFilingDocumentReceipt, datetime]:
     query = SecFilingDocumentQuery(cik, accession)
     if cutoff.utcoffset() is None:
         raise ValueError("SEC filing cutoff requires an offset")
-    saved = _verify_retained_filing_read("checkpoint_unverified", read_sec_intake_current, store)
-    issuer = None if saved is None else saved.checkpoint.issuers.get(query.issuer_cik)
-    if saved is None or issuer is None:
+    checkpoint = _verify_retained_filing_read("checkpoint_unverified", read_checkpoint)
+    issuer = None if checkpoint is None else checkpoint.issuers.get(query.issuer_cik)
+    if checkpoint is None or issuer is None:
         raise RetainedSecFilingUnavailable("checkpoint_binding_missing")
     # An absent or too-late filing cannot become usable by reopening Submissions.
     refs = issuer.filings.get(accession)
@@ -451,31 +515,31 @@ def read_retained_sec_filing(
     submissions = issuer.submissions
     if submissions is None or submissions.received_at > cutoff:
         # Only the current general-source receipt is eligible as an alternate.
-        identity = saved.checkpoint.identity
+        identity = checkpoint.identity
         submissions = identity.submissions.get(query.issuer_cik) if identity is not None else None
     if submissions is None or submissions.received_at > cutoff:
         raise RetainedSecFilingUnavailable("submissions_unavailable_at_cutoff")
     sub = _verify_retained_filing_read(
         "original_unverified",
-        read_saved_sec_json,
-        store,
+        _restore_saved_sec_json,
         submissions,
         SecEdgarQuery("submissions", query.issuer_cik),
+        read_body,
     )
     filing = read_sec_periodic_submission_metadata(sub, accession, cutoff=cutoff)
     if filing is None or filing.report_end != period_end:
         raise RetainedSecFilingUnavailable("filing_mismatch")
     index = _verify_retained_filing_read(
-        "original_unverified", _read_saved_sec_archive, store, refs.index, query
+        "original_unverified", _restore_saved_sec_archive, refs.index, query, read_body
     )
     if not _index_matches(index, filing, cutoff=cutoff):
         raise RetainedSecFilingUnavailable("filing_mismatch")
     primary = _verify_retained_filing_read(
         "original_unverified",
-        _read_saved_sec_archive,
-        store,
+        _restore_saved_sec_archive,
         refs.cover,
         SecFilingDocumentQuery(query.issuer_cik, accession, filing.primary_document),
+        read_body,
     )
     if not _primary_matches(primary, filing, cutoff=cutoff):
         raise RetainedSecFilingUnavailable("filing_mismatch")
