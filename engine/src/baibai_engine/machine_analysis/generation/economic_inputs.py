@@ -151,15 +151,18 @@ def _row_digest(row: tuple[Any, ...]) -> str:
 def _recipe(rules_path: Path) -> str:
     """Require the same installed engine/config and runtime; never fetch old code.
 
-    A conservative whole-package fingerprint also notices changes in parser helpers
-    and source bindings. Unrelated engine edits can require the old installation;
-    it is not a promise that a label or a Git branch can reconstruct that environment.
+    A conservative package fingerprint also notices changes in parser helpers
+    and source bindings. The independent World publisher's domain only reads these
+    observations; changes there cannot alter their calculation. Other engine edits
+    can require the old installation; a label or Git branch is not that environment.
     """
     package = Path(__file__).resolve().parents[2]
     files = {
         str(path.relative_to(package)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(package.rglob("*"))
-        if path.is_file() and path.suffix in {".py", ".yaml", ".sql"}
+        if path.is_file()
+        and path.suffix in {".py", ".yaml", ".sql"}
+        and not path.is_relative_to(package / "world_economy")
     }
     return _digest(
         {

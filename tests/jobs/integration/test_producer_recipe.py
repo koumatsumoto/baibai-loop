@@ -40,16 +40,18 @@ def repo(tmp_path):
 def test_independent_publication_web_and_documents_can_change_git_without_recipe(repo):
     previous = _git(repo, "rev-parse", "HEAD")
     before = producer_recipe_sha256(repo)
-    # Exact file scopes responsible for the 12/26 unnecessary late regeneration.
+    # Independent publication and presentation changes must not regenerate Machine.
     for path in (
         "docs/reference/stock-assessment.md",
         "jobs/OPERATIONS.md",
         "jobs/src/baibai_jobs/publication/opportunities.py",
         "jobs/src/baibai_jobs/publication/strategy.py",
+        "jobs/src/baibai_jobs/publication/world.py",
         "engine/src/baibai_engine/strategy_lab/definition.py",
         "engine/src/baibai_engine/strategy_lab/comparison.py",
         "engine/src/baibai_engine/strategy_lab/source.py",
         "engine/src/baibai_engine/strategy_lab/artifact.py",
+        "engine/src/baibai_engine/world_economy/projection.py",
         "engine/src/baibai_engine/cli/strategy.py",
         "tests/jobs/publication/test_opportunities.py",
         "web/frontend/src/components/OpportunityModelChart.tsx",
@@ -68,6 +70,9 @@ def test_independent_publication_web_and_documents_can_change_git_without_recipe
         "engine/src/baibai_engine/primitives/stocks.py",
         "engine/src/baibai_engine/storage/schema.sql",
         "engine/src/baibai_engine/data_collection/catalog.yaml",
+        "engine/src/baibai_engine/data_collection/providers/world_macro.py",
+        "engine/src/baibai_engine/machine_analysis/observations/world_economy/macro.py",
+        "engine/src/baibai_engine/machine_analysis/models/market_context/us_industry.py",
         "jobs/src/baibai_jobs/integration/models.py",
         "engine/src/baibai_engine/cli/app.py",
         "jobs/src/baibai_jobs/cli.py",
