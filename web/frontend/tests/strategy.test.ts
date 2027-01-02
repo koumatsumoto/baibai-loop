@@ -206,6 +206,44 @@ describe('strategy publication display', () => {
     } finally { info.mockRestore() }
   })
 
+  it('distinguishes no paired verdict from paired verdicts with no qualifying reports', () => {
+    // Both fixtures have an unbound recession role; only the known usual shortfall
+    // decides both policies. A lack of scatter points is independent of this count.
+    const neither: StrategyRow = {
+      ...unknown, usual_terminal_value: '108', usual_return: '0.0735393818544367',
+      baseline_status: 'not_meet', proposal_status: 'not_meet', cohort: 'neither',
+    }
+    function renderSingle(item: StrategyRow, paired: number) {
+      const experiment = {
+        ...synthetic.experiment,
+        source: { ...synthetic.experiment.source, report_count: 1 },
+        reference: { supported: 0, undetermined: 1, not_supported: 0 },
+        counts: { both: 0, baseline_only: 0, proposal_only: 0, neither: paired, unknown: 1 - paired },
+        coverage: { total: 1, usual_bound: 1, recession_bound: 0, paired_decidable: paired },
+        rows: [item],
+      }
+      const view = parseStrategyView({ ...synthetic, experiment,
+        source_receipt: { ...synthetic.source_receipt, public_report_count: 1, selected_report_count: 1 } })
+      return render(createElement(StrategyLab, { view }))
+    }
+    const unavailable = renderSingle(unknown, 0)
+    expect(unavailable).toContain('両案を比較できる銘柄は未確認（0/1件）')
+    expect(unavailable).not.toContain('条件適合数（両案の適否判定')
+    expect(unavailable).not.toContain('両案の適否を判定できた銘柄の適合数：')
+    expect(unavailable).not.toContain('style="width:0%"')
+    expect(unavailable).toContain('比較不能 · 1件')
+    const noneQualify = renderSingle(neither, 1)
+    expect(noneQualify).not.toContain('両案を比較できる銘柄は未確認')
+    expect(noneQualify).toContain('条件適合数（両案の適否判定 1/1件）')
+    expect(noneQualify).toContain('両案の適否を判定できた銘柄の適合数：0件から0件')
+    expect(noneQualify).toContain('両方で非適合 · 1件')
+    for (const html of [unavailable, noneQualify]) {
+      expect(html).toContain('通常・景気悪化の両方を確認できる銘柄がありません。')
+      expect(html).not.toContain('data-strategy-point=')
+      expect(html).toContain('比較する期末収益率の条件')
+    }
+  })
+
   it('links a report newly admitted by a relaxed condition even when the scatter has no adverse value', () => {
     // Same condition and price basis as the engine's single-row relaxation case.
     const added: StrategyRow = {
