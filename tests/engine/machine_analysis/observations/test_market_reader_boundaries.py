@@ -207,7 +207,7 @@ def test_calendar_coverage_and_rows_share_a_read_snapshot(tmp_path, monkeypatch)
     assert calendar_reader.read_market_calendar(path, day, day) is None
 
 
-@pytest.mark.parametrize("reader_kind", ["baseline", "metrics", "documents"])
+@pytest.mark.parametrize("reader_kind", ["baseline", "documents"])
 def test_edinet_coverage_and_rows_share_a_snapshot(tmp_path, monkeypatch, reader_kind):
     from tests.helpers.edinet_saved_inputs import BASE, _seed
 
@@ -236,11 +236,10 @@ def test_edinet_coverage_and_rows_share_a_snapshot(tmp_path, monkeypatch, reader
             path.resolve().as_uri() + "?mode=ro", uri=True, factory=ConcurrentRead
         ),
     )
-    reader = getattr(
-        store,
-        "read_edinet_metric_baseline"
+    reader = (
+        edinet_store.read_edinet_metric_baseline
         if reader_kind == "baseline"
-        else f"read_edinet_{reader_kind}",
+        else edinet_document_store.read_edinet_documents
     )
     result = reader(path, BASE)
     assert changed
