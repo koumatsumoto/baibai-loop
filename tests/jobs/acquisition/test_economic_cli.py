@@ -849,3 +849,93 @@ def test_explicit_retained_china_property_read_uses_source_specific_scope(
         assert read(document, received, "--published-on", "2026-11-30") == 1
         assert "--latest-retained" in capsys.readouterr().err
     assert sha256(db.read_bytes()).hexdigest() == digest
+
+
+def test_read_hong_kong_fixed_private_consumption_does_not_replace_gdp(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+    from contextlib import closing
+    from datetime import UTC, date, datetime
+    from hashlib import sha256
+
+    import baibai_jobs.acquisition.economic_cli as economic_cli
+    from baibai_engine.data_collection.providers.world_macro import accepted_document
+    from baibai_engine.data_collection.providers.world_macro_document import request_url
+    from baibai_engine.data_collection.providers.world_national_gdp_document import HK_GDP
+    from baibai_engine.data_collection.receipts.native_sources.documents import store_document
+    from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("retained read loaded acquisition environment")
+
+    monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
+    rows = [
+        {
+            "GDP_COMPONENT": code,
+            "GDP_COMPONENTDesc": label,
+            "freq": "Q",
+            "period": period,
+            "sv": "SA1",
+            "svDesc": measure,
+            "figure": value,
+            "sd_value": note,
+        }
+        for code, label, period, measure, value, note in [
+            ("", "Total", "202603", "HK$ million", 100, "r"),
+            ("", "Total", "202603", "Quarter-to-quarter % change", 1.1, "r"),
+            ("", "Total", "202606", "HK$ million", 100, "r"),
+            ("", "Total", "202606", "Quarter-to-quarter % change", 0, "r"),
+            ("", "Total", "202609", "HK$ million", 102, "r"),
+            ("", "Total", "202609", "Quarter-to-quarter % change", 1.9, "r"),
+            ("PCE", "Private consumption expenditure", "202609", "HK$ million", 58, "r"),
+            (
+                "PCE",
+                "Private consumption expenditure",
+                "202609",
+                "Quarter-to-quarter % change",
+                0,
+                "r,[φ3]",
+            ),
+        ]
+    ]
+    for year in (2024, 2025):
+        for month in ("03", "06", "09", "12"):
+            rows.extend(
+                [{**rows[0], "period": f"{year}{month}"}, {**rows[1], "period": f"{year}{month}"}]
+            )
+    payload = json.dumps(
+        {
+            "header": {
+                "title": "Seasonally adjusted Gross Domestic Product (GDP) and its major expenditure components in chained (2024) dollars, and implicit price deflator (IPD) of GDP",
+                "count": {"noOfRecords": len(rows)},
+                "status": {"code": 0},
+                "tablenote": ["[φ3] Figure denotes increase or decrease of less than 0.05%."],
+            },
+            "dataSet": rows,
+        }
+    ).encode()
+    received = datetime(2026, 10, 15, 1, tzinfo=UTC)
+    document = accepted_document(
+        HK_GDP,
+        payload,
+        url=request_url(HK_GDP, date(2026, 10, 1)),
+        received_at=received,
+        completed_through=date(2026, 10, 1),
+    )
+    path = tmp_path / "economic.sqlite"
+    with closing(initialize_database(path)) as connection, connection:
+        assert store_document(connection, document)
+    before = sha256(path.read_bytes()).hexdigest()
+    args = ["read", HK_GDP, "--db", str(path), "--series-code", "private_consumption"]
+    assert economic_main([*args, "--cutoff", received.isoformat()]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["body_sha256"] == sha256(payload).hexdigest()
+    assert result["request_key"] == "current"
+    assert {row["measure"]: row["value"] for row in result["rows"]} == {"level": 58, "G1": 0}
+    rounded = next(row for row in result["rows"] if row["measure"] == "G1")
+    assert rounded["status"] == "r,[φ3]"
+    assert "less than 0.05%" in rounded["definition"]
+    assert economic_main([*args, "--cutoff", "2026-10-15T00:00:00+00:00"]) == 2
+    assert "no retained" in capsys.readouterr().err
+    assert sha256(path.read_bytes()).hexdigest() == before

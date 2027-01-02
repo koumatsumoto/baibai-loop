@@ -13,6 +13,7 @@ from baibai_engine.data_collection.providers.world_national_gdp_document import 
     MY_GDP,
     SG_GDP,
     TW_GDP,
+    national_expenditure_rows,
 )
 from baibai_engine.machine_analysis.observations.world_economy.macro import parse_macro_document
 
@@ -215,3 +216,42 @@ def test_complete_current_bulk_cannot_discard_later_closed_quarter():
     )
     with pytest.raises(ValueError, match="current bulk"):
         parse_macro_document(narrowed)
+
+
+def test_taiwan_explicit_expenditure_uses_real_nonannual_rows_only():
+    def obs(item, period, kind, value):
+        return f"<Obs><Item>{item}</Item><TIME_PERIOD>{period}</TIME_PERIOD><FREQ>Q</FREQ><TYPE>{kind}</TYPE><Item_VALUE>{value}</Item_VALUE></Obs>"
+
+    private = "連鎖實質值(2021為參考年)_2.1民間消費"
+    capital = "連鎖實質值(2021為參考年)_2.3資本形成"
+    payload = (
+        '<DataSet Sender_NAME="行政院主計總處" Tab_NAME="經季節調整之國內生產毛額依支出分-季">'
+        + obs("金額(新臺幣百萬元)、" + private, "2026Q3", "原始值", 3042923)
+        + obs("金額(新臺幣百萬元)、" + private, "2026Q3", "年增率(%)", 5.62)
+        + obs("對上季增率(saqr,%)、" + private, "2026Q3", "原始值", 0.91)
+        + obs("對上季增率折成年率(saar,%)、" + private, "2026Q3", "原始值", 3.68)
+        + obs("金額(新臺幣百萬元)、" + private, "2026Q4", "原始值", 999)
+        + obs("對上季增率(saqr,%)、" + capital, "2026Q3", "原始值", 4.99)
+        + "</DataSet>"
+    ).encode()
+    selected = national_expenditure_rows(
+        TW_GDP, payload, component="private_consumption", completed_through=date(2026, 9, 30)
+    )
+    assert {row.measure: row.value for row in selected} == {
+        "G1": 0.91,
+        "GY": 5.62,
+        "level": 3042923,
+    }
+    assert all(row.period_start == date(2026, 7, 1) for row in selected)
+    [capital_row] = national_expenditure_rows(
+        TW_GDP, payload, component="gross_capital_formation", completed_through=date(2026, 9, 30)
+    )
+    assert capital_row.value == 4.99
+    assert "not gross fixed capital formation" in capital_row.definition
+    with pytest.raises(ValueError, match="unsupported"):
+        national_expenditure_rows(
+            HK_GDP,
+            payload,
+            component="gross_capital_formation",
+            completed_through=date(2026, 9, 30),
+        )

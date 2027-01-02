@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import csv
 import io
 import json
@@ -66,12 +67,20 @@ def _dosm_rows(payload: bytes) -> Iterator[NationalGDPRow]:
         yield NationalGDPRow(first, measure, _number(row["value"]), "reported", definition)
 
 
+_GDP_FIRST_PERIOD = date(2023, 1, 1)
 _TW_REAL = "連鎖實質值(2021為參考年)_1.國內生產毛額:2__3合計"
-_TW_LEVEL = "金額(新臺幣百萬元)、" + _TW_REAL
-_TW_QOQ = "對上季增率(saqr,%)、" + _TW_REAL
+_TW_EXPENDITURE = {
+    "private_consumption": ("連鎖實質值(2021為參考年)_2.1民間消費", "private consumption"),
+    "gross_capital_formation": (
+        "連鎖實質值(2021為參考年)_2.3資本形成",
+        "gross capital formation (not gross fixed capital formation)",
+    ),
+}
 
 
-def _dgbas_rows(payload: bytes) -> Iterator[NationalGDPRow]:
+def _dgbas_rows(
+    payload: bytes, *, component: str = "gdp", first_period: date = _GDP_FIRST_PERIOD
+) -> Iterator[NationalGDPRow]:
     root = ET.fromstring(payload)
     if (
         root.tag != "DataSet"
@@ -79,23 +88,31 @@ def _dgbas_rows(payload: bytes) -> Iterator[NationalGDPRow]:
         or root.get("Tab_NAME") != "經季節調整之國內生產毛額依支出分-季"
     ):
         raise ValueError("DGBAS GDP source identity differs")
-    definition = "Taiwan DGBAS seasonally adjusted real GDP, chained volume reference year 2021"
+    if component == "gdp":
+        real, label = _TW_REAL, "GDP"
+    else:
+        real, label = _TW_EXPENDITURE[component]
+    level = "金額(新臺幣百萬元)、" + real
+    qoq = "對上季增率(saqr,%)、" + real
+    definition = (
+        f"Taiwan DGBAS seasonally adjusted real {label}, chained volume reference year 2021"
+    )
     for row in root.findall("Obs"):
         item = row.findtext("Item")
-        if item not in (_TW_LEVEL, _TW_QOQ):
+        if item not in (level, qoq):
             continue
         kind = row.findtext("TYPE")
         if kind not in ("原始值", "年增率(%)") or row.findtext("FREQ") != "Q":
             raise ValueError("DGBAS GDP series dimension differs")
-        if item == _TW_QOQ and kind == "年增率(%)":
+        if item == qoq and kind == "年增率(%)":
             continue  # No yearly change of the growth rate itself.
         period = re.fullmatch(r"(\d{4})Q([1-4])", row.findtext("TIME_PERIOD", ""))
         if period is None:
             raise ValueError("DGBAS GDP quarter differs")
         first = _quarter_start(int(period[1]), int(period[2]) * 3 - 2)
-        if first < date(2023, 1, 1):
+        if first < first_period:
             continue
-        measure = "G1" if item == _TW_QOQ else "GY" if kind == "年增率(%)" else "level"
+        measure = "G1" if item == qoq else "GY" if kind == "年增率(%)" else "level"
         yield NationalGDPRow(
             first, measure, _number(row.findtext("Item_VALUE")), "reported", definition
         )
@@ -107,7 +124,9 @@ _HK_TITLE = (
 )
 
 
-def _hk_rows(payload: bytes) -> Iterator[NationalGDPRow]:
+def _hk_rows(
+    payload: bytes, *, component: str = "gdp", first_period: date = _GDP_FIRST_PERIOD
+) -> Iterator[NationalGDPRow]:
     data = json.loads(payload, object_pairs_hook=unique_json_object)
     if not isinstance(data, dict):
         raise ValueError("Hong Kong GDP source is not an object")
@@ -124,8 +143,13 @@ def _hk_rows(payload: bytes) -> Iterator[NationalGDPRow]:
         or count.get("noOfRecords") != len(rows)
     ):
         raise ValueError("Hong Kong GDP source identity or completeness differs")
+    code, label, subject = (
+        ("", "Total", "GDP")
+        if component == "gdp"
+        else ("PCE", "Private consumption expenditure", "private consumption expenditure")
+    )
     definition = (
-        "Hong Kong Census and Statistics Department real GDP, "
+        f"Hong Kong Census and Statistics Department real {subject}, "
         "chained 2024 dollars, seasonally adjusted"
     )
     for item in rows:
@@ -133,8 +157,8 @@ def _hk_rows(payload: bytes) -> Iterator[NationalGDPRow]:
             raise ValueError("Hong Kong GDP data row is not an object")
         row = cast(dict[str, object], item)
         if (
-            row.get("GDP_COMPONENT") != ""
-            or row.get("GDP_COMPONENTDesc") != "Total"
+            row.get("GDP_COMPONENT") != code
+            or row.get("GDP_COMPONENTDesc") != label
             or row.get("sv") != "SA1"
         ):
             continue
@@ -145,13 +169,22 @@ def _hk_rows(payload: bytes) -> Iterator[NationalGDPRow]:
         if not isinstance(period, str) or not re.fullmatch(r"\d{4}(03|06|09|12)", period):
             raise ValueError("Hong Kong GDP period differs")
         first = _quarter_start(int(period[:4]), int(period[4:]) - 2)
-        if first < date(2023, 1, 1):
+        if first < first_period:
             continue
         value, note = row.get("figure"), row.get("sd_value")
         if (value is not None and not isinstance(value, (int, float))) or not isinstance(note, str):
             raise ValueError("Hong Kong GDP observation differs")
         measure = "level" if desc == "HK$ million" else "G1"
-        yield NationalGDPRow(first, measure, _number(value), note or "reported", definition)
+        row_definition = definition
+        if component != "gdp" and "[φ3]" in note:
+            notes = header.get("tablenote")
+            if (
+                not isinstance(notes, list)
+                or "[φ3] Figure denotes increase or decrease of less than 0.05%." not in notes
+            ):
+                raise ValueError("Hong Kong rounded observation definition differs")
+            row_definition += "; published figure denotes increase or decrease of less than 0.05%"
+        yield NationalGDPRow(first, measure, _number(value), note or "reported", row_definition)
 
 
 _SG_TITLE = (
@@ -225,3 +258,40 @@ def national_gdp_rows(source_id: str, payload: bytes) -> Iterator[NationalGDPRow
         yield from _singstat_rows(payload)
     else:
         raise ValueError("unknown national GDP source")
+
+
+def national_expenditure_rows(
+    source_id: str, payload: bytes, *, component: str, completed_through: date
+) -> tuple[NationalGDPRow, ...]:
+    """Select one named component of the same retained national-account document, not GDP."""
+    if (
+        component not in _TW_EXPENDITURE
+        or (source_id == HK_GDP and component != "private_consumption")
+        or source_id not in (HK_GDP, TW_GDP)
+    ):
+        raise ValueError("unsupported retained national expenditure component")
+    # Anchor the last twenty calendar quarters to the retained edition boundary.
+    month = (completed_through.month - 1) // 3 * 3 + 1
+    last = date(completed_through.year, month, 1)
+    if completed_through != date(
+        last.year, month + 2, calendar.monthrange(last.year, month + 2)[1]
+    ):
+        raise ValueError("national expenditure receipt lacks a completed calendar quarter")
+    index = last.year * 12 + last.month - 1 - 57
+    first = date(index // 12, index % 12 + 1, 1)
+    rows = (
+        _hk_rows(payload, component=component, first_period=first)
+        if source_id == HK_GDP
+        else _dgbas_rows(payload, component=component, first_period=first)
+    )
+    selected: dict[tuple[date, str], NationalGDPRow] = {}
+    for row in rows:
+        if row.period_start > last:
+            continue
+        key = (row.period_start, row.measure)
+        if key in selected:
+            raise ValueError("duplicate national expenditure observation coordinate")
+        selected[key] = row
+    if not selected:
+        raise ValueError("retained national expenditure component is unavailable")
+    return tuple(selected[key] for key in sorted(selected))

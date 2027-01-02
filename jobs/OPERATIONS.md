@@ -712,6 +712,8 @@ uv run --offline --no-sync baibai-jobs acquire-economic read mlit-existing-housi
   --db "${FIXED_INDICATORS_DB:?}"
 ```
 
+既存の香港C&SD 310-31007／台湾DGBAS dataset 6689 原本から実質GDP以外の支出構成が必要な個社調査は、`acquire-economic read world_hk_csd_gdp --series-code private_consumption --cutoff "${CUTOFF:?}" --db "${FIXED_INDICATORS_DB:?}"`（台湾は `world_tw_dgbas_gdp`、同 `private_consumption` または `gross_capital_formation`）で、実受領済み`current`原本の直近20暦四半期だけを選ぶ。香港の公表0.0%に[φ3]がある場合は絶対0.05%未満、台湾総資本形成は総固定資本形成と別。季調連鎖実質水準と公表非年率前期比（台湾の公表前年同期比のみ）を返す。新規通信・版間補完・World配信・他国の代理は行わない。
+
 国交省「建設工事受注動態統計調査」の `mlit-prime-construction-orders` は、上と同じコマンドの `refresh --recent` と `read --published-on ... --cutoff ...` で、[e-Statの月次公表](https://www.e-stat.go.jp/stat-search/files?layout=dataset&tclass1=000001168706&tclass2=000001168707&toukei=00600130&tstat=000001015811)から表Ⅰ-1「元請受注高」の公共機関・民間等を同版で読む。各公表時点のXLS（百万円、全国、名目、月次）を原本のまま保持する。表Ⅱの公共500万円以上、政府予算・出来高・個社売上とは別。調査日に実際に受領済みの版だけを使い、過去の公表版を復元しない。日次・L2・選抜へ自動投入しない。
 
 工事の構成が判断に関係する場合は、同じ `read` に `--series-code public-civil --series-code private-building` 等を繰り返して、既存原本から公共・民間等それぞれの `public-civil` / `public-building` / `public-machinery` / `private-civil` / `private-building` / `private-machinery`（土木／建築・建築設備／機械装置等工事）の列を名指しする。総額の `public` / `private` も選べる（指定なしは従来の総額2列）。これらは同表の列鍵であり、住宅専用・新設のみ・公共500万円以上や工事完成額ではない。名目の原XLS値を保持し、丸められた公表PDF値や別集計による補完・実質数量への推定はしない。2026年12月10日公表の10月分の例では民間等総額の前年同月比+7.2%に対し土木+18.1%、建築・建築設備+8.8%、機械装置等−14.0%。再取得なしで同版の過去月と比較できる。
