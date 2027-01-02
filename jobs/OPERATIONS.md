@@ -1254,6 +1254,8 @@ uv run baibai-engine investment-judgment market-context world-input \
   --asof "${ASOF:?}" --known-at "${AWARE_DATETIME:?}"
 ```
 
+為替は既存 `ecb-fx` の採用受領行から円/外貨1単位を同じ実参照日で計算する。`--fx INR 2026-12-31` のように実日付を名指しし、取引実効レートや過去初回公表を主張しない。新規・既存の長期貸出金利は同じ観測月だけを比較し、最新月は原系列ごとに明示する。中小企業短観（資金繰り・貸出態度）と米SLOOSの符号は異なる。 `--credit fred-drtscilm 2026-10-01` のように実観測座標で最新または対応比較の一点だけを選ぶ。現行L1原本・受領時刻/完全応答確認で読み、欠測は補わず、個社借換・売買判定へ直接反映しない。
+
 この出力は従来の `AssessmentInput` であり、固定世代・本文SHA・読戻しの実時刻・観測出典を持つ。市場判断を自動作成・発行するものではない。個社への伝達経路は実際の売上先、調達元、費用、契約・借換の一次資料で確認する（[市場環境判断](../.agents/skills/market-context-assessment/SKILL.md)）。GDP、為替、政策から企業の増減収率や売買を一律に決めない。
 
 <a id="strategy-review"></a>

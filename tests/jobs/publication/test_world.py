@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -7,12 +8,16 @@ import pytest
 from tests.helpers.r2_store import VerifiedMemoryR2Store
 
 from baibai_engine.cli.market_assessment import main as assessment_cli
+from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     store_document,
 )
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
-from baibai_engine.investment_judgment.market_assessment.world_input import world_assessment_input
+from baibai_engine.investment_judgment.market_assessment.world_input import (
+    world_assessment_input,
+    world_research_input,
+)
 from baibai_engine.machine_analysis.observations.world_economy.contracts import (
     WorldCapitalFlow,
     WorldObservation,
@@ -23,6 +28,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldTradeIndex,
     WorldTradeObservation,
 )
+from baibai_engine.machine_analysis.observations.world_economy.fx import read_fx_frames
 from baibai_engine.opportunities.model import OpportunityAssessment
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.world_economy.projection import build_world_view, read_world_documents
@@ -58,6 +64,7 @@ def project(
     trade=(),
     trade_indices=(),
     tic=(),
+    fx=(),
 ):
     [(family, document)] = list(read_world_documents(path, as_of=as_of, known_at=known_at))
     assert family == "macro"
@@ -144,6 +151,7 @@ def project(
         trade=trade,
         trade_indices=trade_indices,
         tic=tic,
+        fx=fx,
     )
 
 
@@ -675,3 +683,57 @@ def test_world_research_inputs_select_observed_rows_and_single_policy_fact(
     )
     assert "cutoff" in capsys.readouterr().err
     assert not app.exists()
+
+
+def test_fx_native_reference_keeps_optional_current_view_and_exact_research_key(stores, tmp_path):
+    private, serving, _, original = stores
+    before = publish(stores, tmp_path)
+    assert b'"fx"' not in before.serving.payload
+    path = tmp_path / "fx-canonical.sqlite"
+    path.write_bytes(original)
+    # Synthetic native rows only; no external rate or broker quote.
+    with closing(sqlite3.connect(path)) as connection, connection:
+        for day, idr in ((date(2026, 12, 30), "20000"), (AS_OF, "N/A")):
+            confirm_snapshot(
+                connection,
+                source_id="ecb-fx",
+                observed_at=day,
+                fetched_at=KNOWN - timedelta(hours=1),
+                records=[{"Date": day.isoformat(), "JPY": "180", "INR": "100", "IDR": idr}],
+            )
+        assert read_fx_frames(connection, as_of=AS_OF, known_at=KNOWN - timedelta(hours=2)) == ()
+    private.store_object("indicators.sqlite", path.read_bytes())
+
+    def with_fx(path, **kwargs):
+        with closing(sqlite3.connect(path)) as connection:
+            rows = read_fx_frames(connection, as_of=kwargs["as_of"], known_at=kwargs["known_at"])
+        return project(path, **kwargs, fx=rows)
+
+    expanded = publish(stores, tmp_path, with_fx)
+    view = expanded.receipt.bind(expanded.serving.payload)
+    [frame] = view.fx
+    assert frame.observed_at == AS_OF
+    assert view.generation != before.receipt.generation
+    assert view.macro == before.receipt.bind(before.serving.payload).macro
+    assert publish(stores, tmp_path, with_fx).serving == expanded.serving
+    assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]
+    selected = world_research_input(
+        expanded.serving.payload,
+        expanded.receipt,
+        as_of=AS_OF,
+        known_at=KNOWN,
+        fx=(("INR", AS_OF.isoformat()),),
+    )
+    assert selected["input"]["series_ids"] == ["ecb-fx"]
+    [selection] = selected["selections"]
+    assert selection["kind"] == "fx"
+    assert selection["observation"]["adopted_payload_sha256"] == frame.adopted_payload_sha256
+    assert selection["observation"]["quote"]["jpy_per_currency"] == 1.8
+    with pytest.raises(ValueError, match="unavailable"):
+        world_research_input(
+            expanded.serving.payload,
+            expanded.receipt,
+            as_of=AS_OF,
+            known_at=KNOWN,
+            fx=(("IDR", AS_OF.isoformat()),),
+        )

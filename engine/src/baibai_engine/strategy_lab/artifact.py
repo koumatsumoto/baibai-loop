@@ -220,30 +220,16 @@ class StrategyView(_StrategyContent):
             and self.market_assessment.recorded_at > self.published_at
         ):
             raise ValueError("strategy publication precedes the market judgment receipt")
-        if self.market_observation is not None:
-            volume = self.market_observation.existing_housing_volume
-            consumption = self.market_observation.us_real_consumption
-            delinquency = self.market_observation.us_bank_delinquency
-            if (
-                any(
-                    point.received_at > self.published_at
-                    for point in self.market_observation.all_points()
-                )
-                or (volume is not None and volume.received_at > self.published_at)
-                or (
-                    consumption is not None
-                    and consumption.collection_checked_at > self.published_at
-                )
-                or (
-                    delinquency is not None
-                    and any(
-                        item.collection_checked_at is not None
-                        and item.collection_checked_at > self.published_at
-                        for item in delinquency.series
-                    )
-                )
-            ):
-                raise ValueError("strategy publication precedes its economic observation receipts")
+        if self.market_observation is not None and (
+            any(
+                point.received_at > self.published_at
+                for point in self.market_observation.all_points()
+            )
+            or any(
+                clock > self.published_at for clock in self.market_observation.confirmation_clocks()
+            )
+        ):
+            raise ValueError("strategy publication precedes its economic observation receipts")
         if any(
             result is not None and review is None
             for result, review in (

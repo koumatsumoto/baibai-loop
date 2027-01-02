@@ -9,6 +9,17 @@ export interface AssessmentClaim {
 
 export type Cohort = 'both' | 'baseline_only' | 'proposal_only' | 'neither' | 'unknown'
 
+/**
+ * Compare the same retained loan observation month; never subtract another month.
+ */
+export interface CommonLoanRates {
+  unit: 'annual_percent'
+  new_long_term: MarketPoint
+  stock_long_term: MarketPoint
+  stock_short_term: MarketPoint | null
+  new_minus_stock_long_pp: number
+}
+
 export interface ComparisonCounts {
   both: number
   baseline_only: number
@@ -54,6 +65,30 @@ export interface ConsumptionWindowChange {
   period_end: string
   activity_pct: number
   household_pct: number
+}
+
+/**
+ * Actual retained loan rates or survey net responses, not issuer credit costs.
+ */
+export interface CreditConditionSeries {
+  series_id: CreditConditionSeriesId
+  unit: 'annual_percent' | 'percentage_points'
+  latest: MarketPoint | null
+  comparison: MarketPoint | null
+  comparison_months: 3 | 12
+  change_pp: number | null
+  collection_checked_at: string | null
+  collection_sha256: string | null
+}
+
+export type CreditConditionSeriesId = 'boj-stock-short-loan-rate' | 'boj-stock-long-loan-rate' | 'boj-tankan-sme-funding-position' | 'boj-tankan-sme-lending-attitude' | 'fred-drtscilm'
+
+/**
+ * Existing bank pricing and availability observations, never an investment signal.
+ */
+export interface CreditConditions {
+  series: CreditConditionSeries[]
+  common_loan_rates: CommonLoanRates | null
 }
 
 export type Currency = 'JPY' | 'USD'
@@ -429,6 +464,7 @@ export interface MarketObservation {
   us_real_consumption: UsRealConsumptionComparison | null
   renovation_orders?: RenovationOrdersComparison | null
   us_bank_delinquency?: UsBankDelinquencyObservation | null
+  credit_conditions?: CreditConditions | null
 }
 
 /**
@@ -833,6 +869,27 @@ export interface WorldCapitalFlow {
 }
 
 /**
+ * A complete dated reference row; receipt SHA is of retained native gzip JSON.
+ */
+export interface WorldFxFrame {
+  source_id: 'ecb-fx'
+  source_url: 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip'
+  observed_at: string
+  received_at: string
+  checked_at: string | null
+  adopted_payload_sha256: string
+  jpy_per_eur: number | null
+  quotes: WorldFxQuote[]
+}
+
+export interface WorldFxQuote {
+  currency: string
+  area_ids: string[]
+  currency_per_eur: number | null
+  jpy_per_currency: number | null
+}
+
+/**
  * An actual measure on its own definition. No score or national ranking.
  */
 export interface WorldObservation {
@@ -966,6 +1023,7 @@ export interface WorldView {
   trade?: WorldTradeObservation[]
   trade_indices?: WorldTradeIndex[]
   tic?: WorldTicObservation[]
+  fx?: WorldFxFrame[]
   market_observation: MarketObservation | null
   generation: string
   as_of: string
