@@ -248,10 +248,10 @@ def prepare_world_view(
                 if index.period_end <= as_of and index.published_on <= as_of:
                     trade_indices.append(index)
         elif family == "tic":
-            for row in parse_tic_document(document):
-                verify_world_receipt(document, digest, row.receipt)
-                if row.period_end <= as_of and row.published_on <= as_of:
-                    tic.append(row)
+            for tic_row in parse_tic_document(document):
+                verify_world_receipt(document, digest, tic_row.receipt)
+                if tic_row.period_end <= as_of and tic_row.published_on <= as_of:
+                    tic.append(tic_row)
         else:
             for event in parse_policy_document(document):
                 verify_world_receipt(document, digest, event.receipt)
