@@ -37,6 +37,12 @@ goods loaded onto a vessel at the port of loading and in transit on the final mo
 of transit before 12:01 a.m. eastern time on July 24, 2026, and entered for
 consumption or withdrawn from warehouse for consumption before 12:01 a.m. eastern
 time on July 28, 2026, shall not be subject to such additional duty
+9. Cambodia: Determination of Action
+determined to impose 8.5 percent tariffs on products of Cambodia, except as provided in Annex I and Annex II, Parts A and F, of this Notice.
+10. Canada: Determination of Action
+12. China, People's Republic of: Determination of Action
+determined to impose 14.5 percent tariffs on products of China, except as provided in Annex I and Annex II, Part A, of this Notice.
+13. Colombia: Determination of Action
 24. India: Determination of Action
 determined to impose 11 percent tariffs on products of India, except as provided in Annex I and Annex II, Part A
 25. Indonesia: Determination of Action
@@ -47,6 +53,9 @@ determined to impose 13 percent tariffs net of MFN on products of Japan, except 
 MFN tariff is less than 13 percent; Section 301 tariff shall be 13 percent;
 MFN tariff is greater than or equal to 13 percent; Section 301 tariff applied shall be zero.
 29. Jordan: Determination of Action
+60. Vietnam: Determination of Action
+determined to impose 12.75 percent tariffs on products of Vietnam, except as provided in Annex I and Annex II, Part A, of this Notice.
+III. USTR Responses to Significant Comments
 </pre>"""
 PIB_BODY = """<div id="thd1">Ministry of Heavy Industries 25 NOV 2026 3:56PM</div>
 <div id="condiv">PLI Scheme for Automobile and Auto Component Industry
@@ -78,7 +87,18 @@ def _document(source_id, body):
 @pytest.mark.parametrize(
     ("source_id", "body", "expected"),
     [
-        (USTR, USTR_BODY, (("statutory_rate", 11), ("statutory_rate", 9), ("statutory_rate", 13))),
+        (
+            USTR,
+            USTR_BODY,
+            (
+                ("statutory_rate", 11),
+                ("statutory_rate", 9),
+                ("statutory_rate", 13),
+                ("statutory_rate", 12.75),
+                ("statutory_rate", 14.5),
+                ("statutory_rate", 8.5),
+            ),
+        ),
         (
             PIB_AUTO,
             PIB_BODY,
@@ -117,6 +137,17 @@ def test_native_policy_facts_keep_receipt_and_distinct_meaning(source_id, body, 
         assert event.effective_from == date(2026, 7, 24)
         assert event.effective_through is None
         assert event.receipt.released_at is None
+        assert tuple(fact.label for fact in event.facts) == (
+            "インド原産品の追加制度税率（例外あり）",
+            "インドネシア原産品の追加制度税率（例外あり）",
+            "日本原産品のMFN＋301条合算閾値（例外あり）",
+            "ベトナム原産品の追加制度税率（例外あり）",
+            "中国原産品の追加制度税率（例外あり）",
+            "カンボジア原産品の追加制度税率（例外あり）",
+        )
+        assert all(fact.unit == "%" for fact in event.facts)
+        assert "インド・日本・ベトナム・中国はII A" in event.scope
+        assert "インドネシアはII A・L、カンボジアはII A・F" in event.scope
     elif source_id == PIB_AUTO:
         assert event.status == "implementation_reported"
         assert event.receipt.released_at is not None
@@ -142,6 +173,24 @@ def test_native_policy_facts_keep_receipt_and_distinct_meaning(source_id, body, 
             USTR_BODY,
             "MFN tariff is greater than or equal to 13 percent",
             "MFN tariff is greater than 12.5 percent",
+        ),
+        (
+            USTR,
+            USTR_BODY,
+            "products of Cambodia, except as provided in Annex I and Annex II, Parts A and F,",
+            "products of Cambodia, except as provided in Annex I and Annex II, Part A,",
+        ),
+        (
+            USTR,
+            USTR_BODY,
+            "products of China, except as provided in Annex I and Annex II, Part A,",
+            "products of China, except as provided in Annex I and Annex II, Parts A and L,",
+        ),
+        (
+            USTR,
+            USTR_BODY,
+            "12.75 percent tariffs on products of Vietnam,",
+            "12.75 percent tariffs net of MFN on products of Vietnam,",
         ),
         (PIB_AUTO, PIB_BODY, "inception has reached ₹500 crore", "target is ₹500 crore"),
         (NIST_CHIPS, NIST_BODY, "up to $250 million", "$250 million already paid"),
