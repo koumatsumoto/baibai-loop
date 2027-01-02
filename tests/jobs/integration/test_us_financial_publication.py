@@ -194,6 +194,7 @@ def _financial_input(
             ("RestrictedCashCurrent", 5),
             ("RestrictedCashNoncurrent", 6),
             ("AvailableForSaleSecuritiesDebtSecuritiesCurrent", 5858175000),
+            ("LongTermNotesPayable", 2779500000),
         ):
             concepts[tag] = {
                 "units": {
@@ -564,6 +565,7 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
         "us-gaap:RestrictedCashCurrent": "5",
         "us-gaap:RestrictedCashNoncurrent": "6",
         "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent": "5858175000",
+        "us-gaap:LongTermNotesPayable": "2779500000",
     }
     before = reported_issuer_cash_notes(prior_payload)
     after = reported_issuer_cash_notes(payload)
@@ -572,6 +574,7 @@ def test_reported_balance_facts_reach_research_without_debt_inference_or_selecti
     assert {k: val for k, val in note.items() if k != "interpretation"} == balance
     assert not {"net_cash", "total_debt", "debt", "available_cash", "fcf"}.intersection(note)
     assert "現金や余剰資金とはみなさない" in note["interpretation"]
+    assert "額面・転換条件と他の債務との重複を原表で確認" in note["interpretation"]
     assert prior_payload["operands"] == payload["operands"]
     assert (
         opportunity(

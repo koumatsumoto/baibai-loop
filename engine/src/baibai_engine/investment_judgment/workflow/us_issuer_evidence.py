@@ -363,6 +363,12 @@ def reported_balance_facts(issuer: SecIssuerFinancialObservations) -> dict[str, 
                 else ""
             )
             + (
+                "非流動の支払債務（notes payable）は流動分を含まない。"
+                "額面・転換条件と他の債務との重複を原表で確認。"
+                if any(row.concept == "us-gaap:LongTermNotesPayable" for row in balance.facts)
+                else ""
+            )
+            + (
                 "通常の非支配持分が報告されているため、帰属先と資金移動制約の確認までは"
                 "連結CFと現預金を普通株主に全額帰属させない。"
                 "非支配株主への配当実支払は帰属割合ではない。"

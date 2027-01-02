@@ -112,6 +112,7 @@ type SecBalanceConcept = Literal[
     "us-gaap:RestrictedCashCurrent",
     "us-gaap:RestrictedCashNoncurrent",
     "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+    "us-gaap:LongTermNotesPayable",
 ]
 _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:CashAndCashEquivalentsAtCarryingValue",
@@ -135,6 +136,7 @@ _BALANCE_CONCEPTS: tuple[SecBalanceConcept, ...] = (
     "us-gaap:RestrictedCashCurrent",
     "us-gaap:RestrictedCashNoncurrent",
     "us-gaap:AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+    "us-gaap:LongTermNotesPayable",
 )
 
 

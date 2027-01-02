@@ -43,6 +43,7 @@ RESTRICTED_TAGS = (
 DEBT_C = "LongTermDebtCurrent"
 DEBT_NC = "LongTermDebtNoncurrent"
 LONG_TERM_DEBT = "LongTermDebt"
+NOTES_NC = "LongTermNotesPayable"
 DEBT_LEASE_NC = "LongTermDebtAndCapitalLeaseObligations"
 DEBT_LEASE_C = "LongTermDebtAndCapitalLeaseObligationsCurrent"
 DEBT_LEASE_TOTAL = "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities"
@@ -273,6 +274,46 @@ def test_reported_debt_lines_remain_separate_report_end_facts(end, observed):
     ]
 
 
+def test_gme_notes_payable_is_separate_from_other_debt():
+    # GME 2026-10-31 10-Q (0001326380-26-000075), exact reported amounts
+    # and instant dates in a synthetic annual receipt, with an overlap control.
+    source = _annual(date(2026, 10, 31))
+    older = [
+        _row(source, 4162600000, end="2025-11-01"),
+        _row(source, 4164300000, end="2026-01-31"),
+    ]
+    source = _with_facts(
+        source,
+        {
+            CASH: {"USD": [_row(source, 5139900000)]},
+            LONG_TERM_DEBT: {"USD": [_row(source, 2779500000)]},
+            NOTES_NC: {
+                "USD": [
+                    *older,
+                    _row(source, 2779500000),
+                    _row(source, 1, accn=f"{_ALPHABET}-26-000088"),
+                ],
+            },
+        },
+    )
+    actual = _observe(source)
+    assert actual is not None
+    assert actual.measurement_date == source.report_end
+    assert actual.filing == source.filing
+    assert actual.companyfacts_body_sha256 == source.capture.body_sha256
+    assert [(row.concept, row.amount, row.fact_paths) for row in actual.facts] == [
+        (f"us-gaap:{tag}", Decimal(amount), (f"/facts/us-gaap/{tag}/units/USD/{index}",))
+        for tag, amount, index in (
+            (CASH, 5139900000, 0),
+            (LONG_TERM_DEBT, 2779500000, 0),
+            (NOTES_NC, 2779500000, 2),
+        )
+    ]
+    previous = _observe(_with_facts(source, {NOTES_NC: {"USD": older}}))
+    assert previous is not None
+    assert previous.facts == actual.facts[:-1]
+
+
 @pytest.mark.parametrize(
     "tag",
     [
@@ -284,6 +325,7 @@ def test_reported_debt_lines_remain_separate_report_end_facts(end, observed):
         *DEBT_LEASE_TAGS,
         *RESTRICTED_TAGS,
         AFS_DEBT_CURRENT,
+        NOTES_NC,
     ],
 )
 def test_optional_instant_explicit_zero_is_not_a_prior_or_missing_value(tag):
@@ -537,6 +579,7 @@ def test_quarter_keeps_independent_instant_evidence_without_merging_stock_classe
         CASH_WITH_RESTRICTED,
         *DEBT_LEASE_TAGS,
         AFS_DEBT_CURRENT,
+        NOTES_NC,
     ],
 )
 def test_missing_or_malformed_exact_balance_row_is_not_zero(updates, tag):
@@ -602,6 +645,7 @@ def test_restricted_cash_reported_concepts_are_separate_not_inferred_availabilit
         OPERATING_NC,
         CASH_WITH_RESTRICTED,
         AFS_DEBT_CURRENT,
+        NOTES_NC,
     ],
 )
 def test_only_ordinary_noncontrolling_equity_accepts_a_negative_instant_amount(tag):
@@ -617,7 +661,7 @@ def test_only_ordinary_noncontrolling_equity_accepts_a_negative_instant_amount(t
         ]
 
 
-@pytest.mark.parametrize("tag", [CASH, AFS_DEBT_CURRENT])
+@pytest.mark.parametrize("tag", [CASH, AFS_DEBT_CURRENT, NOTES_NC])
 def test_wrong_binding_or_clock_cannot_impute_report_end_balances(tag):
     source = _with_index(_quarter(_ALPHABET))
     assert _observe(source) is None
