@@ -183,7 +183,7 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
   const excludedSupported = excluded.filter(item => item.conclusion === 'supported').length
   const dropped = excluded.filter(item => item.usual_return !== null)
     .sort((a, b) => Number(b.usual_return) - Number(a.usual_return))[0]
-  const width = (count: number) => paired === 0 ? 0 : 100 * count / paired
+  const width = (count: number) => 100 * count / paired
   return <SectionCard title="買付条件の比較" description={`${experiment.proposal.label}（試案）`} hint={<div className="grid gap-2">
     <p>{experiment.change_reason}</p>
     <p>同一資料の条件適合を比較しており、全市場の発掘成績、約定可能性や将来損益の検証ではありません。各社の景気悪化想定の強さは異なります。通常想定が条件を満たさなければ、景気悪化想定が未確認でも非適合と判定します。</p>
@@ -196,16 +196,18 @@ function ComparisonSummary({ view, experiment, review }: { view: StrategyView; e
         ? `試案で外れる${excluded.length}件のうち、元の評価で「${OPPORTUNITY_CONCLUSIONS.supported}」だったのは${excludedSupported}件です。`
         : undefined} />
       <div className="rounded-lg bg-surface-subtle p-3 sm:p-4">
-        <p className="type-meta text-muted-foreground">条件適合数（両案の適否判定 {paired}/{coverage.total}件）</p>
-        <div className="mt-2 flex items-center gap-3" aria-label={`両案の適否を判定できた銘柄の適合数：${before}件から${after}件`}>
-          <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">基準案</p><span className="text-lg font-semibold type-numeric">{before}<span className="ml-1 type-meta font-normal">件</span></span></div>
-          <ArrowRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">変更案</p><span className="text-lg font-semibold type-numeric text-primary-ink">{after}<span className="ml-1 type-meta font-normal text-foreground">件</span></span></div>
-          <div aria-hidden="true" className="ml-auto grid min-w-0 flex-1 gap-2 self-center">
-            <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-muted-foreground" style={{width: width(before) + '%'}} /></div>
-            <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-primary-ink" style={{width: width(after) + '%'}} /></div>
+        {paired === 0 ? <p role="status" className="type-body text-muted-foreground">両案を比較できる銘柄は未確認（0/{coverage.total}件）</p> : <>
+          <p className="type-meta text-muted-foreground">条件適合数（両案の適否判定 {paired}/{coverage.total}件）</p>
+          <div className="mt-2 flex items-center gap-3" aria-label={`両案の適否を判定できた銘柄の適合数：${before}件から${after}件`}>
+            <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">基準案</p><span className="text-lg font-semibold type-numeric">{before}<span className="ml-1 type-meta font-normal">件</span></span></div>
+            <ArrowRight className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="grid justify-items-start gap-0.5"><p className="type-meta text-muted-foreground">変更案</p><span className="text-lg font-semibold type-numeric text-primary-ink">{after}<span className="ml-1 type-meta font-normal text-foreground">件</span></span></div>
+            <div aria-hidden="true" className="ml-auto grid min-w-0 flex-1 gap-2 self-center">
+              <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-muted-foreground" style={{width: width(before) + '%'}} /></div>
+              <div className="h-2 rounded-full bg-surface"><div className="h-2 rounded-full bg-primary-ink" style={{width: width(after) + '%'}} /></div>
+            </div>
           </div>
-        </div>
+        </>}
       </div>
       <CriteriaComparison experiment={experiment} />
       <div className="grid gap-1 border-t pt-3">
