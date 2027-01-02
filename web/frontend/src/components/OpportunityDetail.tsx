@@ -150,6 +150,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               {comparisonPrice != null
                 ? <p className="mt-2">{OPPORTUNITY_DISCOUNT_EXPLANATION} 推定価値との差は比較価格に対する比率です。</p>
                 : item.current_value_per_share != null && <p className="mt-2">推定価値は当時の評価の記載額です。分配の比較条件は未確認です。</p>}
+              {(item.expected_profit_per_share != null || item.expected_return != null) && <p className="mt-2">期待損益・期待収益率：{OPPORTUNITY_RETURN_BASIS}。</p>}
             </InfoHint>
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 [&_dt]:type-meta [&_dd]:font-semibold">

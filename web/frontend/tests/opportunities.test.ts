@@ -447,6 +447,7 @@ describe('published opportunities', () => {
     expect(hint).toContain('（推定1株価値−比較価格）÷推定1株価値')
     expect(hint).toContain('見込配当（現行方式では現在価値）')
     expect(hint).toContain('推定価値との差は比較価格に対する比率')
+    expect(hint).not.toContain('期待損益・期待収益率：')
     const legacy = renderDetailWithHint({ ...item, comparison_quote_price: null }, '割安評価')
     expect(legacy.html).toContain('aria-label="割安評価の説明"')
     expect(legacy.hint).toContain('基準価格は評価に用いた当時の株価です。')
@@ -819,7 +820,9 @@ describe('published opportunities', () => {
       scenarios: [{ label: '基本', terminal_value: '110', distributions: '6', profit_per_share: '16', return_fraction: '0.16', price_return_fraction: '0.1', probability: '1' }],
     }
     const { html: list, hint } = renderListWithHint([assessment])
-    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: assessment }))
+    const { html: detail, hint: detailHint } = renderDetailWithHint(assessment, '割安評価')
+    expect(detailHint.match(/期待損益・期待収益率：現地通貨、投資家の税・売買費用控除前。/g)).toHaveLength(1)
+    expect(detail).not.toContain('期待損益・期待収益率：')
     expect(hint.match(/収益率・利益確率：現地通貨、投資家の税・売買費用控除前/g)).toHaveLength(1)
     expect(list).not.toContain('現地通貨、投資家の税・売買費用控除前')
     expect(list).toContain('期待収益率（期間累計・分配込み） 16.0%')
