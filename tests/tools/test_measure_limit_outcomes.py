@@ -726,7 +726,7 @@ def test_exclusive_midnight_does_not_include_next_day_low_or_action(
     )
     view = dashboard.build_dashboard(DbLedgerSource(app, market), CurrentJpMarketSource())
     (pending,) = view.reservations
-    assert pending.expiry_label == (reported_label or (last_day if expiry else None))
+    assert pending.expiry_label == (last_day if expiry else None)
     assert pending.reserved_yen == 100000
     # Once a real expiry fact exists the diagnostic may compare the valid days.
     payload = build_limit_outcomes(app_db=app, market_db=market, asof=ASOF)
