@@ -19,6 +19,14 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     CurrentListingMarket,
 )
 
+INCOMPLETE_SEC_REPLAY = ":incomplete:"
+
+
+def incomplete_sec_replay_base(reference: str) -> str | None:
+    """Map a partial reopen to its complete bundle; normal source absence is not partial."""
+    complete, separator, _ = reference.partition(INCOMPLETE_SEC_REPLAY)
+    return complete if separator else None
+
 
 def latest_periodic_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str | None:
     """Choose one most recent native reporting period, not the most recent late amendment."""

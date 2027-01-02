@@ -81,11 +81,9 @@ from baibai_jobs.integration.us_sec_daily import (
     CaptureUSSecIdentity,
     USSecDailyTarget,
     USSecIdentityTarget,
-)
-from baibai_jobs.integration.us_sec_financial_read import (
     incomplete_sec_replay_base,
-    read_fixed_us_sec_financial,
 )
+from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_prepared import (
     PreparedUSFinancialPin,
     prepare_us_financial,

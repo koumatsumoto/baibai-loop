@@ -57,7 +57,7 @@ from baibai_engine.primitives.sec_companyfacts import SecCompanyFactsCapture
 from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
 from baibai_jobs.integration import us_sec_financial_read as reader
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
-from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, incomplete_sec_replay_base
 from baibai_jobs.integration.us_sec_financial_read import (
     read_fixed_us_sec_financial,
 )
@@ -379,7 +379,7 @@ def test_native_filing_and_cover_are_replayed_only_at_their_actual_clocks(target
     )
     assert before_cover is not None
     assert not before_cover.operands_by_instrument
-    assert reader.incomplete_sec_replay_base(before_cover.reference) is None
+    assert incomplete_sec_replay_base(before_cover.reference) is None
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
     assert result.sec.by_issuer[sec._CIK].periodic_period_end == period.report_end
@@ -825,15 +825,15 @@ def test_failed_cover_read_keeps_its_partial_reference_and_transport_disposition
     assert expiry
     assert transient == ([True] if failure == "read_timeout" else [])
     assert partial is not None
-    assert reader.incomplete_sec_replay_base(partial.reference) is not None
+    assert incomplete_sec_replay_base(partial.reference) is not None
     assert partial.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
     assert not partial.operands_by_instrument  # Only the cover could not be reopened.
 
     recovered = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert recovered is not None  # Same checkpoint, successful read of the same original.
     assert recovered.reference != partial.reference
-    assert reader.incomplete_sec_replay_base(partial.reference) == recovered.reference
-    assert reader.incomplete_sec_replay_base(recovered.reference) is None
+    assert incomplete_sec_replay_base(partial.reference) == recovered.reference
+    assert incomplete_sec_replay_base(recovered.reference) is None
     operands = recovered.operands_by_instrument["us:alpaca:class-c"]
     assert operands.common_stock is True
     assert operands.equity.amount_usd == 80
@@ -1939,7 +1939,7 @@ def test_known_amendment_failed_reopen_replaces_old_quarter_without_using_invali
         operands_by_instrument=after.operands_by_instrument,
     )
     assert "preceding_annual_cash" not in projected.model.payload["issuer_observations"]
-    assert (reader.incomplete_sec_replay_base(after.reference) is not None) == (fault == "index_io")
+    assert (incomplete_sec_replay_base(after.reference) is not None) == (fault == "index_io")
 
 
 @pytest.mark.parametrize(
@@ -2327,7 +2327,7 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
         return
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert result is not None
-    assert (reader.incomplete_sec_replay_base(result.reference) is not None) == (
+    assert (incomplete_sec_replay_base(result.reference) is not None) == (
         failure == "missing_identity"
     )
     assert result.sec.by_issuer[sec._CIK].periodic_period_end == date(2026, 9, 30)
@@ -3182,7 +3182,7 @@ def test_prior_primary_reopen_failure_cannot_restore_pre_gna_ttm(
     )
     assert early is not None
     assert early.operands_by_instrument[instrument].annual.amount_usd == 140
-    assert reader.incomplete_sec_replay_base(early.reference) is None
+    assert incomplete_sec_replay_base(early.reference) is None
 
     complete = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert complete is not None
@@ -3237,7 +3237,7 @@ def test_prior_primary_reopen_failure_cannot_restore_pre_gna_ttm(
     assert partial is not None
     assert len(failed) == 1
     assert transient == ([True] if failure == "timeout" else [])
-    assert reader.incomplete_sec_replay_base(partial.reference) == complete.reference
+    assert incomplete_sec_replay_base(partial.reference) == complete.reference
     assert partial.sec.by_issuer[cik] == issuer
     attempted = partial.operands_by_instrument[instrument]
     assert attempted.equity == known.equity
@@ -3246,7 +3246,7 @@ def test_prior_primary_reopen_failure_cannot_restore_pre_gna_ttm(
 
     recovered = read_fixed_us_sec_financial(store, target, cutoff=cutoff)
     assert recovered == complete
-    assert reader.incomplete_sec_replay_base(recovered.reference) is None
+    assert incomplete_sec_replay_base(recovered.reference) is None
     partial_discovery = _prior_primary_projection(partial, target, cutoff)
     assert attempted.annual is None, (attempted.annual, partial_discovery)
     assert attempted == replace(
@@ -3266,7 +3266,7 @@ def test_prior_primary_available_or_not_retained_preserves_existing_ttm(target, 
     assert known.annual.amount_usd == 140
     assert known.equity.amount_usd == 80
     assert known.common_stock is True
-    assert reader.incomplete_sec_replay_base(result.reference) is None
+    assert incomplete_sec_replay_base(result.reference) is None
     discovery = _prior_primary_projection(result, target, cutoff)
     assert discovery.growth.matched_paths == ("profit_growth",)
     assert discovery.admits_research

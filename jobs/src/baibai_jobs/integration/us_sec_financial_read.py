@@ -83,7 +83,11 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 )
 from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
-from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, latest_periodic_accession
+from baibai_jobs.integration.us_sec_daily import (
+    INCOMPLETE_SEC_REPLAY,
+    USSecDailyTarget,
+    latest_periodic_accession,
+)
 from baibai_jobs.integration.us_sec_source import (
     _WindowCheckedStore,
     read_retained_sec_year_end_release,
@@ -92,7 +96,6 @@ from baibai_jobs.integration.us_sec_source import (
 )
 
 _FIXED_REPLAY = "sec:fixed:v2:"
-_INCOMPLETE_REPLAY = ":incomplete:"
 _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
@@ -112,12 +115,6 @@ class _IdentityPeriodUpdates:
     amended_annual_ends: frozenset[date]
     annual_amendments: frozenset[SecAnnualAmendment]
     receipt: SecRawReceipt
-
-
-def incomplete_sec_replay_base(reference: str) -> str | None:
-    """Map a partial reopen to its complete bundle; normal source absence is not partial."""
-    complete, separator, _ = reference.partition(_INCOMPLETE_REPLAY)
-    return complete if separator else None
 
 
 class _ReplayBudgetExhausted(Exception):
@@ -1091,7 +1088,7 @@ def _read_fixed(
     if unavailable:
         # Keep independent verified outputs without claiming that every named original
         # was reopened. A recovered read of the same bundle must not be deduplicated.
-        reference += _INCOMPLETE_REPLAY + sha256(canonical_json(sorted(unavailable))).hexdigest()
+        reference += INCOMPLETE_SEC_REPLAY + sha256(canonical_json(sorted(unavailable))).hexdigest()
         admission.partial_transport = transport_only
         operands = {key: replace(value, reference=reference) for key, value in operands.items()}
     return USFinancialPublicationInput(reference, sec, operands)
