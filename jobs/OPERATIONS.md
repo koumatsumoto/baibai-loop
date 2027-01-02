@@ -714,7 +714,7 @@ uv run --offline --no-sync baibai-jobs acquire-economic read mlit-existing-housi
   --db "${FIXED_INDICATORS_DB:?}"
 ```
 
-既存の香港C&SD 310-31007／台湾DGBAS dataset 6689 原本から実質GDP以外の支出構成が必要な個社調査は、`acquire-economic read world_hk_csd_gdp --series-code private_consumption --cutoff "${CUTOFF:?}" --db "${FIXED_INDICATORS_DB:?}"`（台湾は `world_tw_dgbas_gdp`、同 `private_consumption` または `gross_capital_formation`）で、実受領済み`current`原本の直近20暦四半期だけを選ぶ。香港の公表0.0%に[φ3]がある場合は絶対0.05%未満、台湾総資本形成は総固定資本形成と別。季調連鎖実質水準と公表非年率前期比（台湾の公表前年同期比のみ）を返す。新規通信・版間補完・World配信・他国の代理は行わない。
+既存の香港C&SD 310-31007／台湾DGBAS dataset 6689 原本から実質GDP以外の支出構成が必要な個社調査は、`acquire-economic read world_hk_csd_gdp --series-code private_consumption --cutoff "${CUTOFF:?}" --db "${FIXED_INDICATORS_DB:?}"`（台湾は `world_tw_dgbas_gdp`、同 `private_consumption` または `gross_capital_formation`）で、実受領済み`current`原本の直近20暦四半期だけを選ぶ。香港の公表0.0%に[φ3]がある場合は絶対0.05%未満、台湾総資本形成は総固定資本形成と別。季調連鎖実質水準と公表非年率前期比（台湾の公表前年同期比のみ）を返す。外需の確認は香港の `exports_goods` / `exports_services` / `imports_goods` / `imports_services`、台湾の `exports_goods_services` / `imports_goods_services` を同じ原本・締切で指定する。香港は財・サービスの連鎖水準を加算せず、台湾は財サービス計の原報告値だけを読む。企業売上・中国本土需要の代理ではない。新規通信・版間補完・World配信・他国の代理は行わない。
 
 国交省「建設工事受注動態統計調査」の `mlit-prime-construction-orders` は、上と同じコマンドの `refresh --recent` と `read --published-on ... --cutoff ...` で、[e-Statの月次公表](https://www.e-stat.go.jp/stat-search/files?layout=dataset&tclass1=000001168706&tclass2=000001168707&toukei=00600130&tstat=000001015811)から表Ⅰ-1「元請受注高」の公共機関・民間等を同版で読む。各公表時点のXLS（百万円、全国、名目、月次）を原本のまま保持する。表Ⅱの公共500万円以上、政府予算・出来高・個社売上とは別。調査日に実際に受領済みの版だけを使い、過去の公表版を復元しない。日次・L2・選抜へ自動投入しない。
 

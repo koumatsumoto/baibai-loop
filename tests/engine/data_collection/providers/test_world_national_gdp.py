@@ -224,6 +224,8 @@ def test_taiwan_explicit_expenditure_uses_real_nonannual_rows_only():
 
     private = "連鎖實質值(2021為參考年)_2.1民間消費"
     capital = "連鎖實質值(2021為參考年)_2.3資本形成"
+    exports = "連鎖實質值(2021為參考年)_3.1商品與服務輸出"
+    imports = "連鎖實質值(2021為參考年)_3.2商品與服務輸入"
     payload = (
         '<DataSet Sender_NAME="行政院主計總處" Tab_NAME="經季節調整之國內生產毛額依支出分-季">'
         + obs("金額(新臺幣百萬元)、" + private, "2026Q3", "原始值", 3042923)
@@ -232,6 +234,13 @@ def test_taiwan_explicit_expenditure_uses_real_nonannual_rows_only():
         + obs("對上季增率折成年率(saar,%)、" + private, "2026Q3", "原始值", 3.68)
         + obs("金額(新臺幣百萬元)、" + private, "2026Q4", "原始值", 999)
         + obs("對上季增率(saqr,%)、" + capital, "2026Q3", "原始值", 4.99)
+        + obs("金額(新臺幣百萬元)、" + exports, "2026Q3", "原始值", 5982286)
+        + obs("金額(新臺幣百萬元)、" + exports, "2026Q3", "年增率(%)", 22.17)
+        + obs("對上季增率(saqr,%)、" + exports, "2026Q3", "原始值", 3.65)
+        + obs("對上季增率折成年率(saar,%)、" + exports, "2026Q3", "原始值", 15.42)
+        + obs("金額(新臺幣百萬元)、" + imports, "2026Q3", "原始值", 4526700)
+        + obs("金額(新臺幣百萬元)、" + imports, "2026Q3", "年增率(%)", 21.18)
+        + obs("對上季增率(saqr,%)、" + imports, "2026Q3", "原始值", 3.3)
         + "</DataSet>"
     ).encode()
     selected = national_expenditure_rows(
@@ -248,6 +257,19 @@ def test_taiwan_explicit_expenditure_uses_real_nonannual_rows_only():
     )
     assert capital_row.value == 4.99
     assert "not gross fixed capital formation" in capital_row.definition
+    for component, expected in (
+        ("exports_goods_services", {"G1": 3.65, "GY": 22.17, "level": 5982286}),
+        ("imports_goods_services", {"G1": 3.3, "GY": 21.18, "level": 4526700}),
+    ):
+        rows = national_expenditure_rows(
+            TW_GDP, payload, component=component, completed_through=date(2026, 9, 30)
+        )
+        assert {row.measure: row.value for row in rows} == expected
+        assert all("goods and services" in row.definition for row in rows)
+    with pytest.raises(ValueError, match="unsupported"):
+        national_expenditure_rows(
+            TW_GDP, payload, component="exports_goods", completed_through=date(2026, 9, 30)
+        )
     with pytest.raises(ValueError, match="unsupported"):
         national_expenditure_rows(
             HK_GDP,
