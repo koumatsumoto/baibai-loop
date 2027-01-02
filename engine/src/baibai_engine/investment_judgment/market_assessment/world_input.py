@@ -12,7 +12,10 @@ from baibai_engine.data_collection.catalog import SourceDefinition, require_sour
 from baibai_engine.data_collection.providers.world_industrial_production_document import (
     SOURCE_ID as INDUSTRIAL_PRODUCTION,
 )
-from baibai_engine.data_collection.providers.world_macro_document import OECD_TRADE_VOLUME
+from baibai_engine.data_collection.providers.world_macro_document import (
+    OECD_HOUSEHOLD_CONSUMPTION,
+    OECD_TRADE_VOLUME,
+)
 from baibai_engine.data_collection.providers.world_retail_volume_document import (
     SOURCE_ID as RETAIL_VOLUME,
 )
@@ -108,6 +111,8 @@ _MACRO_LABELS = {
     "real_exports_yoy": "財・サービス実質輸出前年同期比",
     "real_imports_qoq": "財・サービス実質輸入前期比（季調・非年率）",
     "real_imports_yoy": "財・サービス実質輸入前年同期比",
+    "real_household_consumption_qoq": "家計・NPISH実質最終消費支出前期比（季調・非年率）",
+    "real_household_consumption_yoy": "家計・NPISH実質最終消費支出前年同期比",
     "headline_cpi_yoy": "消費者物価前年比",
     "policy_rate": "政策金利",
     "policy_rate_change_bp": "政策金利の変化幅",
@@ -245,7 +250,10 @@ def world_research_input(
             if row.area_id == "EA" and original.source_id in (INDUSTRIAL_PRODUCTION, RETAIL_VOLUME)
             else areas[row.area_id]
         )
-        if row.area_id == "EA" and original.source_id == OECD_TRADE_VOLUME:
+        if row.area_id == "EA" and original.source_id in (
+            OECD_TRADE_VOLUME,
+            OECD_HOUSEHOLD_CONSUMPTION,
+        ):
             area = "ユーロ圏21か国（EA21）"
         label = _period(f"{area} {_MACRO_LABELS[row.metric]}", row.period_start, row.period_end)
         selections.append(

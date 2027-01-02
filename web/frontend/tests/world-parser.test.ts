@@ -35,6 +35,13 @@ const world = {
 } satisfies WorldView
 
 describe('world fixed read model', () => {
+  it('accepts the actual household final-consumption metric only at a quarterly percent coordinate', () => {
+    const row = { ...world.macro[0]!, metric: 'real_household_consumption_qoq' as const }
+    expect(parseWorldView({ ...world, macro: [row] }).macro[0]?.value).toBe(0)
+    expect(() => parseWorldView({ ...world, macro: [{ ...row, frequency: 'monthly', period_end: '2030-07-31' }] })).toThrow()
+    expect(() => parseWorldView({ ...world, macro: [{ ...row, unit: 'index' }] })).toThrow()
+  })
+
   it('retains distinct actual zero, unknown, finance transaction quarter and announced policy', () => {
     const model = parseWorldView(world)
     expect(model).toBe(world)

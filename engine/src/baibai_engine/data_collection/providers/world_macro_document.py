@@ -58,7 +58,8 @@ GDP_G20 = "world_oecd_g20_gdp"
 GDP_EXTRA = "world_oecd_extra_gdp"
 OECD_GDP_IDS = frozenset((GDP_G20, GDP_EXTRA))
 OECD_TRADE_VOLUME = "world_oecd_g20_trade_volume"
-OECD_GROWTH_IDS = OECD_GDP_IDS | {OECD_TRADE_VOLUME}
+OECD_HOUSEHOLD_CONSUMPTION = "world_oecd_g20_household_consumption"
+OECD_GROWTH_IDS = OECD_GDP_IDS | {OECD_TRADE_VOLUME, OECD_HOUSEHOLD_CONSUMPTION}
 BIS_CPI = "world_bis_headline_cpi"
 BIS_RATE = "world_bis_policy_rate"
 REQUEST_KEY = "current"
@@ -70,10 +71,11 @@ BIS_TERMS = "https://data.bis.org/help/legal"
 _G20 = "AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+SAU+USA+ZAF+EA"
 _EXTRA = "CHE+IRL+NLD"
 _OECD_ROOT = "https://sdmx.oecd.org/public/rest/data/OECD.SDD.NAD,DSD_NAMAIN1@"
-_OECD_KEY = ".S1.S1.{transaction}._Z._Z._Z.PC.L.G1+GY.T0102"
+_OECD_KEY = ".{sector}.S1.{transaction}._Z._Z.{expenditure}.PC.L.G1+GY.T0102"
 _TRADE_MEASURES = frozenset(("P6_G1", "P6_GY", "P7_G1", "P7_GY"))
+_CONSUMPTION_MEASURES = frozenset(("P3_G1", "P3_GY"))
 # The core pilot economies in this source must support a same-quarter comparison.
-_TRADE_PILOT_AREAS = frozenset(("JP", "US", "CN", "IN", "ID", "DE"))
+_EXPENDITURE_PILOT_AREAS = frozenset(("JP", "US", "CN", "IN", "ID", "DE"))
 _BIS_ROOT = "https://data.bis.org/static/bulk/"
 _OECD_AREAS = dict(
     zip(
@@ -148,8 +150,13 @@ class MacroSource:
 
 def _oecd_growth_source(group: str, areas: str, *, transaction: str = "B1GQ") -> MacroSource:
     flow = "DF_QNA_EXPENDITURE_GROWTH_" + group
+    key = _OECD_KEY.format(
+        transaction=transaction,
+        sector="S1M" if transaction == "P3" else "S1",
+        expenditure="_T" if transaction == "P3" else "_Z",
+    )
     return MacroSource(
-        f"{_OECD_ROOT}{flow},1.1/Q.Y.{areas}{_OECD_KEY.format(transaction=transaction)}",
+        f"{_OECD_ROOT}{flow},1.1/Q.Y.{areas}{key}",
         f"OECD.SDD.NAD:DSD_NAMAIN1@{flow}(1.1)",
         "quarterly",
         "application/vnd.sdmx.data+csv",
@@ -167,6 +174,7 @@ SOURCES = {
     GDP_G20: _oecd_growth_source("G20", _G20),
     GDP_EXTRA: _oecd_growth_source("OECD", _EXTRA),
     OECD_TRADE_VOLUME: _oecd_growth_source("G20", _G20, transaction="P6+P7"),
+    OECD_HOUSEHOLD_CONSUMPTION: _oecd_growth_source("G20", _G20, transaction="P3"),
     BIS_CPI: MacroSource(
         _BIS_ROOT + "WS_LONG_CPI_csv_flat.zip",
         "BIS:WS_LONG_CPI(1.0)",
@@ -235,6 +243,8 @@ def _history_starts(source_id: str) -> tuple[date, ...]:
     # the retained shorter edition; subsequent acquisitions use the longer one.
     if source_id in {GDP_G20, OECD_TRADE_VOLUME}:
         return OECD_LONG_HISTORY_START, FIRST_DAY
+    if source_id == OECD_HOUSEHOLD_CONSUMPTION:
+        return (OECD_LONG_HISTORY_START,)
     return (FIRST_DAY,)
 
 
@@ -312,20 +322,27 @@ def _value(raw: str, status: str) -> float | None:
 def _oecd_rows(source_id: str, payload: bytes, *, history_start: date) -> Iterator[NativeMacroRow]:
     source = SOURCES[source_id]
     trade = source_id == OECD_TRADE_VOLUME
-    label = "OECD trade volume" if trade else "OECD GDP"
+    consumption = source_id == OECD_HOUSEHOLD_CONSUMPTION
+    label = (
+        "OECD household consumption"
+        if consumption
+        else "OECD trade volume"
+        if trade
+        else "OECD GDP"
+    )
     wanted = set((_EXTRA if source_id == GDP_EXTRA else _G20).split("+"))
-    transactions = {"P6", "P7"} if trade else {"B1GQ"}
+    transactions = {"P3"} if consumption else {"P6", "P7"} if trade else {"B1GQ"}
     fixed = {
         "STRUCTURE": "DATAFLOW",
         "STRUCTURE_ID": source.edition,
         "ACTION": "I",
         "FREQ": "Q",
         "ADJUSTMENT": "Y",
-        "SECTOR": "S1",
+        "SECTOR": "S1M" if consumption else "S1",
         "COUNTERPART_SECTOR": "S1",
         "INSTR_ASSET": "_Z",
         "ACTIVITY": "_Z",
-        "EXPENDITURE": "_Z",
+        "EXPENDITURE": "_T" if consumption else "_Z",
         "UNIT_MEASURE": "PC",
         "PRICE_BASE": "L",
         "TABLE_IDENTIFIER": "T0102",
@@ -355,15 +372,17 @@ def _oecd_rows(source_id: str, payload: bytes, *, history_start: date) -> Iterat
         if first < history_start:
             raise ValueError(f"{label} period is outside the requested history")
         status = row["OBS_STATUS"]
-        if trade and status not in {"A", "P", "E", "M", "L", "O"}:
+        if (trade or consumption) and status not in {"A", "P", "E", "M", "L", "O"}:
             raise ValueError(
-                "OECD trade volume status is not an actual/provisional, estimated or missing row"
+                f"{label} status is not an actual/provisional, estimated or missing row"
             )
         subject = (
             "real exports of goods and services"
             if transaction == "P6"
             else "real imports of goods and services"
             if transaction == "P7"
+            else "real final consumption expenditure of households and NPISH"
+            if transaction == "P3"
             else "real GDP"
         )
         definition = f"OECD {subject}, chained volume, calendar and seasonally adjusted; " + (
@@ -376,13 +395,13 @@ def _oecd_rows(source_id: str, payload: bytes, *, history_start: date) -> Iterat
         elif area == "EA":
             definition += "; OECD euro-area aggregate (21-country edition)"
         value = _value(row["OBS_VALUE"], status)
-        if trade and status == "E":
+        if (trade or consumption) and status == "E":
             # The original retains the estimated number, not an observed growth rate.
             value = None
             definition += "; source-estimated value excluded from observed comparison"
         yield NativeMacroRow(
             _OECD_AREAS[area],
-            f"{transaction}_{transform}" if trade else transform,
+            f"{transaction}_{transform}" if trade or consumption else transform,
             first,
             last,
             value,
@@ -564,16 +583,18 @@ def _bis_rate_rows(payload: bytes) -> Iterator[NativeMacroRow]:
                     )
 
 
-def _require_trade_coverage(
+def _require_expenditure_coverage(
     rows: dict[tuple[str, str, date], NativeMacroRow],
     *,
     completed_through: date,
     history_start: date,
+    measures: frozenset[str],
+    label: str,
 ) -> None:
     # The newest requested quarter may be unpublished. Do not accept a
     # successful-looking edition that has lost one or more older quarters.
     if max(row.period_end for row in rows.values()) < completed_quarter(completed_through):
-        raise ValueError("OECD trade volume edition lacks the preceding requested quarter")
+        raise ValueError(f"{label} edition lacks the preceding requested quarter")
     latest = max(day for _, _, day in rows)
     first_seen: dict[str, date] = {}
     for area, _, day in rows:
@@ -586,12 +607,10 @@ def _require_trade_coverage(
                 (area, measure)
                 for area, first in first_seen.items()
                 if first <= period
-                for measure in _TRADE_MEASURES
+                for measure in measures
             }
             if coords != expected:
-                raise ValueError(
-                    "OECD trade volume edition has incomplete earlier quarterly history"
-                )
+                raise ValueError(f"{label} edition has incomplete earlier quarterly history")
         actual = {
             (area, measure)
             for (area, measure, day), row in rows.items()
@@ -599,11 +618,11 @@ def _require_trade_coverage(
         }
         covered = {
             area
-            for area in _TRADE_PILOT_AREAS
-            if {(area, measure) for measure in _TRADE_MEASURES} <= actual
+            for area in _EXPENDITURE_PILOT_AREAS
+            if {(area, measure) for measure in measures} <= actual
         }
         if len(covered) < 4:
-            raise ValueError("OECD trade volume edition lacks four comparable core economies")
+            raise ValueError(f"{label} edition lacks four comparable core economies")
         month = period.month + 3
         period = date(period.year + int(month > 12), (month - 1) % 12 + 1, 1)
 
@@ -671,7 +690,13 @@ def read_macro_rows(
             # A complete BIS file can include a still-open month; never turn it
             # into an observation on a completed period. OECD was range filtered.
             if source_id in OECD_GROWTH_IDS:
-                label = "OECD trade volume" if source_id == OECD_TRADE_VOLUME else "OECD GDP"
+                label = (
+                    "OECD household consumption"
+                    if source_id == OECD_HOUSEHOLD_CONSUMPTION
+                    else "OECD trade volume"
+                    if source_id == OECD_TRADE_VOLUME
+                    else "OECD GDP"
+                )
                 raise ValueError(f"{label} returned an unrequested future quarter")
             if bulk_received_through is not None and row.period_end <= bulk_received_through:
                 raise ValueError("world current bulk cutoff would discard completed observations")
@@ -697,9 +722,14 @@ def read_macro_rows(
                 raise ValueError("OECD GDP edition has incomplete earlier quarterly history")
             month = period.month + 3
             period = date(period.year + int(month > 12), (month - 1) % 12 + 1, 1)
-    if source_id == OECD_TRADE_VOLUME:
-        _require_trade_coverage(
-            rows, completed_through=completed_through, history_start=history_start
+    if source_id in {OECD_TRADE_VOLUME, OECD_HOUSEHOLD_CONSUMPTION}:
+        trade = source_id == OECD_TRADE_VOLUME
+        _require_expenditure_coverage(
+            rows,
+            completed_through=completed_through,
+            history_start=history_start,
+            measures=_TRADE_MEASURES if trade else _CONSUMPTION_MEASURES,
+            label="OECD trade volume" if trade else "OECD household consumption",
         )
     if source_id in NATIONAL_GDP_IDS:
         measures = {row.measure for row in rows.values()}

@@ -95,10 +95,14 @@ _QUARTERLY_HISTORY_METRICS = frozenset(
         "real_imports_yoy",
     )
 )
+_HOUSEHOLD_CONSUMPTION_HISTORY_METRICS = frozenset(
+    ("real_household_consumption_qoq", "real_household_consumption_yoy")
+)
 _MONTHLY_VOLUME_HISTORY_METRICS = frozenset(
     ("industrial_production_yoy", "manufacturing_production_yoy", "retail_trade_volume_yoy")
 )
 _QUARTERLY_HISTORY_MONTHS = 57  # Latest quarter plus preceding nineteen calendar quarters.
+_HOUSEHOLD_CONSUMPTION_HISTORY_MONTHS = 36  # Latest quarter plus twelve preceding quarters.
 _MONTHLY_VOLUME_HISTORY_MONTHS = 59  # Latest month plus preceding fifty-nine calendar months.
 
 
@@ -136,6 +140,11 @@ def _recent_macro(rows: Sequence[WorldObservation]) -> tuple[WorldObservation, .
             result.extend(selected)
         elif group[0].metric in _QUARTERLY_HISTORY_METRICS:
             start = add_months_clamped(group[-1].period_start, -_QUARTERLY_HISTORY_MONTHS)
+            result.extend(row for row in group if row.period_start >= start)
+        elif group[0].metric in _HOUSEHOLD_CONSUMPTION_HISTORY_METRICS:
+            start = add_months_clamped(
+                group[-1].period_start, -_HOUSEHOLD_CONSUMPTION_HISTORY_MONTHS
+            )
             result.extend(row for row in group if row.period_start >= start)
         elif group[0].metric in _MONTHLY_VOLUME_HISTORY_METRICS:
             start = add_months_clamped(group[-1].period_start, -_MONTHLY_VOLUME_HISTORY_MONTHS)
