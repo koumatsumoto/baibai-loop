@@ -36,6 +36,7 @@ from baibai_engine.world_economy.publication_receipt import (
     WorldViewReceipt,
 )
 from baibai_engine.world_economy.view import (
+    WORLD_VIEW_MAX_BYTES,
     WorldView,
     decode_world_view,
     require_world_publication_ready,
@@ -110,7 +111,7 @@ def _readback(
 
 def read_current(serving: ObjectStore, *, clock: Callable[[], datetime] = _now) -> WorldReadback:
     """Fix the exact authenticated serving body and actual readback clock once."""
-    saved = read_private(serving, WORLD_VIEW_KEY)
+    saved = read_private(serving, WORLD_VIEW_KEY, max_bytes=WORLD_VIEW_MAX_BYTES)
     if saved is None:
         raise LakePublishError("world view is not published")
     return _readback(saved, verified_at=clock())
@@ -148,7 +149,7 @@ def publish_current(
             raise ValueError("world period cutoff follows the verified observation clock")
         proposed = project(source, as_of=day, known_at=known_at, published_at=known_at)
         require_world_publication_ready(proposed)
-    before = read_private(serving, WORLD_VIEW_KEY)
+    before = read_private(serving, WORLD_VIEW_KEY, max_bytes=WORLD_VIEW_MAX_BYTES)
     current = decode_world_view(before.payload) if before is not None else None
     if current is not None and (
         proposed.as_of < current.as_of or proposed.known_at < current.known_at
@@ -170,13 +171,14 @@ def publish_current(
                 WORLD_VIEW_KEY,
                 payload,
                 previous_etag=before.etag if before else None,
+                max_bytes=WORLD_VIEW_MAX_BYTES,
                 single_attempt=True,
             )
         except R2Error as error:
             if not error.transport_uncertain:
                 raise
             # A lost acknowledgement admits one exact readback, never a second PUT.
-        after = read_private(serving, WORLD_VIEW_KEY)
+        after = read_private(serving, WORLD_VIEW_KEY, max_bytes=WORLD_VIEW_MAX_BYTES)
         if after is None or after.payload != payload:
             raise LakePublishError("world publication readback differs")
     else:

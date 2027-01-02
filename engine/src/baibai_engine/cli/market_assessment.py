@@ -104,18 +104,19 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             from baibai_engine.primitives.json import unique_json_object
             from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
             from baibai_engine.world_economy.publication_receipt import WorldViewReceipt
+            from baibai_engine.world_economy.view import WORLD_VIEW_MAX_BYTES
 
-            def fixed_body(path: Path) -> bytes:
+            def fixed_body(path: Path, *, max_bytes: int = MAX_PRIVATE_OBJECT_BYTES) -> bytes:
                 with path.open("rb") as file:
-                    body = file.read(MAX_PRIVATE_OBJECT_BYTES + 1)
-                if not 0 < len(body) <= MAX_PRIVATE_OBJECT_BYTES:
+                    body = file.read(max_bytes + 1)
+                if not 0 < len(body) <= max_bytes:
                     raise ValueError("invalid fixed world evidence size")
                 return body
 
             receipt = WorldViewReceipt.model_validate(
                 json.loads(fixed_body(args.receipt), object_pairs_hook=unique_json_object)
             )
-            body = fixed_body(args.view)
+            body = fixed_body(args.view, max_bytes=WORLD_VIEW_MAX_BYTES)
             if (
                 args.macro
                 or args.capital

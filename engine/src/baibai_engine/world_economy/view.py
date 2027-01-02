@@ -32,6 +32,10 @@ from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.primitives.json import canonical_json, unique_json_object
 from baibai_engine.strategy_lab.market_observation import MarketObservation
 
+# World retains a bounded history of observations and their source receipts,
+# rather than a small coordination JSON marker. All fixed readers share this limit.
+WORLD_VIEW_MAX_BYTES = 8 * 1024 * 1024
+
 
 def default_quarter(rows: tuple[WorldObservation, ...], *, as_of: date) -> date:
     """Latest quarter with a meaningful pilot comparison, not a country rank."""
