@@ -498,15 +498,18 @@ def test_economic_retirement_preserves_a_body_shared_by_the_selected_stage(subje
     }
 
 
-@pytest.mark.parametrize("outcome", ["known-conflict", "committed-timeout", "readback"])
+@pytest.mark.parametrize(
+    "outcome", ["known-conflict", "committed-timeout", "readback", "previous-readback"]
+)
 def test_retirement_waits_for_pointer_cas_and_full_body_readback(subject, monkeypatch, outcome):
     remote, source, publish = subject
     a = publish("a")
     old_body = physical(stage_data(remote, a))
     insert_day(source, DAY + timedelta(days=1))
     before = set(remote.values)
+    before_puts = list(remote.put_keys)
     original_put = remote.put_file
-    if outcome != "readback":
+    if outcome in {"known-conflict", "committed-timeout"}:
 
         def put(key, path, **options):
             if key == input_key(GROUP):
@@ -520,7 +523,7 @@ def test_retirement_waits_for_pointer_cas_and_full_body_readback(subject, monkey
     else:
 
         def interrupted(phase, key):
-            if phase == "body_get":
+            if phase == "body_get" and (key == old_body) == (outcome == "previous-readback"):
                 raise R2Error("body readback transport failed")
 
         remote.interrupt = interrupted
@@ -528,8 +531,11 @@ def test_retirement_waits_for_pointer_cas_and_full_body_readback(subject, monkey
         publish("b", etag="v2")
     assert not remote.delete_keys
     assert before <= set(remote.values)
-    if outcome == "known-conflict":
+    if outcome in {"known-conflict", "previous-readback"}:
         assert json.loads(remote.values[input_key(GROUP)].body)["stage_id"] == a
+        if outcome == "previous-readback":
+            assert set(remote.values) == before
+            assert remote.put_keys == before_puts
         return
     pointer = json.loads(remote.values[input_key(GROUP)].body)
     assert pointer["stage_id"] == f"{GROUP}-b"
