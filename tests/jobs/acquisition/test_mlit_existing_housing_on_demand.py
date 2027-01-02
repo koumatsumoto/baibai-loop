@@ -39,7 +39,6 @@ DAILY_GROUPS = (
     "jquants",
     "matsui_margin",
     "mof_jgb",
-    "multpl",
     "nikkei_indexes",
     "spglobal_pmi",
     "tsr_bankruptcies",

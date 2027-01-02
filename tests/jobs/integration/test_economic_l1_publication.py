@@ -1391,31 +1391,23 @@ def test_retained_acquisition_failure_is_a_gap_not_failed_publication(
     assert "private provider failure" not in json.dumps(report)
 
 
-@pytest.mark.parametrize("source", ["multpl-shiller-pe", "nikkei-per"])
 def test_incomplete_valuation_markup_is_a_gap_not_an_empty_revision(
-    tmp_path, setup, monkeypatch, capsys, source
+    tmp_path, setup, monkeypatch, capsys
 ):
-    from baibai_engine.data_collection.providers import multpl
     from baibai_engine.data_collection.providers.nikkei import indices
     from baibai_jobs.integration.economic_handoff import acquire as acquire_source
     from baibai_jobs.integration.sources import main as check
 
     asof, retained_day = date(2026, 10, 15), date(2026, 10, 1)
-    if source == "multpl-shiller-pe":
-        provider, group, field, missing = multpl, "multpl", "value_text", "null"
-        prefix = '<table id="datatable"><tr><td>Oct 15, 2026</td><td>41.1</td></tr>'
-        earlier = "<tr><td>Oct 1, 2026</td><td>{value}</td></tr></table>"
-        truncated = prefix + "<tr><td>Oct 1, 2026</td><td>"
-    else:
-        provider, group, field, missing = indices, "nikkei_indexes", "weighted_text", "-"
-        # Nikkei can return a fragment containing completed rows, with no outer table.
-        prefix = "<tr><td>2026.10.15</td><td>41.1</td><td>46.9</td></tr>"
-        earlier = "<tr><!--daily_changing--><td>2026.10.01</td><td>{value}</td><td>21</td></tr>"
-        truncated = prefix + earlier.split("{value}")[0]
+    source, group, field, missing = "nikkei-per", "nikkei_indexes", "weighted_text", "-"
+    # Nikkei can return a fragment containing completed rows, with no outer table.
+    prefix = "<tr><td>2026.10.15</td><td>41.1</td><td>46.9</td></tr>"
+    earlier = "<tr><!--daily_changing--><td>2026.10.01</td><td>{value}</td><td>21</td></tr>"
+    truncated = prefix + earlier.split("{value}")[0]
     responses = iter(
         [prefix + earlier.format(value="20.0"), truncated, prefix + earlier.format(value=missing)]
     )
-    monkeypatch.setattr(provider, "fetch_text", lambda *a, **kw: next(responses))
+    monkeypatch.setattr(indices, "fetch_text", lambda *a, **kw: next(responses))
     store, _, _ = setup
     database = tmp_path / "source.sqlite"
     with closing(initialize_database(database)):
@@ -1650,7 +1642,7 @@ def test_unsealed_recheck_uses_complete_response_proof_and_next_acquisition_adva
     assert json.loads(store.get_bytes(marker))["status"] == marker_status
     assert retried["l1_published"]
     assert retried["l1_sealed"]
-    assert len(retried["inputs_updated"]) == 16
+    assert len(retried["inputs_updated"]) == 15
     for key, body in immutable.items():
         assert store.get_bytes(key) == body
 
