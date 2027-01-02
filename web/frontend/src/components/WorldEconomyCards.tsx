@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import type { WorldTicObservation, WorldView } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
-import { comparableMacroHistories, HOUSEHOLD_CONSUMPTION_METRICS, householdConsumptionComparison, householdConsumptionNote, GROWTH, HISTORY_METRICS, macroHistory, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, retailObservationNote, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, provisionalTradeVolume, ticComparison, type GrowthMetric, type HistoryMetric } from '../lib/world-presentation'
+import { capitalHistory, type CapitalHistoryCategory, comparableMacroHistories, HOUSEHOLD_CONSUMPTION_METRICS, householdConsumptionComparison, householdConsumptionNote, GROWTH, HISTORY_METRICS, macroHistory, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, retailObservationNote, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, provisionalTradeVolume, ticComparison, type GrowthMetric, type HistoryMetric } from '../lib/world-presentation'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../lib/world-geography'
 import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -534,6 +534,8 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
 
 const CAPITAL_CATEGORIES = { direct: '直接投資', portfolio: '証券投資', other: 'その他投資' } as const
 const CAPITAL_PRIORITY = new Set(['JP', 'US', 'CN', 'IN', 'ID', 'EA'])
+const signedBillionAmount = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' })
+
 function CapitalAmount({ value, currency }: { value: number | null | undefined, currency?: string }) {
   if (value == null) return <span className="type-meta text-muted-foreground">未確認</span>
   return <><NumericText text={formatGroupedDecimal(String(value))} />{currency && <span className="type-meta"> {currency}</span>}</>
@@ -553,6 +555,62 @@ function CapitalDetails({ row }: { row: Capital }) {
   </div>
 }
 
+export function WorldCapitalHistory({ view, area, category, selectCategory }: {
+  view: WorldView, area: Area, category: CapitalHistoryCategory, selectCategory: (category: CapitalHistoryCategory) => void,
+}) {
+  if (!view.capital.some(row => row.area_id === area.area_id)) return null
+  const history = capitalHistory(view, area.area_id, category)
+  const points = history?.points ?? []
+  const observed = points.flatMap(point => point.value === null ? [] : [point.value])
+  const extent = Math.max(1, Math.ceil(Math.max(0, ...observed.map(value => Math.abs(value) / 1e9))))
+  const step = 281 / Math.max(1, points.length)
+  const x = (index: number) => 49 + step * (index + .5)
+  const y = (value: number) => 53 - 41 * value / extent
+  const width = Math.min(12, step * .64)
+  const ticks = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])]
+  const describe = (point: typeof points[number]) => quarterLabel(point.period) + '：'
+    + (point.row?.net_reconciliation === 'inconsistent_reported_net' ? '原表不整合'
+      : point.value === null ? '未確認' : formatGroupedDecimal(String(point.value)) + ' ' + history!.anchor.currency)
+  return <details className="mt-3 min-w-0 border-t pt-3 type-body">
+    <CardDisclosureSummary>{area.name}の資本移動の推移</CardDisclosureSummary>
+    <div className="grid min-w-0 gap-2">
+      <select aria-label="資本移動の履歴区分" value={category} onChange={event => selectCategory(event.target.value as CapitalHistoryCategory)}
+        className="min-h-11 w-fit max-w-full rounded-lg border bg-surface px-2 type-body text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+        {Object.entries(CAPITAL_CATEGORIES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      {!history ? <p className="type-meta text-muted-foreground">この区分の観測期は未収録です。</p> : <>
+        <figure className="grid min-w-0 gap-2">
+          <figcaption className="flex flex-wrap justify-between gap-x-2 type-meta text-muted-foreground">
+            <span>{quarterLabel(points[0]!.period)}〜{quarterLabel(points.at(-1)!.period)} · 同一受領版 · 10億 {history.anchor.currency}</span>
+            <span>実測 {history.count}/{points.length}期{history.inconsistent > 0 && ' · 原表不整合 ' + history.inconsistent + '期'}</span>
+          </figcaption>
+          <p className="type-meta text-muted-foreground">各期の純流入（負債増加−資産取得・非季調）。上の比較期とは別。</p>
+          {observed.length > 0 ? <svg role="img" aria-label={area.name + 'の' + CAPITAL_CATEGORIES[category] + '・四半期純流入'} viewBox="0 0 340 132" className="w-full h-auto overflow-visible">
+            {[-extent, 0, extent].map(value => <g key={value}>
+              <line x1={49} x2={330} y1={y(value)} y2={y(value)} className={value === 0 ? 'stroke-border-strong' : 'stroke-border'} />
+              <text x={45} y={y(value) + 4} textAnchor="end" className="type-meta fill-muted-foreground"><SvgNumericContent text={signedBillionAmount.format(value)} /></text>
+            </g>)}
+            {points.map((point, index) => point.value === null
+              ? point.row?.net_reconciliation === 'inconsistent_reported_net' ? <text key={point.period} x={x(index)} y={108}
+                textAnchor="middle" className="type-meta fill-muted-foreground">×<title>{describe(point)}</title></text> : null
+              : point.value === 0 ? <circle key={point.period} cx={x(index)} cy={y(0)} r={2} className="fill-chart-1 stroke-chart-edge">
+                <title>{describe(point)}</title></circle>
+              : <rect key={point.period} x={x(index) - width / 2} y={Math.min(y(point.value / 1e9), y(0))} width={width}
+                height={Math.abs(y(point.value / 1e9) - y(0))} className="fill-chart-1"><title>{describe(point)}</title></rect>)}
+            {ticks.map(index => <text key={index} x={x(index)} y={128} textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'}
+              className="type-meta fill-muted-foreground">{quarterLabel(points[index]!.period)}</text>)}
+          </svg> : <p className="type-meta text-muted-foreground">この区分の利用可能な純流入は未確認です。</p>}
+          {(history.count < points.length || observed.includes(0)) && <p className="type-meta text-muted-foreground">
+            {[history.inconsistent > 0 && '× 原表不整合', history.count < points.length && '利用可能な値がない期は棒なし', observed.includes(0) && '● 実測0'].filter(Boolean).join(' · ')}
+          </p>}
+          <ul className="sr-only" aria-label="資本移動の各期の数値・状態">{points.map(point => <li key={point.period}>{describe(point)}</li>)}</ul>
+        </figure>
+        <SourceReference receipt={history.anchor.receipt} />
+      </>}
+    </div>
+  </details>
+}
+
 const TIC_BASIS = {
   foreign_net_us_acquisition: '外国による米国証券の純取得',
   us_net_foreign_sales: '米国による外国証券の純売却',
@@ -563,14 +621,13 @@ const TIC_BASIS = {
 } as const satisfies Record<WorldTicObservation['basis'], string>
 const TIC_MEASURES = { securities_transaction: '証券取引', other_acquisition_adjustment: 'その他取得の調整', adjusted_acquisition: '調整後取得', custody_liability_change: '預り負債等の変化', bank_liability_change: '銀行負債の変化', mixed_portfolio_inflow: '混合総計' } as const satisfies Record<WorldTicObservation['measure'], string>
 const TIC_SECTORS = { total: '合計', private: '民間', official: '公的' } as const
-const ticAmount = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' })
 const ticMonth = (month: string) => month.slice(0, 7).replace('-', '/')
 
 function TicValue({ row, extent }: { row: WorldTicObservation | undefined, extent?: number }) {
   if (!row) return <span className="type-meta text-muted-foreground">未収録</span>
   const value = row.value_usd_billion
   return <div className="grid min-w-0 gap-1">
-    <NumericText text={ticAmount.format(value)} className="font-medium" />
+    <NumericText text={signedBillionAmount.format(value)} className="font-medium" />
     {extent !== undefined && <svg className="h-2 w-full" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 12">
       <path className="stroke-border" d="M0 6h100" strokeWidth="1.5" />
       {value !== 0 && <line x1={50} x2={50 + 50 * value / extent} y1={6} y2={6} stroke="var(--chart-1)" strokeWidth={6} />}
@@ -591,7 +648,7 @@ function WorldTicPanel({ rows, areaId }: { rows: readonly WorldTicObservation[],
       <ChevronRight aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-90" />
     </summary>
     <div className="grid min-w-0 gap-3 py-3">
-      <p className="type-meta text-muted-foreground">10億米ドル · 非季調 · 同一受領版 · 0中心（共通 ±<NumericText text={ticAmount.format(extent).replace('+', '')} />）</p>
+      <p className="type-meta text-muted-foreground">10億米ドル · 非季調 · 同一受領版 · 0中心（共通 ±<NumericText text={signedBillionAmount.format(extent).replace('+', '')} />）</p>
       <table aria-label="米国月次TICの主要6系列" className="w-full table-fixed text-left type-meta">
         <thead><tr className="text-muted-foreground"><th className="w-[36%] py-1 font-medium" scope="col">原表の主要系列</th>{columns}</tr></thead>
         <tbody>{primary.map(series => <tr key={series.id} className="border-t">
@@ -620,6 +677,7 @@ function WorldTicPanel({ rows, areaId }: { rows: readonly WorldTicObservation[],
 export function WorldCapitalCard({ view, area }: { view: WorldView, area: Area }) {
   const periods = Array.from(new Set(view.capital.map(row => row.period_start))).sort().reverse()
   const [periodChoice, setPeriodChoice] = useState<string | null>(null)
+  const [historyCategory, selectHistoryCategory] = useState<CapitalHistoryCategory>('portfolio')
   const period = periodChoice !== null && periods.includes(periodChoice) ? periodChoice : view.capital_common_quarter
   const matched = period === null ? [] : view.capital.filter(row => row.period_start === period)
   const groups = view.areas.map(item => ({ area: item, rows: matched.filter(row => row.area_id === item.area_id) })).filter(group => group.rows.length > 0)
@@ -647,6 +705,7 @@ export function WorldCapitalCard({ view, area }: { view: WorldView, area: Area }
       </details>)}
       {!groups.some(group => group.area.area_id === area.area_id) && <p className="pt-3 type-meta text-muted-foreground">{area.name}の同期間の資料は未確認です。</p>}
     </div>}
+    <WorldCapitalHistory view={view} area={area} category={historyCategory} selectCategory={selectHistoryCategory} />
     <WorldTicPanel rows={view.tic ?? []} areaId={area.area_id} />
   </SectionCard>
 }
