@@ -37,7 +37,10 @@ from baibai_engine.data_collection.receipts.native_sources.receipt_policy import
 from baibai_engine.data_collection.receipts.native_sources.store import (
     DEFAULT_DB_PATH as DEFAULT_ECONOMIC_DB_PATH,
 )
-from baibai_engine.data_collection.receipts.native_sources.store import EconomicSchemaError
+from baibai_engine.data_collection.receipts.native_sources.store import (
+    EconomicSchemaError,
+    initialize_database,
+)
 from baibai_engine.data_collection.receipts.native_sources.store import (
     validate_current_schema as validate_economic_schema,
 )
@@ -147,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "plan":
+            if args.scheduled and args.group == "world":
+                raise ValueError("world acquisition is on-demand only")
             groups = economic_acquisition_groups() if args.group == "all" else (args.group,)
             for group in groups:
                 selected_sources(group, args.source_id)
@@ -170,6 +175,15 @@ def main(argv: list[str] | None = None) -> int:
             from baibai_jobs.acquisition.source_inputs import load_input
 
             selected_sources(args.group, args.source_id)
+            if args.group == "world":
+                # The world sources are complete document requests, not daily
+                # incrementals. This is a fresh scratch schema, not canonical input.
+                args.db.parent.mkdir(parents=True, exist_ok=True)
+                args.db.touch(mode=0o600, exist_ok=False)
+                with closing(initialize_database(args.db)):
+                    pass
+                print("on-demand world source scratch initialized; no canonical input")
+                return 0
             with closing(
                 Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
             ) as store:
@@ -196,6 +210,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("stage-fred requires a FRED acquisition stage")
         if args.command == "stage" and is_fred:
             raise ValueError("FRED requires the post-cutoff stage-fred entrypoint")
+        if args.command == "stage" and args.group == "world":
+            receipt = args.directory / "receipts.sqlite"
+            if any(
+                receipt.with_name(receipt.name + suffix).exists()
+                for suffix in ("-wal", "-shm", "-journal")
+            ):
+                raise ValueError("world handoff requires a closed SQLite receipt")
+            validate_handoff(args.directory, "world", args.source_id or None, standalone=True)
         fred_commit = None
         with closing(
             Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")

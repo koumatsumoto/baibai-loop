@@ -90,7 +90,7 @@ jobs:
           if [ "$GROUP" = fred_csv ]; then
             uv run python -m baibai_jobs.integration.economic_handoff stage-fred --group "$GROUP" --source-id "$SOURCE_ID" --stage-id "$STAGE_ID" --directory "$RUNNER_TEMP/economic-handoff"
           else
-            uv run python -m baibai_jobs.integration.economic_handoff stage --stage-id "$STAGE_ID" --directory "$RUNNER_TEMP/economic-handoff"
+            uv run python -m baibai_jobs.integration.economic_handoff stage --group "$GROUP" --source-id "$SOURCE_ID" --stage-id "$STAGE_ID" --directory "$RUNNER_TEMP/economic-handoff"
           fi
       - name: Economic result for ${{ inputs.asof }}
         if: ${{ always() && steps.stage.outcome == 'success' && steps.stage.outputs.handoff != '' }}

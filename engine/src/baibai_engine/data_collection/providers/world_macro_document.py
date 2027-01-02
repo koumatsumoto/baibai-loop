@@ -1,0 +1,549 @@
+"""Exact public OECD QNA and BIS bulk editions for the independent world profile."""
+
+from __future__ import annotations
+
+import calendar
+import csv
+import io
+import math
+import re
+import zipfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Literal
+from urllib.parse import urlencode
+
+from baibai_engine.data_collection.providers.world_national_gdp_document import (
+    HK_GDP,
+    MY_GDP,
+    NATIONAL_GDP_IDS,
+    SG_GDP,
+    TW_GDP,
+    national_gdp_rows,
+)
+
+GDP_G20 = "world_oecd_g20_gdp"
+GDP_EXTRA = "world_oecd_extra_gdp"
+OECD_GDP_IDS = frozenset((GDP_G20, GDP_EXTRA))
+BIS_CPI = "world_bis_headline_cpi"
+BIS_RATE = "world_bis_policy_rate"
+REQUEST_KEY = "current"
+FIRST_DAY = date(2024, 1, 1)
+OECD_TERMS = "https://www.oecd.org/en/about/terms-conditions.html"
+BIS_TERMS = "https://data.bis.org/help/legal"
+
+_G20 = "AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+SAU+USA+ZAF+EA"
+_EXTRA = "CHE+IRL+NLD"
+_OECD_ROOT = "https://sdmx.oecd.org/public/rest/data/OECD.SDD.NAD,DSD_NAMAIN1@"
+_OECD_KEY = ".S1.S1.B1GQ._Z._Z._Z.PC.L.G1+GY.T0102"
+_BIS_ROOT = "https://data.bis.org/static/bulk/"
+_OECD_AREAS = dict(
+    zip(
+        (_G20 + "+" + _EXTRA).split("+"),
+        [
+            "AU",
+            "BR",
+            "CA",
+            "CN",
+            "DE",
+            "FR",
+            "GB",
+            "ID",
+            "IN",
+            "IT",
+            "JP",
+            "KR",
+            "MX",
+            "SA",
+            "US",
+            "ZA",
+            "EA",
+            "CH",
+            "IE",
+            "NL",
+        ],
+        strict=True,
+    )
+)
+_BIS_AREAS = frozenset(
+    [
+        "AE",
+        "AU",
+        "BR",
+        "CA",
+        "CH",
+        "CN",
+        "DE",
+        "FR",
+        "GB",
+        "HK",
+        "ID",
+        "IE",
+        "IN",
+        "IT",
+        "JP",
+        "KR",
+        "MX",
+        "MY",
+        "NL",
+        "PH",
+        "SA",
+        "SG",
+        "TH",
+        "TW",
+        "US",
+        "VN",
+        "XM",
+        "ZA",
+    ]
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MacroSource:
+    url: str
+    edition: str
+    frequency: Literal["quarterly", "monthly", "daily"]
+    content_type: str
+    terms: str
+
+
+def _gdp_source(group: str, areas: str) -> MacroSource:
+    flow = "DF_QNA_EXPENDITURE_GROWTH_" + group
+    return MacroSource(
+        f"{_OECD_ROOT}{flow},1.1/Q.Y.{areas}{_OECD_KEY}",
+        f"OECD.SDD.NAD:DSD_NAMAIN1@{flow}(1.1)",
+        "quarterly",
+        "application/vnd.sdmx.data+csv",
+        OECD_TERMS,
+    )
+
+
+SOURCES = {
+    GDP_G20: _gdp_source("G20", _G20),
+    GDP_EXTRA: _gdp_source("OECD", _EXTRA),
+    BIS_CPI: MacroSource(
+        _BIS_ROOT + "WS_LONG_CPI_csv_flat.zip",
+        "BIS:WS_LONG_CPI(1.0)",
+        "monthly",
+        "application/zip",
+        BIS_TERMS,
+    ),
+    MY_GDP: MacroSource(
+        "https://storage.dosm.gov.my/gdp/gdp_qtr_real_sa.csv",
+        "DOSM gdp_qtr_real_sa (constant 2015 prices)",
+        "quarterly",
+        "text/csv",
+        "https://open.dosm.gov.my/data-catalogue/gdp_qtr_real_sa",
+    ),
+    TW_GDP: MacroSource(
+        "https://ws.dgbas.gov.tw/001/Upload/461/relfile/11525/230514/na8102a3q.xml",
+        "DGBAS dataset 6689 (chained 2021)",
+        "quarterly",
+        "application/xml",
+        "https://data.gov.tw/license",
+    ),
+    HK_GDP: MacroSource(
+        "https://www.censtatd.gov.hk/api/get.php?id=310-31007&lang=en&full_series=1",
+        "C&SD Table 310-31007 (chained 2024)",
+        "quarterly",
+        "application/json",
+        "https://data.gov.hk/en/terms-and-conditions",
+    ),
+    SG_GDP: MacroSource(
+        "https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662",
+        "SingStat M015662 (chained 2015, seasonally adjusted)",
+        "quarterly",
+        "application/json",
+        "https://data.gov.sg/open-data-licence",
+    ),
+    BIS_RATE: MacroSource(
+        _BIS_ROOT + "WS_CBPOL_csv_col.zip",
+        "BIS:WS_CBPOL(1.0)",
+        "daily",
+        "application/zip",
+        BIS_TERMS,
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class NativeMacroRow:
+    """One source-native coordinate and its explicitly reported value/status."""
+
+    area_id: str
+    measure: str
+    period_start: date
+    period_end: date
+    value: float | None
+    native_status: str
+    native_definition: str
+
+
+def completed_quarter(end: date) -> date:
+    current_start = end.replace(month=((end.month - 1) // 3) * 3 + 1, day=1)
+    return current_start - timedelta(days=1)
+
+
+def request_url(source_id: str, end: date) -> str:
+    source = SOURCES[source_id]
+    if end < FIRST_DAY:
+        raise ValueError("world macro acquisition precedes its fixed history floor")
+    if source_id not in OECD_GDP_IDS:
+        return source.url  # Complete native bulk edition, not a day-by-day request.
+    completed = completed_quarter(end)
+    if completed < FIRST_DAY:
+        raise ValueError("world GDP acquisition has no completed quarter")
+    params = {
+        "startPeriod": "2024-Q1",
+        "endPeriod": f"{completed.year}-Q{(completed.month - 1) // 3 + 1}",
+        "dimensionAtObservation": "AllDimensions",
+        "format": "csvfilewithlabels",
+    }
+    return source.url + "?" + urlencode(params)
+
+
+def _quarter(token: str) -> tuple[date, date]:
+    match = re.fullmatch(r"(\d{4})-Q([1-4])", token)
+    if match is None:
+        raise ValueError("GDP period is not a calendar quarter")
+    first = date(int(match[1]), int(match[2]) * 3 - 2, 1)
+    last_month = first.month + 2
+    return first, date(first.year, last_month, calendar.monthrange(first.year, last_month)[1])
+
+
+def _month(token: str) -> tuple[date, date]:
+    if not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", token):
+        raise ValueError("BIS period is not a calendar month")
+    first = date.fromisoformat(token + "-01")
+    return first, first.replace(day=calendar.monthrange(first.year, first.month)[1])
+
+
+def _csv_rows(reader: csv.DictReader[str], required: set[str]) -> Iterator[dict[str, str]]:
+    fields = reader.fieldnames or []
+    if not required <= set(fields) or len(fields) != len(set(fields)):
+        raise ValueError("world macro CSV dimensions differ from the registered flow")
+    for row in reader:
+        if None in row or None in row.values():
+            raise ValueError("world macro CSV row does not match its columns")
+        yield row
+
+
+def _value(raw: str, status: str) -> float | None:
+    if raw in {"", "NaN"} and status in {"M", "L", "O"}:
+        return None
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError("world macro observation value is invalid") from exc
+    if not math.isfinite(value) or status not in {"A", "P", "E", "B", "R"}:
+        raise ValueError("world macro observation value/status is not supported")
+    return value
+
+
+def _oecd_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
+    source = SOURCES[source_id]
+    wanted = set((_G20 if source_id == GDP_G20 else _EXTRA).split("+"))
+    fixed = {
+        "STRUCTURE": "DATAFLOW",
+        "STRUCTURE_ID": source.edition,
+        "ACTION": "I",
+        "FREQ": "Q",
+        "ADJUSTMENT": "Y",
+        "SECTOR": "S1",
+        "COUNTERPART_SECTOR": "S1",
+        "TRANSACTION": "B1GQ",
+        "INSTR_ASSET": "_Z",
+        "ACTIVITY": "_Z",
+        "EXPENDITURE": "_Z",
+        "UNIT_MEASURE": "PC",
+        "PRICE_BASE": "L",
+        "TABLE_IDENTIFIER": "T0102",
+        "UNIT_MULT": "0",
+        "CURRENCY": "_Z",
+        "CONF_STATUS": "F",
+    }
+    required = set(fixed) | {"REF_AREA", "TRANSFORMATION", "TIME_PERIOD", "OBS_VALUE", "OBS_STATUS"}
+    reader = csv.DictReader(io.StringIO(payload.decode("utf-8-sig")), strict=True)
+    for row in _csv_rows(reader, required):
+        if any(row[name] != code for name, code in fixed.items()):
+            raise ValueError("OECD GDP identity, adjustment, unit, edition or reuse status differs")
+        area, transform = row["REF_AREA"], row["TRANSFORMATION"]
+        if area not in wanted or transform not in {"G1", "GY"}:
+            raise ValueError("OECD GDP observation is outside the requested dimensions")
+        first, last = _quarter(row["TIME_PERIOD"])
+        if first < FIRST_DAY:
+            raise ValueError("OECD GDP period is outside the requested history")
+        status = row["OBS_STATUS"]
+        definition = "OECD real GDP, chained volume, calendar and seasonally adjusted; " + (
+            "period-on-period growth, not annualized"
+            if transform == "G1"
+            else "growth over one year"
+        )
+        if area == "CHN":
+            definition += "; China's underlying national constant-price methodology may differ"
+        elif area == "EA":
+            definition += "; OECD euro-area aggregate (21-country edition)"
+        yield NativeMacroRow(
+            _OECD_AREAS[area],
+            transform,
+            first,
+            last,
+            _value(row["OBS_VALUE"], status),
+            status,
+            definition,
+        )
+
+
+def _code(label: str) -> str:
+    return label.partition(":")[0].strip()
+
+
+def _bis_flat_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
+    # BIS publishes the entire original as one compressed CSV file. Read the
+    # bounded member as a stream; the receipt keeps the original ZIP bytes.
+    source = SOURCES[source_id]
+    expected = "WS_LONG_CPI_csv_flat.csv"
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(payload))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("BIS world macro response is not a ZIP") from exc
+    with archive:
+        members = archive.infolist()
+        if (
+            len(members) != 1
+            or members[0].filename != expected
+            or members[0].file_size > 64 * 1024 * 1024
+        ):
+            raise ValueError("BIS bulk original has an unexpected or oversized member")
+        with (
+            archive.open(members[0]) as member,
+            io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as text,
+        ):
+            required = {
+                "STRUCTURE",
+                "STRUCTURE_ID",
+                "ACTION",
+                "FREQ:Frequency",
+                "REF_AREA:Reference area",
+                "UNIT_MEASURE:Unit of measure",
+                "TIME_PERIOD:Time period or range",
+                "OBS_VALUE:Observation Value",
+                "UNIT_MULT:Unit Multiplier",
+                "OBS_CONF:Observation confidentiality",
+                "OBS_STATUS:Observation Status",
+            }
+            for row in _csv_rows(csv.DictReader(text, strict=True), required):
+                if (
+                    row["STRUCTURE"] != "dataflow"
+                    or not row["STRUCTURE_ID"].startswith(source.edition + ":")
+                    or row["ACTION"] != "I"
+                ):
+                    raise ValueError("BIS CPI bulk dataflow identity differs")
+                area = _code(row["REF_AREA:Reference area"])
+                if (
+                    area not in _BIS_AREAS
+                    or _code(row["FREQ:Frequency"]) != "M"
+                    or _code(row["UNIT_MEASURE:Unit of measure"]) != "771"
+                ):
+                    continue
+                first, last = _month(row["TIME_PERIOD:Time period or range"])
+                if first < FIRST_DAY:
+                    continue
+                if (
+                    _code(row["UNIT_MULT:Unit Multiplier"]) != "0"
+                    or _code(row["OBS_CONF:Observation confidentiality"]) != "F"
+                ):
+                    raise ValueError("BIS CPI observation unit or reuse status differs")
+                status = _code(row["OBS_STATUS:Observation Status"])
+                definition = "BIS national consumer price indicator, year-on-year change, percent"
+                if area == "XM":
+                    definition = (
+                        "BIS euro-area aggregate consumer prices, year-on-year change, percent"
+                    )
+                coverage = row.get("COVERAGE:Coverage", "").strip()
+                if coverage:
+                    definition += "; " + coverage
+                yield NativeMacroRow(
+                    "EA" if area == "XM" else area,
+                    "771",
+                    first,
+                    last,
+                    _value(row["OBS_VALUE:Observation Value"], status),
+                    status,
+                    definition,
+                )
+
+
+def _bis_rate_rows(payload: bytes) -> Iterator[NativeMacroRow]:
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(payload))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("BIS policy rate response is not a ZIP") from exc
+    with archive:
+        members = archive.infolist()
+        if (
+            len(members) != 1
+            or members[0].filename != "WS_CBPOL_csv_col.csv"
+            or members[0].file_size > 64 * 1024 * 1024
+        ):
+            raise ValueError("BIS policy rate original has an unexpected or oversized member")
+        with (
+            archive.open(members[0]) as member,
+            io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as text,
+        ):
+            reader = csv.reader(text, strict=True)
+            fields = next(reader, [])
+            fixed = [
+                "FREQ",
+                "Frequency",
+                "REF_AREA",
+                "Reference area",
+                "TIME_FORMAT",
+                "Time Format",
+                "COMPILATION",
+                "DECIMALS",
+                "Decimals",
+                "SOURCE_REF",
+                "SUPP_INFO_BREAKS",
+                "TITLE",
+                "Series",
+            ]
+            if fields[: len(fixed)] != fixed or len(fields) != len(set(fields)):
+                raise ValueError("BIS policy rate CSV dimensions differ")
+            # The original contains both monthly and daily observations. Keep
+            # only actual daily dates, including the latest policy rate changes.
+            # Recent daily history is intentionally bounded; the complete ZIP
+            # (including monthly and earlier history) remains the L1 original.
+            periods = {
+                index: date.fromisoformat(field)
+                for index, field in enumerate(fields[len(fixed) :], start=len(fixed))
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", field) and field >= "2026-01-01"
+            }
+            if not periods:
+                raise ValueError("BIS policy rate original lacks daily observation dates")
+            seen: set[str] = set()
+            for row in reader:
+                if len(row) != len(fields):
+                    raise ValueError("BIS policy rate row does not match its columns")
+                frequency, area = row[0], row[2]
+                if frequency != "D" or area not in _BIS_AREAS or area == "SG":
+                    continue
+                if (
+                    row[1] != "Daily"
+                    or row[12] != "D:" + area
+                    or "Central bank policy rates" not in row[11]
+                    or "Daily - End of period" not in row[11]
+                    or not row[6]
+                    or not row[9]
+                    or area in seen
+                ):
+                    raise ValueError(
+                        "BIS policy rate series identity or instrument definition differs"
+                    )
+                seen.add(area)
+                definition = (
+                    "BIS policy rate reference series, percent per year; "
+                    "actual daily end-of-period value; "
+                    f"source: {row[9]}; compilation: {row[6]}"
+                )
+                if row[10]:
+                    definition += "; series breaks: " + row[10]
+                for index, day in periods.items():
+                    raw = row[index].strip()
+                    if not raw:
+                        continue  # Blank wide cells are not reported observations.
+                    if raw == "NaN":
+                        value, status = None, "missing (native NaN)"
+                    else:
+                        value, status = _value(raw, "A"), "reported (no status field in wide CSV)"
+                    yield NativeMacroRow(
+                        "EA" if area == "XM" else area,
+                        "policy",
+                        day,
+                        day,
+                        value,
+                        status,
+                        definition,
+                    )
+
+
+def read_macro_rows(
+    source_id: str, payload: bytes, *, completed_through: date
+) -> tuple[NativeMacroRow, ...]:
+    if source_id not in SOURCES:
+        raise ValueError("unknown world macro source")
+    if not payload or completed_through < FIRST_DAY:
+        raise ValueError("world macro source has no requested edition")
+    if source_id in OECD_GDP_IDS:
+        iterator = _oecd_rows(source_id, payload)
+    elif source_id in NATIONAL_GDP_IDS:
+        area = {MY_GDP: "MY", TW_GDP: "TW", HK_GDP: "HK", SG_GDP: "SG"}[source_id]
+        iterator = (
+            NativeMacroRow(
+                area,
+                row.measure,
+                row.period_start,
+                _quarter(f"{row.period_start.year}-Q{(row.period_start.month - 1) // 3 + 1}")[1],
+                row.value,
+                row.status,
+                row.definition,
+            )
+            for row in national_gdp_rows(source_id, payload)
+        )
+    elif source_id == BIS_RATE:
+        iterator = _bis_rate_rows(payload)
+    else:
+        iterator = _bis_flat_rows(source_id, payload)
+    rows: dict[tuple[str, str, date], NativeMacroRow] = {}
+    for row in iterator:
+        if row.period_end > completed_through:
+            # A complete BIS file can include a still-open month; never turn it
+            # into an observation on a completed period. OECD was range filtered.
+            if source_id in OECD_GDP_IDS:
+                raise ValueError("OECD GDP returned an unrequested future quarter")
+            continue
+        key = (row.area_id, row.measure, row.period_start)
+        if key in rows:
+            raise ValueError("duplicate world macro observation coordinate")
+        rows[key] = row
+    if not rows:
+        raise ValueError("world macro edition contains no selected observations")
+    if source_id in OECD_GDP_IDS:
+        areas = (_G20 if source_id == GDP_G20 else _EXTRA).split("+")
+        expected = {(_OECD_AREAS[area], metric) for area in areas for metric in ("G1", "GY")}
+        if {(area, metric) for area, metric, _ in rows} != expected:
+            raise ValueError("OECD GDP edition lacks a requested series")
+        # The newest requested quarter can legitimately be only partly published.
+        # Earlier requested quarters are the complete history, not a silently
+        # truncated successful response. Explicit missing rows still count.
+        required_through = completed_quarter(completed_through)
+        period = FIRST_DAY
+        while period <= required_through:
+            if {(area, metric) for area, metric, day in rows if day == period} != expected:
+                raise ValueError("OECD GDP edition has incomplete earlier quarterly history")
+            month = period.month + 3
+            period = date(period.year + int(month > 12), (month - 1) % 12 + 1, 1)
+    if source_id in NATIONAL_GDP_IDS:
+        measures = {row.measure for row in rows.values()}
+        expected_measures = {"level"} if source_id == SG_GDP else {"level", "G1"}
+        if not expected_measures <= measures:
+            raise ValueError(
+                "national GDP source lacks its required real level or nonannual growth series"
+            )
+        # The newest requested quarter may not yet be published, but earlier
+        # quarter coordinates must survive a full native dataset response.
+        # Explicit null observations count; absence is not a valid replacement.
+        period = FIRST_DAY
+        while period <= completed_quarter(completed_through):
+            if not expected_measures <= {measure for _, measure, day in rows if day == period}:
+                raise ValueError("national GDP edition has incomplete earlier quarterly history")
+            month = period.month + 3
+            period = date(period.year + int(month > 12), (month - 1) % 12 + 1, 1)
+        if any(
+            row.measure == "level" and row.value is not None and row.value <= 0
+            for row in rows.values()
+        ):
+            raise ValueError("national GDP source level must be positive")
+    return tuple(rows[key] for key in sorted(rows))

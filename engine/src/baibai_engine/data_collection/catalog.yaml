@@ -943,3 +943,66 @@ sources:
     provider: yahoo
     provider_series_id: ^STOXX
     source_url: https://query1.finance.yahoo.com/v8/finance/chart/^STOXX
+  world_oecd_g20_gdp:
+    frequency: quarterly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_G20,1.1/Q.Y.AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+SAU+USA+ZAF+EA.S1.S1.B1GQ._Z._Z._Z.PC.L.G1+GY.T0102
+  world_oecd_extra_gdp:
+    frequency: quarterly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1/Q.Y.CHE+IRL+NLD.S1.S1.B1GQ._Z._Z._Z.PC.L.G1+GY.T0102
+  world_bis_headline_cpi:
+    frequency: monthly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://data.bis.org/static/bulk/WS_LONG_CPI_csv_flat.zip
+  world_bis_policy_rate:
+    frequency: daily
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://data.bis.org/static/bulk/WS_CBPOL_csv_col.zip
+  world-us-ustr-2026-15181:
+    frequency: event
+    provider: world_policy_official
+    provider_series_id: '2026-07-28'
+    acquisition: on_demand
+    source_url: https://www.govinfo.gov/content/pkg/FR-2026-07-28/html/2026-15181.htm
+  world-in-pli-auto-20261125:
+    frequency: event
+    provider: world_policy_official
+    provider_series_id: '2026-11-25'
+    acquisition: on_demand
+    source_url: https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=2341207&lang=2&reg=48
+  world-us-nist-chips-gf-20261209:
+    frequency: event
+    provider: world_policy_official
+    provider_series_id: '2026-12-09'
+    acquisition: on_demand
+    source_url: https://www.nist.gov/news-events/news/2026/12/department-commerce-announces-finalization-chips-rd-award-globalfoundries
+  world_oecd_bop:
+    frequency: quarterly
+    provider: oecd_bop
+    acquisition: on_demand
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_BOP@DF_BOP,1.1/JPN+USA+CHN+IND+IDN+EA.WXD.FA_D_F+FA_P_F+FA_O_F.A+L+N.T.Q.USD_EXC.N
+  world_my_dosm_gdp:
+    frequency: quarterly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://storage.dosm.gov.my/gdp/gdp_qtr_real_sa.csv
+  world_tw_dgbas_gdp:
+    frequency: quarterly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://ws.dgbas.gov.tw/001/Upload/461/relfile/11525/230514/na8102a3q.xml
+  world_hk_csd_gdp:
+    frequency: quarterly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://www.censtatd.gov.hk/api/get.php?id=310-31007&lang=en&full_series=1
+  world_sg_singstat_gdp:
+    frequency: quarterly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662
