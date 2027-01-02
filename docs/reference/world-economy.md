@@ -19,6 +19,8 @@
 
 日本税関のASEAN集計は[2025年11月から東ティモールを含む11か国](https://www.customs.go.jp/toukei/sankou/sonotai/oj20251217.html)。2026年11月の同月比較は両時点11か国で、貿易指数のASIAとは別。税関の[XML提供形式変更のお知らせ](https://www.customs.go.jp/toukei/sankou/sonotai/20261106.html)ではHTML並行提供、XMLは2027年12月公表分での終了予定（条件付き）としており、正式変更前に推定で形式を切り替えない。
 
+保存済み過去月の主要品目は `baibai-engine market-context indicators trade-history --db <固定SQLite> --month YYYY-MM-01 --edition Fixed --known-at <受領時刻の上限>` で該当月・版の実受領原本だけを読める。最新Worldは変更せず、過去月の初回公表値・別基準の貿易指数・不足月は再構成しない。
+
 L1は再利用する構造化原本と必要な明示公式文書に限り、ニュース巡回・本文DBは作らない。外部事象の影響は[既存のカタリスト調査](stock-assessment.md#recent-news-research)で検証し、複数業種に実質的に波及する場合のみ既存の市場環境判断へ反映する。点数・銘柄採用・売買へ自動反映しない。
 
 ## 配信境界

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from pathlib import Path
 from unittest.mock import Mock
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 import pytest
 
+from baibai_engine.cli.economic_indicators import main as indicators_main
 from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.providers import world_jp_customs_trade
 from baibai_engine.data_collection.providers.world_jp_customs_index_document import (
@@ -31,8 +35,13 @@ from baibai_engine.data_collection.providers.world_jp_customs_trade_document imp
     read_trade_rows,
     select_monthly_release,
 )
+from baibai_engine.data_collection.receipts.native_sources.documents import store_document
+from baibai_engine.data_collection.receipts.native_sources.store import open_connection
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
-from baibai_engine.machine_analysis.observations.world_economy.trade import parse_trade_document
+from baibai_engine.machine_analysis.observations.world_economy.trade import (
+    parse_trade_document,
+    read_trade_month,
+)
 
 _RECEIVED = datetime(2026, 12, 25, 3, tzinfo=UTC)
 _RELEASE = MonthlyRelease(
@@ -330,3 +339,106 @@ def test_missing_index_is_not_zero_and_native_non_percent_marker_is_retained() -
     change.find("exportkingaku").text = "1.0"
     with pytest.raises(ValueError, match="change lacks native level"):
         read_trade_index_rows(root, release=_RELEASE)
+
+
+_HISTORY_RELEASE = MonthlyRelease(
+    date(2023, 12, 1),
+    date(2024, 11, 13),
+    "Fixed",
+    "https://www.customs.go.jp/toukei/shinbun/trade-st_e/2023/202312fe.xml",
+)
+_HISTORY_INDEX = _INDEX.replace(
+    b"<tr><td>Oct.2026",
+    b'<tr><td>Dec.2023</td><td>Nov.13.2024(Fixed)</td><td><a title="2023.12" '
+    b'href="./trade-st_e/2023/202312fe.xml">XML</a></td></tr><tr><td>Oct.2026',
+)
+
+
+def test_explicit_history_month_keeps_current_edition_and_publication_cutoff() -> None:
+    assert select_monthly_release(_HISTORY_INDEX, end=date(2027, 1, 2)) == _RELEASE
+    assert (
+        select_monthly_release(
+            _HISTORY_INDEX, end=date(2027, 1, 2), period_start=_HISTORY_RELEASE.period_start
+        )
+        == _HISTORY_RELEASE
+    )
+    with pytest.raises(ValueError, match="no eligible"):
+        select_monthly_release(
+            _HISTORY_INDEX, end=date(2024, 11, 12), period_start=_HISTORY_RELEASE.period_start
+        )
+    with pytest.raises(ValueError, match="Japan Customs"):
+        select_monthly_release(
+            _HISTORY_INDEX.replace(b"Nov.13.2024(Fixed)", b"Nov.13.2024(Detailed)"),
+            end=date(2027, 1, 2),
+            period_start=_HISTORY_RELEASE.period_start,
+        )
+
+
+def test_read_exact_trade_history_without_index_reconstruction(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = (
+        _xml()
+        .replace(b"December 25, 2026", b"November 13, 2024")
+        .replace(b"November 2026", b"December 2023")
+        .replace(b"November 2025", b"December 2022")
+        .replace(b"Exports:Detailed Data;Imports:Provisional(HS-code Basis)", b"Fixed Annual")
+        .replace(
+            b"<suryo>0</suryo><suryonobiritsu>ZENZO</suryonobiritsu>",
+            b"<suryo>-</suryo><suryonobiritsu>ZENGEN</suryonobiritsu>",
+            1,
+        )
+    )
+    historical = accepted_document(body, release=_HISTORY_RELEASE, received_at=_RECEIVED)
+    # The commodity history does not attempt to reinterpret the unrelated index table.
+    with pytest.raises(ValueError, match="Japan Customs"):
+        parse_trade_document(historical)
+    current = accepted_document(_xml(), release=_RELEASE, received_at=_RECEIVED)
+    database = tmp_path / "canonical.sqlite"
+    with closing(open_connection(database)) as connection:
+        assert store_document(connection, historical)
+        assert store_document(connection, current)
+        connection.commit()
+    original = database.read_bytes()
+    rows = read_trade_month(
+        database, month=_HISTORY_RELEASE.period_start, edition_code="Fixed", known_at=_RECEIVED
+    )
+    assert len(rows) == 104
+    assert {row.receipt.body_sha256 for row in rows} == {sha256(body).hexdigest()}
+    assert {row.receipt.received_at for row in rows} == {_RECEIVED}
+    assert {row.edition_status for row in rows} == {"fixed"}
+    assert all("10 countries" in row.definition for row in rows if row.partner_code == "ASEAN")
+    marker = next(row for row in rows if "quantity YoY marker ZENGEN" in row.definition)
+    assert (marker.quantity, marker.quantity_yoy_percent) == (None, None)
+    with pytest.raises(ValueError, match="edition differs"):
+        read_trade_month(
+            database,
+            month=_HISTORY_RELEASE.period_start,
+            edition_code="Detailed",
+            known_at=_RECEIVED,
+        )
+    with pytest.raises(ValueError, match="no retained original"):
+        read_trade_month(
+            database,
+            month=_HISTORY_RELEASE.period_start,
+            edition_code="Fixed",
+            known_at=datetime(2026, 12, 24, tzinfo=UTC),
+        )
+    assert (
+        indicators_main(
+            [
+                "trade-history",
+                "--db",
+                str(database),
+                "--month",
+                "2023-12-01",
+                "--edition",
+                "Fixed",
+                "--known-at",
+                _RECEIVED.isoformat(),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == [row.model_dump(mode="json") for row in rows]
+    assert database.read_bytes() == original

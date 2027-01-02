@@ -149,25 +149,32 @@ def _children(node: Node, tag: str) -> list[Node]:
 
 def _validate_release(release: MonthlyRelease) -> None:
     first = release.period_start
+    suffix = r"(?:[0-9]|f)e" if release.edition_code == "Fixed" else r"[0-9]e"
     if (
         first.day != 1
         or release.published_on < release.period_end
         or release.edition_code not in _EDITIONS
         or not re.fullmatch(
-            rf"{re.escape(_BASE_URL)}trade-st_e/{first.year}/{first:%Y%m}[0-9]e\.xml",
+            rf"{re.escape(_BASE_URL)}trade-st_e/{first.year}/{first:%Y%m}{suffix}\.xml",
             release.url,
         )
     ):
         raise ValueError("unsupported or inconsistent Japan Customs monthly release")
 
 
-def select_monthly_release(index: bytes, *, end: date) -> MonthlyRelease:
-    """Select the latest completed month in the official monthly index.
+def select_monthly_release(
+    index: bytes, *, end: date, period_start: date | None = None
+) -> MonthlyRelease:
+    """Select the latest completed month, or an explicit retained history month.
 
     The live index describes current editions only; it is not a historical
     vintage archive. Never fall back to an older month because a newer eligible
     row has an unsupported edition or a missing XML link.
+    An explicit month still selects the index edition available at the cutoff,
+    not the original edition that existed in that month.
     """
+    if period_start is not None and period_start.day != 1:
+        raise ValueError("Japan Customs history month must start on its first day")
     tables = [
         node
         for node in parse_html(index.decode("utf-8-sig")).walk()
@@ -189,6 +196,8 @@ def select_monthly_release(index: bytes, *, end: date) -> MonthlyRelease:
         if period is None:
             continue  # Annual/half-year rows are not monthly observations.
         first = date(int(period[2]), _month_number(period[1]), 1)
+        if period_start is not None and first != period_start:
+            continue
         if first.replace(day=calendar.monthrange(first.year, first.month)[1]) > end:
             continue
         if len(cells) < 2:
@@ -216,7 +225,7 @@ def select_monthly_release(index: bytes, *, end: date) -> MonthlyRelease:
         if node.tag == "a" and node.text().strip() == "XML"
     ]
     if len(links) != 1 or links[0].attrs.get("title") != f"{first:%Y.%m}":
-        raise ValueError("latest Japan Customs monthly release has no unique XML link")
+        raise ValueError("selected Japan Customs monthly release has no unique XML link")
     href = links[0].attrs.get("href", "")
     if not href.startswith("./"):
         raise ValueError("Japan Customs XML URL differs")
@@ -326,7 +335,10 @@ def read_trade_rows_from_root(root: Element, *, release: MonthlyRelease) -> tupl
                 value = _integer(_field(item, "kagaku"))
                 quantity_raw = _field(item, "suryonobiritsu")
                 value_raw = _field(item, "kagakunobiritsu")
-                quantity_yoy, value_yoy = _percent(quantity_raw), _percent(value_raw)
+                # Historical trade tables can also report the native ZENGEN marker.
+                # Keep its original text and null percentage, not a reconstructed rate.
+                quantity_yoy = None if quantity_raw == "ZENGEN" else _percent(quantity_raw)
+                value_yoy = None if value_raw == "ZENGEN" else _percent(value_raw)
                 if (
                     (quantity is not None and unit is None)
                     or (quantity is None and quantity_yoy is not None)
@@ -336,7 +348,7 @@ def read_trade_rows_from_root(root: Element, *, release: MonthlyRelease) -> tupl
                 markers = [
                     f"{name} YoY marker {raw}"
                     for name, raw in (("quantity", quantity_raw), ("value", value_raw))
-                    if raw == "ZENZO" or raw.startswith("*")
+                    if raw in ("ZENZO", "ZENGEN") or raw.startswith("*")
                 ]
                 rows.append(
                     TradeRow(
