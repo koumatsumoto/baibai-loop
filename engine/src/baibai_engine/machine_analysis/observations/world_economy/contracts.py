@@ -24,6 +24,7 @@ Metric = Literal[
     "policy_rate",
     "policy_rate_change_bp",
     "industrial_production_yoy",
+    "manufacturing_production_yoy",
     "pmi_manufacturing",
     "pmi_services",
 ]
@@ -143,11 +144,17 @@ class WorldObservation(_Record):
                 "real_gdp_yoy",
                 "headline_cpi_yoy",
                 "industrial_production_yoy",
+                "manufacturing_production_yoy",
                 "policy_rate",
             )
             and self.unit != "percent"
         ):
             raise ValueError("rate observation unit differs from its metric")
+        if (
+            self.metric in ("industrial_production_yoy", "manufacturing_production_yoy")
+            and self.frequency != "monthly"
+        ):
+            raise ValueError("production volume change requires a calendar month")
         if self.metric.startswith("real_gdp_") and self.frequency != "quarterly":
             raise ValueError("GDP comparison requires a common calendar quarter")
         if self.metric == "real_gdp_acceleration_pp" and self.unit != "percentage_point":

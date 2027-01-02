@@ -91,6 +91,22 @@ describe('world fixed read model', () => {
     expect(() => parseWorldView({ ...world, trade_indices: [row, row] })).toThrow(TypeError)
   })
 
+  it('retains distinct monthly industrial and manufacturing production volume changes', () => {
+    const industrial = {
+      ...world.macro[0]!, metric: 'industrial_production_yoy', frequency: 'monthly',
+      period_start: '2030-11-01', period_end: '2030-11-30', value: 1.2,
+      definition: 'BTE industry excluding construction, same-edition t/t−12',
+    } as const
+    const manufacturing = { ...industrial, metric: 'manufacturing_production_yoy', value: -0.4,
+      definition: 'C manufacturing, same-edition t/t−12' } as const
+    expect(parseWorldView({ ...world, macro: [industrial, manufacturing] }).macro).toEqual([industrial, manufacturing])
+    for (const invalid of [
+      { ...industrial, frequency: 'quarterly', period_start: '2030-10-01', period_end: '2030-12-31' },
+      { ...manufacturing, unit: 'index' },
+      { ...manufacturing, frequency: 'daily', period_end: '2030-11-01' },
+    ]) expect(() => parseWorldView({ ...world, macro: [invalid] })).toThrow(TypeError)
+  })
+
   it('rejects invalid source links/clock, fake missing figures and mixed periods', () => {
     const first = world.macro[0]!
     const rest = world.macro.slice(1)

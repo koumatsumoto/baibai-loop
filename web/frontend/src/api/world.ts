@@ -49,7 +49,7 @@ function receipt(value: unknown, knownAt: string): boolean {
 
 const METRICS = ['real_gdp_qoq', 'real_gdp_yoy', 'real_gdp_acceleration_pp',
   'headline_cpi_yoy', 'policy_rate', 'policy_rate_change_bp', 'industrial_production_yoy',
-  'pmi_manufacturing', 'pmi_services'] as const
+  'manufacturing_production_yoy', 'pmi_manufacturing', 'pmi_services'] as const
 
 function macro(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
   if (!record(value) || typeof value.area_id !== 'string' || !areas.has(value.area_id)
@@ -62,7 +62,9 @@ function macro(value: unknown, areas: Set<string>, asOf: string, knownAt: string
     : value.metric === 'policy_rate_change_bp' ? 'basis_point'
     : String(value.metric).startsWith('pmi_') ? 'index' : 'percent'
   if (value.unit !== unit
-    || (String(value.metric).startsWith('real_gdp_') && (value.frequency !== 'quarterly' || !quarter(value.period_start)))) return false
+    || (String(value.metric).startsWith('real_gdp_') && (value.frequency !== 'quarterly' || !quarter(value.period_start)))
+    || ((value.metric === 'industrial_production_yoy' || value.metric === 'manufacturing_production_yoy')
+      && value.frequency !== 'monthly')) return false
 
   if (value.status === 'observed') {
     if (!finite(value.value) || !receipt(value.receipt, knownAt)) return false
