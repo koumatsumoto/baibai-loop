@@ -7,7 +7,7 @@ import { parseWorldView } from '../src/api/world'
 import type { WorldFxFrame, WorldTicObservation, WorldView } from '../src/api/types'
 import { WorldFxPanel, WorldFxView } from '../src/components/WorldFxPanel'
 import { WorldCapitalCard, WorldCountryDetail, WorldHistoryView, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { householdConsumptionComparison, HOUSEHOLD_CONSUMPTION_METRICS, growthBand, growthObservation, growthRateLabel, macroHistory, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
+import { comparableMacroHistories, householdConsumptionComparison, HOUSEHOLD_CONSUMPTION_METRICS, growthBand, growthObservation, growthRateLabel, macroHistory, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -505,6 +505,49 @@ describe('world observation presentation', () => {
     expect(ea).not.toContain('EA21')
     expect(ea).toContain('○ 暫定値を含む')
     expect(chart('ID')).toContain('この指標の観測期は未収録です。')
+  })
+  it('compares two economic areas only on the same metric, retained source and common calendar', () => {
+    const source = { ...receipt, source_id: 'world_oecd_g20_household_consumption' }
+    const metric = 'real_household_consumption_yoy' as const
+    const point = (areaId: string, quarter: number, value: number | null, nativeReceipt = source): Observation => ({
+      ...observation(areaId, metric, value, '2030-0' + (quarter * 3 - 2) + '-01', '2030-0' + (quarter * 3) + (quarter === 1 ? '-31' : '-30')),
+      receipt: nativeReceipt, definition: '家計・NPISH、同一受領版',
+    })
+    const rows = [
+      point('IN', 1, 5), point('IN', 2, null), point('IN', 3, 7),
+      point('ID', 1, 4), point('ID', 3, 5),
+      point('EA', 1, 1), point('EA', 2, 2), point('EA', 3, 3),
+      point('US', 1, 99), point('US', 3, 99, { ...source, body_sha256: 'c'.repeat(64) }),
+      point('DE', 1, 9), point('FR', 2, 4), point('FR', 3, 3),
+      { ...point('CN', 1, 6), metric: 'real_household_consumption_qoq' as const },
+      { ...point('CN', 3, 7), metric: 'real_household_consumption_qoq' as const },
+    ]
+    const body = parseWorldView({ ...view, macro: [...view.macro, ...rows] })
+    const primary = macroHistory(body, 'IN', metric)
+    const options = comparableMacroHistories(body, 'IN', metric, primary)
+    expect(options.map(row => row.area.area_id)).toEqual(['ID', 'EA'])
+    expect(options[0]?.points.map(row => row.value)).toEqual([4, null, 5])
+    const chart = (comparisonArea?: string) => rendered(createElement(WorldHistoryView, {
+      view: body, areaId: 'IN', metric, selectMetric: ignore, comparisonArea, selectComparisonArea: ignore,
+    }))
+    const single = chart()
+    expect(single).toContain('比較なし')
+    expect(single).toContain('<option value="ID">インドネシア</option>')
+    expect(single).not.toContain('<option value="US">')
+    expect(single).not.toContain('stroke-dasharray="4 3"')
+    expect(single).toContain('観測 2/3期')
+    const compared = chart('ID')
+    expect(compared).toContain('インド · 観測 2/3期')
+    expect(compared).toContain('インドネシア · 観測 2/3期（破線）')
+    const paths = [...compared.matchAll(/<path d="([^"]+)" class="stroke-(?:chart-1|primary-ink) fill-none"/g)].map(match => match[1]!)
+    expect(paths).toHaveLength(2)
+    expect(paths.every(path => path.match(/M/g)?.length === 2 && !path.includes('L'))).toBe(true)
+    expect(compared).toContain('インドネシア · 2030年 Q3：+5.0%')
+    expect(compared).toContain('未観測')
+    expect(compared).toContain('未確認')
+    expect(compared).not.toContain('99.<span class="numeric-fraction">0</span>%')
+    expect(chart('US')).not.toContain('stroke-dasharray="4 3"')
+    expect(chart('EA')).toContain('ユーロ圏 · EA21')
   })
   it('keeps a selected 60-month actual-calendar history with explicit missing, estimated and other-receipt gaps', () => {
     const retailReceipt = { ...receipt, source_id: 'world_oecd_retail_volume' }

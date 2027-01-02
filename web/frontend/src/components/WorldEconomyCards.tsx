@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import type { WorldTicObservation, WorldView } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
-import { HOUSEHOLD_CONSUMPTION_METRICS, householdConsumptionComparison, householdConsumptionNote, GROWTH, HISTORY_METRICS, macroHistory, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, retailObservationNote, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, provisionalTradeVolume, ticComparison, type GrowthMetric, type HistoryMetric } from '../lib/world-presentation'
+import { comparableMacroHistories, HOUSEHOLD_CONSUMPTION_METRICS, householdConsumptionComparison, householdConsumptionNote, GROWTH, HISTORY_METRICS, macroHistory, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, retailObservationNote, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, provisionalTradeVolume, ticComparison, type GrowthMetric, type HistoryMetric } from '../lib/world-presentation'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../lib/world-geography'
 import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -181,11 +181,14 @@ function historyNote(row: Observation | undefined) {
 
 function HistoryTrend({ view, areaId }: { view: WorldView, areaId: string }) {
   const [metric, selectMetric] = useState<HistoryMetric>('real_gdp_qoq')
-  return <WorldHistoryView view={view} areaId={areaId} metric={metric} selectMetric={selectMetric} />
+  const [comparisonArea, selectComparisonArea] = useState('')
+  return <WorldHistoryView view={view} areaId={areaId} metric={metric} selectMetric={selectMetric}
+    comparisonArea={comparisonArea} selectComparisonArea={selectComparisonArea} />
 }
 
-export function WorldHistoryView({ view, areaId, metric, selectMetric }: {
+export function WorldHistoryView({ view, areaId, metric, selectMetric, comparisonArea, selectComparisonArea }: {
   view: WorldView, areaId: string, metric: HistoryMetric, selectMetric: (metric: HistoryMetric) => void,
+  comparisonArea?: string, selectComparisonArea?: (areaId: string) => void,
 }) {
   const trend = macroHistory(view, areaId, metric)
   const label = METRIC_LABEL[metric]
@@ -193,12 +196,24 @@ export function WorldHistoryView({ view, areaId, metric, selectMetric }: {
   const valueLabel = (value: number) => metric === 'real_gdp_qoq' || metric === 'real_gdp_yoy' ? growthRateLabel(value, metric) : formatSignedChange(value)
   const period = (date: string) => trend?.quarterly ? quarterLabel(date) : date.slice(0, 7).replace('-', '/')
   const points = trend?.points ?? []
-  const observed = points.flatMap((point, index) => point.value === null ? [] : [{ ...point, index, value: point.value }])
+  const options = selectComparisonArea || comparisonArea ? comparableMacroHistories(view, areaId, metric, trend) : []
+  const comparison = options.find(item => item.area.area_id === comparisonArea)
+  const eaScope = metric === 'headline_cpi_yoy' ? 'EA（BIS集計）' : trend?.quarterly ? 'EA21' : 'EA20'
+  const areaName = (area: Area) => area.name + (area.area_id === 'EA' ? ' · ' + eaScope : '')
+  const primaryArea = view.areas.find(area => area.area_id === areaId)
+  const primaryName = primaryArea ? areaName(primaryArea) : areaId
+  const historySeries = (id: string, name: string, rows: typeof points, second = false) => ({
+    id, name, points: rows, second,
+    observed: rows.flatMap((point, index) => point.value === null ? [] : [{ ...point, index, value: point.value }]),
+  })
+  const series = [historySeries(areaId, primaryName, points),
+    ...(comparison ? [historySeries(comparison.area.area_id, areaName(comparison.area), comparison.points, true)] : [])]
+  const observed = series.flatMap(item => item.observed)
   const extent = Math.max(1, Math.ceil(Math.max(0, ...observed.map(point => Math.abs(point.value)))))
   const x = (index: number) => 49 + 281 * index / Math.max(1, points.length - 1)
   const y = (value: number) => 50 - 39 * value / extent
-  // A missing slot breaks the line rather than connecting non-adjacent observations.
-  const path = observed.map(({ index, value }) => (index > 0 && points[index - 1]?.value != null ? 'L' : 'M') + x(index) + ' ' + y(value)).join(' ')
+  // Each line has its own explicit gaps but shares the selected area's calendar and axis.
+  const path = (item: typeof series[number]) => item.observed.map(({ index, value }) => (index > 0 && item.points[index - 1]?.value != null ? 'L' : 'M') + x(index) + ' ' + y(value)).join(' ')
   const ticks = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])]
   return <section aria-label="選択経済圏の指標の推移" className="grid min-w-0 gap-2 border-t pt-3">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -211,28 +226,43 @@ export function WorldHistoryView({ view, areaId, metric, selectMetric }: {
             <option key={item} value={item}>{METRIC_LABEL[item]}</option>)}</optgroup>
         })}
       </select>
+      {selectComparisonArea && options.length > 0 && <select aria-label="比較する経済圏（同一受領版）" value={comparison?.area.area_id ?? ''}
+        onChange={event => selectComparisonArea(event.target.value)} className="min-h-11 min-w-0 max-w-full rounded-lg border bg-surface px-2 type-body text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+        <option value="">比較なし</option>
+        {options.map(({ area }) => <option key={area.area_id} value={area.area_id}>{areaName(area)}</option>)}
+      </select>}
     </div>
     {!trend ? <p className="type-meta text-muted-foreground">この指標の観測期は未収録です。</p> : <>
       <figure className="grid min-w-0 gap-2">
         <figcaption className="flex flex-wrap justify-between gap-x-2 type-meta text-muted-foreground">
           <span>{period(points[0]!.period)}〜{period(points.at(-1)!.period)}{trend.anchor?.receipt && ' · 同一受領版'}
-            {areaId === 'EA' && <> · {metric === 'headline_cpi_yoy' ? 'EA（BIS集計）' : trend.quarterly ? 'EA21' : 'EA20'}</>}</span>
-          <span>観測 {trend.count}/{points.length}{trend.quarterly ? '期' : 'か月'}</span>
+            {areaId === 'EA' && !comparison && <> · {eaScope}</>}</span>
+          {!comparison && <span>観測 {trend.count}/{points.length}{trend.quarterly ? '期' : 'か月'}</span>}
         </figcaption>
+        {comparison && <div className="flex flex-wrap gap-x-4 gap-y-1 type-meta text-muted-foreground" aria-label="同じ観測期間の比較">
+          {series.map(item => <span key={item.id} className="flex items-center gap-1">
+            <svg aria-hidden="true" className="h-2 w-4 shrink-0" viewBox="0 0 16 8"><line x1={0} x2={16} y1={4} y2={4}
+              strokeWidth={2} className={item.second ? 'stroke-primary-ink' : 'stroke-chart-1'} strokeDasharray={item.second ? '4 3' : undefined} /></svg>
+            {item.name} · 観測 {item.observed.length}/{points.length}{trend.quarterly ? '期' : 'か月'}{item.second && '（破線）'}
+          </span>)}
+        </div>}
         {points.at(-1)?.row && <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="type-meta text-muted-foreground">最新収録期 · {period(points.at(-1)!.period)}</span>
+          <span className="type-meta text-muted-foreground">{comparison && primaryName + ' · '}最新収録期 · {period(points.at(-1)!.period)}</span>
           <NumberValue row={points.at(-1)!.row} className="type-body font-medium" />
         </div>}
-        {observed.length > 1 ? <svg role="img" aria-label={'同一受領原本の' + label + 'の推移'} viewBox="0 0 340 115" className="w-full h-auto overflow-visible">
+        {series.some(item => item.observed.length > 1) ? <svg role="img" aria-label={'同一受領原本の' + label + 'の推移' + (comparison ? ' · ' + series.map(item => item.name).join('と') : '')} viewBox="0 0 340 115" className="w-full h-auto overflow-visible">
           {[-extent, 0, extent].map(value => <g key={value}>
             <line x1={49} x2={330} y1={y(value)} y2={y(value)} className={value === 0 ? 'stroke-border-strong' : 'stroke-border'} />
             <text x={45} y={y(value) + 4} textAnchor="end" className="type-meta fill-muted-foreground"><SvgNumericContent text={formatSignedChange(value)} /></text>
           </g>)}
-          <path d={path} className="stroke-chart-1 fill-none" strokeWidth={1.8} strokeLinejoin="round" />
-          {observed.map(({ index, value, row, period: day }) => <circle key={day} cx={x(index)} cy={y(value)}
-            r={observed.length > 37 ? 1.8 : 2.5} className={cn('stroke-chart-1', historyNote(row) ? 'fill-surface' : 'fill-chart-1')}>
-            <title>{period(day) + '：' + valueLabel(value) + (historyNote(row) ? ' · ' + historyNote(row) : '')}</title>
-          </circle>)}
+          {series.map(item => <g key={item.id}>
+            <path d={path(item)} className={item.second ? 'stroke-primary-ink fill-none' : 'stroke-chart-1 fill-none'}
+              strokeDasharray={item.second ? '4 3' : undefined} strokeWidth={1.8} strokeLinejoin="round" />
+            {item.observed.map(({ index, value, row, period: day }) => <circle key={day} cx={x(index)} cy={y(value)}
+              r={item.observed.length > 37 ? 1.8 : 2.5} className={cn(item.second ? 'stroke-primary-ink' : 'stroke-chart-1', historyNote(row) ? 'fill-surface' : item.second ? 'fill-primary-ink' : 'fill-chart-1')}>
+              <title>{(comparison ? item.name + ' · ' : '') + period(day) + '：' + valueLabel(value) + (historyNote(row) ? ' · ' + historyNote(row) : '')}</title>
+            </circle>)}
+          </g>)}
           {ticks.map(index => <text key={index} x={x(index)} y={112} textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'}
             className="type-meta fill-muted-foreground">{period(points[index]!.period)}</text>)}
         </svg> : <p className="type-meta text-muted-foreground">{observed.length === 1 ? '同一受領版の実測は1件です。' : '期間の実測は未観測です。'}</p>}
@@ -241,15 +271,21 @@ export function WorldHistoryView({ view, areaId, metric, selectMetric }: {
       <details className="type-body">
         <CardDisclosureSummary>各期の数値・出典</CardDisclosureSummary>
         <table className="mt-2 w-full text-left type-meta" aria-label={label + 'の観測期別数値'}>
-          <thead><tr className="text-muted-foreground"><th scope="col" className="py-1 font-medium">観測期</th><th scope="col" className="py-1 text-right font-medium">実測 / 状態</th></tr></thead>
-          <tbody>{points.map(({ period: day, row, value }) => <tr key={day} className="border-t">
+          <thead><tr className="text-muted-foreground"><th scope="col" className="py-1 font-medium">観測期</th>
+            {series.map(item => <th key={item.id} scope="col" className="py-1 text-right font-medium">{comparison ? item.name : '実測 / 状態'}</th>)}
+          </tr></thead>
+          <tbody>{points.map(({ period: day }, index) => <tr key={day} className="border-t">
             <th scope="row" className="py-2 pr-2 font-normal">{period(day)}</th>
-            <td className="py-2 text-right">{value === null ? <span className="text-muted-foreground">{unknownText(row)}</span> : <NumericText text={valueLabel(value)} />}
-              {historyNote(row) && <span className="ml-1 text-muted-foreground">{historyNote(row)}</span>}</td>
+            {series.map(item => {
+              const { row, value } = item.points[index]!
+              return <td key={item.id} className="py-2 text-right">{value === null ? <span className="text-muted-foreground">{unknownText(row)}</span> : <NumericText text={valueLabel(value)} />}
+                {historyNote(row) && <span className="ml-1 text-muted-foreground">{historyNote(row)}</span>}</td>
+            })}
           </tr>)}</tbody>
         </table>
         {trend.anchor?.receipt && <div className="mt-2 grid gap-1">
-          <p className="type-meta text-muted-foreground report-prose">{periodLabel(trend.anchor)}の定義：{trend.anchor.definition}</p>
+          <p className="type-meta text-muted-foreground report-prose">{comparison && primaryName + ' · '}{periodLabel(trend.anchor)}の定義：{trend.anchor.definition}</p>
+          {comparison?.anchor && comparison.anchor.definition !== trend.anchor.definition && <p className="type-meta text-muted-foreground report-prose">{areaName(comparison.area)} · {periodLabel(comparison.anchor)}の定義：{comparison.anchor.definition}</p>}
           <SourceReference receipt={trend.anchor.receipt} />
         </div>}
       </details>

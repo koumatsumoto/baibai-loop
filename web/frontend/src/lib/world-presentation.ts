@@ -181,6 +181,13 @@ export type HistoryMetric = typeof HISTORY_METRICS[number][1][number]
 const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1
 const periodDate = (index: number) => Math.floor(index / 12) + '-' + String(index % 12 + 1).padStart(2, '0') + '-01'
 
+function sameHistoryReceipt(source: Observation['receipt'] | undefined, receipt: Observation['receipt'] | undefined) {
+  return source != null && receipt != null && source.source_id === receipt.source_id && source.request_key === receipt.request_key
+    && source.source_url === receipt.source_url && source.body_sha256 === receipt.body_sha256
+    && source.received_at === receipt.received_at && source.released_at === receipt.released_at
+    && source.edition === receipt.edition
+}
+
 /** A history uses one actual source edition and calendar. Row definitions may carry period-specific operands/status. */
 export function macroHistory(view: WorldView, areaId: string, metric: HistoryMetric) {
   const quarterly = metric.startsWith('real_')
@@ -194,10 +201,7 @@ export function macroHistory(view: WorldView, areaId: string, metric: HistoryMet
   const sameEdition = rows.filter(row => {
     const source = row.receipt
     if (!source) return knownValue(row) === null
-    return receipt != null && source.source_id === receipt.source_id && source.request_key === receipt.request_key
-      && source.source_url === receipt.source_url && source.body_sha256 === receipt.body_sha256
-      && source.received_at === receipt.received_at && source.released_at === receipt.released_at
-      && source.edition === receipt.edition
+    return sameHistoryReceipt(source, receipt)
   })
   const byPeriod = new Map(sameEdition.map(row => [row.period_start, row]))
   const first = monthIndex(sameEdition[0]?.period_start ?? latest.period_start)
@@ -210,6 +214,25 @@ export function macroHistory(view: WorldView, areaId: string, metric: HistoryMet
   })
   const count = points.filter(point => point.value !== null).length
   return { quarterly, points, count, anchor }
+}
+
+/** Offer only comparable trends in the same retained edition. Align to the selected area's calendar, not row position. */
+export function comparableMacroHistories(view: WorldView, areaId: string, metric: HistoryMetric, primary: ReturnType<typeof macroHistory>) {
+  const receipt = primary?.anchor?.receipt
+  if (!primary || !receipt || primary.count < 2) return []
+  const actualDays = new Set(primary.points.filter(point => point.value !== null).map(point => point.period))
+  const candidates = new Set(view.macro.filter(row => row.metric === metric && actualDays.has(row.period_start)
+    && knownValue(row) !== null && sameHistoryReceipt(row.receipt, receipt)).map(row => row.area_id))
+  return view.areas.flatMap(area => {
+    if (area.area_id === areaId || !candidates.has(area.area_id)) return []
+    const history = macroHistory(view, area.area_id, metric)
+    if (!history || !sameHistoryReceipt(history.anchor?.receipt, receipt)) return []
+    const byPeriod = new Map(history.points.map(point => [point.period, point]))
+    const points = primary.points.map(({ period }) => byPeriod.get(period) ?? { period, row: undefined, value: null })
+    const observed = points.filter(point => point.value !== null)
+    if (observed.filter(point => actualDays.has(point.period)).length < 2) return []
+    return [{ area, points, count: observed.length, anchor: points.findLast(point => point.row?.receipt)?.row }]
+  })
 }
 
 export const TIC_MAIN_SERIES = [
