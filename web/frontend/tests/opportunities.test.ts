@@ -821,7 +821,8 @@ describe('published opportunities', () => {
     }
     const { html: list, hint } = renderListWithHint([assessment])
     const { html: detail, hint: detailHint } = renderDetailWithHint(assessment, '割安評価')
-    expect(detailHint).toContain('期待損益・期待収益率：現地通貨、投資家の税・売買費用控除前。')
+    expect(detailHint.match(/期待損益・期待収益率：現地通貨、投資家の税・売買費用控除前。/g)).toHaveLength(1)
+    expect(detail).not.toContain('期待損益・期待収益率：')
     expect(hint.match(/収益率・利益確率：現地通貨、投資家の税・売買費用控除前/g)).toHaveLength(1)
     expect(list).not.toContain('現地通貨、投資家の税・売買費用控除前')
     expect(list).toContain('期待収益率（期間累計・分配込み） 16.0%')
