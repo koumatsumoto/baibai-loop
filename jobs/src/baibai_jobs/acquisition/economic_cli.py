@@ -45,6 +45,16 @@ from baibai_engine.data_collection.providers.world_bis_cn_property_document impo
 from baibai_engine.data_collection.providers.world_bis_cn_property_document import (
     read_price_document,
 )
+from baibai_engine.data_collection.providers.world_macro_document import (
+    REQUEST_KEY,
+    SOURCES,
+    request_history_start,
+)
+from baibai_engine.data_collection.providers.world_national_gdp_document import (
+    HK_GDP,
+    TW_GDP,
+    national_expenditure_rows,
+)
 from baibai_engine.data_collection.providers.world_nbs_property_document import (
     SOURCE_ID as NBS_CN_PROPERTY,
 )
@@ -95,7 +105,10 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument(
         "--series-code",
         action="append",
-        help="METI ITA item code or MLIT prime-orders exact column (repeatable)",
+        help=(
+            "METI ITA item code or MLIT prime-orders column (repeatable), "
+            "or one HK/TW national expenditure component"
+        ),
     )
     reading.add_argument("--start", type=date.fromisoformat)
     reading.add_argument("--end", type=date.fromisoformat)
@@ -228,6 +241,79 @@ def _read_property_original(args: argparse.Namespace) -> dict[str, object]:
         }
 
 
+def _read_national_expenditure(args: argparse.Namespace) -> dict[str, object]:
+    cutoff = args.cutoff
+    if (
+        cutoff is None
+        or cutoff.utcoffset() is None
+        or args.published_on is not None
+        or args.fiscal_year is not None
+        or args.latest_retained
+        or args.start is not None
+        or args.end is not None
+        or args.fetched_at is not None
+        or args.list_receipts
+        or args.nonempty
+        or not args.series_code
+        or len(args.series_code) != 1
+    ):
+        raise ValueError(
+            "national expenditure read requires one --series-code and aware --cutoff only"
+        )
+    (component,) = args.series_code
+    with closing(open_read_only_connection(args.db)) as connection:
+        validate_current_schema(connection)
+        connection.execute("BEGIN")
+        documents = tuple(
+            read_documents(connection, args.source_id, request_key=REQUEST_KEY, cutoff=cutoff)
+        )
+        if not documents:
+            raise ValueError("no retained national GDP source receipt by cutoff")
+        (document,) = documents
+    source = SOURCES[document.source_id]
+    completed_raw = document.metadata.get("completed_through")
+    if not isinstance(completed_raw, str):
+        raise ValueError("national GDP receipt lacks its completed period")
+    completed = date.fromisoformat(completed_raw)
+    request_history_start(document.source_id, completed, document.source_url)
+    if (
+        document.content_type != source.content_type
+        or document.metadata.get("edition") != source.edition
+        or completed > document.fetched_at.astimezone(JST).date()
+    ):
+        raise ValueError("national GDP receipt identity or clock differs")
+    unit = (
+        "HKD million chained 2024"
+        if args.source_id == HK_GDP
+        else "TWD million chained reference year 2021"
+    )
+    return {
+        "source_id": document.source_id,
+        "request_key": document.request_key,
+        "scope": "retained_native_national_expenditure_component",
+        "component": component,
+        "source_url": document.source_url,
+        "fetched_at": document.fetched_at.isoformat(timespec="microseconds"),
+        "cutoff": cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+        "body_sha256": sha256(document.payload).hexdigest(),
+        "metadata": dict(document.metadata),
+        "rows": [
+            {
+                **asdict(row),
+                "period_start": row.period_start.isoformat(),
+                "frequency": "quarterly",
+                "unit": unit if row.measure == "level" else "percent",
+            }
+            for row in national_expenditure_rows(
+                document.source_id,
+                document.payload,
+                component=component,
+                completed_through=completed,
+            )
+        ],
+    }
+
+
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
@@ -264,6 +350,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
             }
     if args.source_id in {NBS_CN_PROPERTY, BIS_CN_PROPERTY}:
         return _read_property_original(args)
+    if args.source_id in {HK_GDP, TW_GDP} and args.series_code is not None:
+        return _read_national_expenditure(args)
     if args.nonempty and (args.start is None or args.end is None or args.list_receipts):
         raise ValueError("--nonempty requires an observation range read without --list-receipts")
     if args.list_receipts:
