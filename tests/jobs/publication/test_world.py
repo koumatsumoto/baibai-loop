@@ -32,6 +32,7 @@ from baibai_engine.machine_analysis.observations.world_economy.fx import read_fx
 from baibai_engine.opportunities.model import OpportunityAssessment
 from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
 from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_engine.strategy_lab.market_observation import read_market_observation
 from baibai_engine.world_economy.projection import build_world_view, read_world_documents
 from baibai_engine.world_economy.view import WORLD_VIEW_MAX_BYTES, world_view_bytes
 from baibai_jobs.publication.lease import acquire
@@ -66,6 +67,7 @@ def project(
     trade_indices=(),
     tic=(),
     fx=(),
+    market_observation=None,
 ):
     [(family, document)] = list(read_world_documents(path, as_of=as_of, known_at=known_at))
     assert family == "macro"
@@ -148,7 +150,7 @@ def project(
         macro=macro if complete else macro[:1],
         capital=capital,
         policies=policies,
-        market_observation=None,
+        market_observation=market_observation,
         trade=trade,
         trade_indices=trade_indices,
         tic=tic,
@@ -811,3 +813,88 @@ def test_fx_native_reference_keeps_optional_current_view_and_exact_research_key(
             known_at=KNOWN,
             fx=(("INR", "2021-12-31"),),
         )
+
+
+def test_exact_market_observation_selector_binds_same_world_without_changing_default(
+    stores, tmp_path, capsys
+):
+    private, serving, _, _ = stores
+    path = tmp_path / "canonical.sqlite"
+    observed = date(2026, 12, 30)
+    before = publish(stores, tmp_path)
+    with closing(initialize_database(path)) as connection, connection:
+        confirm_snapshot(
+            connection,
+            source_id="mof-jgbcm-all",
+            observed_at=observed,
+            fetched_at=KNOWN,
+            records=[{"row": {"10年": "2.765"}}],
+        )
+    private.store_object("indicators.sqlite", path.read_bytes())
+
+    def with_market(path, **kwargs):
+        return project(
+            path, **kwargs, market_observation=read_market_observation(path, as_of=kwargs["as_of"])
+        )
+
+    fixed = publish(stores, tmp_path, with_market)
+    view = fixed.receipt.bind(fixed.serving.payload)
+    assert view.market_observation is not None
+    default = world_assessment_input(
+        fixed.serving.payload, fixed.receipt, as_of=AS_OF, known_at=KNOWN
+    )
+    assert "jp.10y" not in default.series_ids  # Opt-in selection only.
+    assert fixed.serving.payload == world_view_bytes(view)
+    view_path = tmp_path / "market-view.json"
+    receipt_path = tmp_path / "market-receipt.json"
+    view_path.write_bytes(fixed.serving.payload)
+    receipt_path.write_text(fixed.receipt.model_dump_json())
+    args = [
+        "world-input",
+        "--view",
+        str(view_path),
+        "--receipt",
+        str(receipt_path),
+        "--asof",
+        AS_OF.isoformat(),
+        "--known-at",
+        KNOWN.isoformat(),
+    ]
+    selector = ["--market", "jp.10y", observed.isoformat()]
+    assert assessment_cli([*args, *selector, "--macro", "US", "real_gdp_qoq", "2026-07-01"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert set(data["input"]["series_ids"]) == {"jp.10y", SOURCE}
+    assert data["input"]["reference"] == default.reference
+    assert data["input"]["available_at"] == default.model_dump(mode="json")["available_at"]
+    selection = next(item for item in data["selections"] if item["kind"] == "market")
+    actual = selection["observation"]
+    assert actual["economic_sha256"] == view.market_observation.economic_sha256
+    assert actual["data"]["series_id"] == "jp.10y"
+    assert actual["data"]["point"]["value"] == 2.765
+    assert actual["source_references"] == [
+        {
+            "series_id": "jp.10y",
+            "registered_source_id": "mof-jgbcm-all",
+            "source_url": "https://www.mof.go.jp/jgbs/reference/interest_rate/data/jgbcm_all.csv",
+            "reference_basis": "registered_definition",
+        }
+    ]
+    assert "body_sha256" not in actual["data"]["point"]
+    for invalid in (
+        ["--market", "jp.10y", "2026-12-29"],
+        ["--market", "jp.10y", "20261230"],
+        ["--market", "jp.consumer_confidence", observed.isoformat()],
+        selector * 2,
+    ):
+        assert assessment_cli([*args, *invalid]) == 1
+        result = capsys.readouterr()
+        assert not result.out
+    with pytest.raises(ValueError, match="unavailable"):
+        world_research_input(
+            before.serving.payload,
+            before.receipt,
+            as_of=AS_OF,
+            known_at=KNOWN,
+            market=(("jp.10y", observed.isoformat()),),
+        )
+    assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]

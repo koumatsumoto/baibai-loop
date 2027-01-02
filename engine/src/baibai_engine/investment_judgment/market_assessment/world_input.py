@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime
 from urllib.parse import urlsplit
 
@@ -19,9 +20,13 @@ from baibai_engine.investment_judgment.market_assessment.models import (
     AssessmentInput,
     require_aware,
 )
+from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
+    load_definitions,
+)
 from baibai_engine.machine_analysis.observations.world_economy.contracts import WorldReceipt
 from baibai_engine.machine_analysis.observations.world_economy.fx import WorldFxFrame
 from baibai_engine.opportunities.model import Evidence
+from baibai_engine.strategy_lab.market_observation import select_market_observation
 from baibai_engine.world_economy.publication_receipt import WorldViewReceipt
 from baibai_engine.world_economy.view import WorldView, require_world_publication_ready
 
@@ -178,6 +183,7 @@ def world_research_input(
     orders: tuple[tuple[str, str], ...] = (),
     wage: tuple[tuple[str, str], ...] = (),
     personal_amount: tuple[tuple[str, str], ...] = (),
+    market: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, object]:
     """Select exact observations; no inferred company exposure or valuation.
 
@@ -198,6 +204,7 @@ def world_research_input(
         or orders
         or wage
         or personal_amount
+        or market
     ):
         raise ValueError("world research input requires an explicit observation or policy fact")
     if any(
@@ -214,6 +221,7 @@ def world_research_input(
             orders,
             wage,
             personal_amount,
+            market,
         )
     ):
         raise ValueError("duplicate world research selection")
@@ -490,11 +498,15 @@ def world_research_input(
                 "evidence": _evidence(f"{label}（観測月 {observed}）", definition),
             }
         )
-    market = view.market_observation
+    market_observation = view.market_observation
     for basis, observed in personal_amount:
-        if market is None or basis not in _PERSONAL_AMOUNT_SERIES:
+        if market_observation is None or basis not in _PERSONAL_AMOUNT_SERIES:
             raise ValueError(f"world native personal amount is unavailable: {basis} {observed}")
-        amount = market.us_real_disposable_income if basis == "dpi" else market.us_real_consumption
+        amount = (
+            market_observation.us_real_disposable_income
+            if basis == "dpi"
+            else market_observation.us_real_consumption
+        )
         if amount is None:
             raise ValueError(f"world native personal amount is unavailable: {basis} {observed}")
         matched = [
@@ -522,6 +534,56 @@ def world_research_input(
                 "evidence": _evidence(f"{label}（観測月 {observed}）", definition),
             }
         )
+    if market:
+        if market_observation is None:
+            raise ValueError("world native market observation is unavailable")
+        registry = load_definitions().by_id()
+        for market_key, observed in market:
+            day = date.fromisoformat(observed)
+            if day.isoformat() != observed:
+                raise ValueError("world native market observation requires an ISO date")
+            actual, identities = select_market_observation(market_observation, market_key, day)
+            sources.update(identities)
+            label = f"市場観測 {market_key}（実観測座標 {observed}）"
+            references = []
+            citations = []
+            for identity in identities:
+                registered = registry.get(identity)
+                definition = require_source(registered.source_id if registered else identity)
+                # A base logical series is fixed by the World body; its native
+                # URL is the current registration, not a historical raw receipt.
+                original_url = actual.get("source_url")
+                retained = actual.get("source_id") == definition.source_id and isinstance(
+                    original_url, str
+                )
+                if retained and isinstance(original_url, str):
+                    definition = replace(definition, source_url=original_url)
+                references.append(
+                    {
+                        "series_id": identity,
+                        "registered_source_id": definition.source_id,
+                        "source_url": definition.source_url,
+                        "reference_basis": "retained_document"
+                        if retained
+                        else "registered_definition",
+                    }
+                )
+                citations.append(_evidence(label, definition))
+            selections.append(
+                {
+                    "kind": "market",
+                    "observation": {
+                        "key": market_key,
+                        "observed_at": observed,
+                        "economic_sha256": market_observation.economic_sha256,
+                        "data": actual,
+                        "source_references": references,
+                    },
+                    "evidence": citations[0]
+                    if len(citations) == 1
+                    else Evidence(label=label).model_dump(mode="json"),
+                }
+            )
     for event_id, fact_label in policy:
         events = [event for event in view.policies if event.event_id == event_id]
         if len(events) != 1:

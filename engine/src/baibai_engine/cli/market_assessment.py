@@ -74,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument(
         "--personal-amount", action="append", nargs=2, default=[], metavar=("BASIS", "DATE")
     )
+    world.add_argument("--market", action="append", nargs=2, default=[], metavar=("KEY", "DATE"))
     return parser
 
 
@@ -134,6 +135,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 or args.orders
                 or args.wage
                 or args.personal_amount
+                or args.market
             ):
                 result = world_research_input(
                     body,
@@ -161,6 +163,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     personal_amount=tuple(
                         (basis, observed) for basis, observed in args.personal_amount
                     ),
+                    market=tuple((key, observed) for key, observed in args.market),
                 )
             else:
                 result = world_assessment_input(

@@ -40,6 +40,7 @@ from baibai_engine.strategy_lab.definition import current_strategy_map
 from baibai_engine.strategy_lab.market_observation import (
     MarketObservation,
     read_market_observation,
+    select_market_observation,
 )
 
 RECEIVED = datetime(2026, 12, 28, tzinfo=UTC)
@@ -203,6 +204,22 @@ def test_reduce_actual_periods_and_reuse_native_sources_without_writing(economic
     assert loans.latest.value == 2.209
     assert loans.previous_year.value == 1.554
     assert loans.year_on_year_pp == pytest.approx(0.655)
+    selected, sources = select_market_observation(
+        snapshot, "jp.real_consumption", date(2026, 10, 1)
+    )
+    assert sources == ("jp.real_consumption",)
+    assert selected["point"] == consumption.points[-1].model_dump(mode="json")
+    for key, day, value, source in (
+        ("housing_starts", date(2026, 11, 1), housing, "estat-dashboard-housing-starts"),
+        ("residential_price", date(2026, 4, 1), property_price, "fred-qjpn628bis"),
+        ("new_long_term_loan_rate", date(2026, 10, 1), loans, "boj-new-long-loan-rate"),
+    ):
+        assert select_market_observation(snapshot, key, day) == (
+            value.model_dump(mode="json"),
+            (source,),
+        )
+        with pytest.raises(ValueError, match="unavailable"):
+            select_market_observation(snapshot, key, date(2026, 12, 1))
     assert property_price.latest in snapshot.all_points()
     assert property_price.previous_year in snapshot.all_points()
     assert loans.latest in snapshot.all_points()
@@ -304,6 +321,17 @@ def test_existing_housing_uses_one_native_edition_at_jst_cutoff(economic_copy, m
     assert south.latest is not None
     assert [point.value for point in south.previous_year] == [0, 0, 0]
     assert south.year_on_year_pct is None
+    selected, sources = select_market_observation(
+        snapshot, "existing_housing_volume:national_total", volume.latest_month
+    )
+    assert sources == (volume.source_id,)
+    assert selected == volume.model_dump(mode="json", exclude={"series"}) | {
+        "series": national.model_dump(mode="json")
+    }
+    with pytest.raises(ValueError, match="unavailable"):
+        select_market_observation(
+            snapshot, "existing_housing_volume:south_kanto_condominium_ge30", volume.latest_month
+        )
     assert all(
         point in snapshot.all_points() and point.received_at == volume.received_at
         for point in volume.all_points()
@@ -440,6 +468,24 @@ def test_consumer_comparison_keeps_raw_bases_and_same_complete_windows(consumer_
     assert (change.period_start, change.period_end) == (date(2026, 8, 1), date(2026, 10, 1))
     assert change.household_pct == pytest.approx(-2.0629015894487512)
     assert change.activity_pct == pytest.approx(-0.6287956327586941)
+    selected, sources = select_market_observation(
+        snapshot, "household_consumption", change.period_end
+    )
+    assert sources == ("jp.real_consumption", "estat-dashboard-cti-household-real-2025")
+    assert selected["recent_change"] == change.model_dump(mode="json")
+    assert selected["series"] == [
+        item.model_dump(mode="json", exclude={"points"})
+        | {
+            "points": [
+                point.model_dump(mode="json")
+                for point in item.points
+                if date(2026, 5, 1) <= point.observed_at <= date(2026, 10, 1)
+            ]
+        }
+        for item in (snapshot.series[0], comparison.household)
+    ]
+    with pytest.raises(ValueError, match="unavailable"):
+        select_market_observation(snapshot, "household_consumption", date(2026, 9, 1))
     assert consumer_copy.read_bytes() == before
     for field, value in [("common_base_month", date(2026, 5, 1)), ("recent_change", None)]:
         raw = snapshot.model_dump(mode="python")
@@ -880,6 +926,12 @@ def test_renovation_orders_are_same_quarter_nominal_amounts_and_bound_receipts(
         assert item.year_on_year_pct == pytest.approx(100 * (current / prior - 1))
         assert item.latest in snapshot.all_points()
         assert item.previous_year in snapshot.all_points()
+        assert select_market_observation(snapshot, item.series_id, comparison.latest_quarter) == (
+            item.model_dump(mode="json") | {"unit": comparison.unit},
+            (item.series_id,),
+        )
+        with pytest.raises(ValueError, match="unavailable"):
+            select_market_observation(snapshot, item.series_id, date(2026, 4, 1))
     assert comparison.series[1].year_on_year_pct == pytest.approx(-27.66798418972332)
     artifact = build_strategy_artifact(
         current_strategy_map(), None, None, market_observation=snapshot
@@ -1022,6 +1074,18 @@ def test_us_bank_delinquency_fixed_quarters_receipts_and_old_artifact(economic_c
         ]
         assert [point.received_at for point in item.points] == [receipt] * 8
         assert all(point in snapshot.all_points() for point in item.points)
+        selected, sources = select_market_observation(
+            snapshot, item.series_id, item.points[-1].observed_at
+        )
+        assert sources == (source_id,)
+        assert selected["point"] == item.points[-1].model_dump(mode="json")
+        assert selected["previous_year"] == item.points[3].model_dump(mode="json")
+        assert selected["year_on_year_pp"] == change
+        prior_only, _ = select_market_observation(
+            snapshot, item.series_id, item.points[3].observed_at
+        )
+        assert "year_on_year_pp" not in prior_only
+        assert "previous_year" not in prior_only
     assert snapshot.series == previous.series
     assert snapshot.housing_starts == previous.housing_starts
     artifact = build_strategy_artifact(
@@ -1555,3 +1619,33 @@ def test_wage_purchasing_power_uses_common_final_month_and_exact_comparisons(tmp
         assert wage.recent_real_change.period_end == date(2026, 10, 1)
         assert wage.recent_real_change.change_pct == pytest.approx(-1.565690946)
     assert MarketObservation.model_validate(view.model_dump()) == view
+
+
+def test_exact_common_loan_market_selection_keeps_optional_stock_source(economic_copy):
+    from baibai_engine.data_collection.receipts.native_sources.store import open_connection
+
+    day = date(2026, 10, 1)
+    with closing(open_connection(economic_copy)) as connection, connection:
+        store_snapshot(
+            connection,
+            source_id="boj-stock-long-loan-rate",
+            observed_at=day,
+            fetched_at=RECEIVED,
+            records=[
+                {
+                    "series_metadata": {"SERIES_CODE": "DLLR2CIDBST3", "UNIT": "Percent per annum"},
+                    "value": 1.512,
+                }
+            ],
+        )
+    snapshot = read_market_observation(economic_copy, as_of=AS_OF)
+    assert snapshot.credit_conditions is not None
+    common = snapshot.credit_conditions.common_loan_rates
+    assert common is not None
+    assert common.stock_short_term is None
+    assert select_market_observation(snapshot, "common_loan_rates", day) == (
+        common.model_dump(mode="json"),
+        ("boj-new-long-loan-rate", "boj-stock-long-loan-rate"),
+    )
+    with pytest.raises(ValueError, match="unavailable"):
+        select_market_observation(snapshot, "common_loan_rates", date(2026, 11, 1))

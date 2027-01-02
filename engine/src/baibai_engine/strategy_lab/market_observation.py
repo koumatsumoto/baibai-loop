@@ -1968,3 +1968,142 @@ def read_market_observation_input(path: Path) -> MarketObservation:
     return MarketObservation.model_validate(
         json.loads(path.read_bytes(), object_pairs_hook=unique_json_object)
     )
+
+
+def select_market_observation(
+    market: MarketObservation, key: str, observed: date
+) -> tuple[dict[str, object], tuple[str, ...]]:
+    """Select a point or an already computed comparison from one fixed read model.
+
+    Coordinates are actual observation days (month/quarter starts where defined).
+    Source identities for generic index points are their retained logical series;
+    the explicit source owners below identify the other typed observations.
+    """
+    household = market.household_consumption
+    series = market.series + ((household.household,) if household else ())
+    for item in series:
+        if item.series_id == key:
+            for point in item.points:
+                if point.observed_at == observed:
+                    return (
+                        item.model_dump(mode="json", exclude={"points"})
+                        | {"point": point.model_dump(mode="json")},
+                        (item.series_id,),
+                    )
+
+    if key == "household_consumption" and household is not None:
+        change = household.recent_change
+        if change is not None and change.period_end == observed:
+            days = {add_months_clamped(observed, offset) for offset in range(-5, 1)}
+            activity = next(
+                item for item in market.series if item.series_id == "jp.real_consumption"
+            )
+            return (
+                {
+                    "recent_change": change.model_dump(mode="json"),
+                    "series": [
+                        item.model_dump(mode="json", exclude={"points"})
+                        | {
+                            "points": [
+                                point.model_dump(mode="json")
+                                for point in item.points
+                                if point.observed_at in days
+                            ]
+                        }
+                        for item in (activity, household.household)
+                    ],
+                },
+                (activity.series_id, household.household.series_id),
+            )
+
+    starts = market.housing_starts
+    if (
+        key == "housing_starts"
+        and starts is not None
+        and starts.latest.months[-1].observed_at == observed
+        and starts.year_on_year_pct is not None
+    ):
+        return starts.model_dump(mode="json"), (_HOUSING_SOURCE,)
+
+    volume = market.existing_housing_volume
+    if volume is not None and volume.latest_month == observed:
+        for volume_row in volume.series:
+            if (
+                key == f"existing_housing_volume:{volume_row.series_id}"
+                and volume_row.year_on_year_pct is not None
+            ):
+                return (
+                    volume.model_dump(mode="json", exclude={"series"})
+                    | {"series": volume_row.model_dump(mode="json")},
+                    (volume.source_id,),
+                )
+
+    property_price = market.residential_price
+    if (
+        key == "residential_price"
+        and property_price is not None
+        and property_price.latest.observed_at == observed
+        and property_price.year_on_year_pct is not None
+    ):
+        return property_price.model_dump(mode="json"), (_PROPERTY_SOURCE,)
+
+    new_loan = market.new_long_term_loan_rate
+    if (
+        key == "new_long_term_loan_rate"
+        and new_loan is not None
+        and new_loan.latest.observed_at == observed
+    ):
+        return new_loan.model_dump(mode="json"), (_LOAN_SOURCE,)
+
+    credit = market.credit_conditions
+    common = credit.common_loan_rates if credit else None
+    if (
+        key == "common_loan_rates"
+        and common is not None
+        and common.new_long_term.observed_at == observed
+    ):
+        source_ids: tuple[str, ...] = (_LOAN_SOURCE, "boj-stock-long-loan-rate")
+        if common.stock_short_term is not None:
+            source_ids += ("boj-stock-short-loan-rate",)
+        return common.model_dump(mode="json"), source_ids
+
+    renovation = market.renovation_orders
+    if renovation is not None and renovation.latest_quarter == observed:
+        for renovation_row in renovation.series:
+            if renovation_row.series_id == key and renovation_row.year_on_year_pct is not None:
+                return renovation_row.model_dump(mode="json") | {"unit": renovation.unit}, (
+                    renovation_row.series_id,
+                )
+
+    delinquency = market.us_bank_delinquency
+    if delinquency is not None:
+        for delinquency_row in delinquency.series:
+            if delinquency_row.series_id != key:
+                continue
+            for point in delinquency_row.points:
+                if point.observed_at != observed:
+                    continue
+                data = delinquency_row.model_dump(
+                    mode="json", exclude={"points", "year_on_year_pp"}
+                ) | {
+                    "unit": delinquency.unit,
+                    "point": point.model_dump(mode="json"),
+                }
+                # Only the retained current comparison belongs to its latest
+                # observation. A selected old quarter has no invented YoY.
+                if (
+                    point == delinquency_row.points[-1]
+                    and delinquency_row.year_on_year_pp is not None
+                ):
+                    prior = next(
+                        item
+                        for item in delinquency_row.points
+                        if item.observed_at == add_months_clamped(observed, -12)
+                    )
+                    data |= {
+                        "previous_year": prior.model_dump(mode="json"),
+                        "year_on_year_pp": delinquency_row.year_on_year_pp,
+                    }
+                return data, (delinquency_row.series_id,)
+
+    raise ValueError(f"world native market observation is unavailable: {key} {observed}")
