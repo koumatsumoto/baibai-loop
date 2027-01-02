@@ -30,6 +30,8 @@
 
 比較可能な実質固定投資は [OECD QNA G20 P51G](https://www.oecd.org/en/data/indicators/investment-gfcf.html) の総固定資本形成（S1全経済・全活動、連鎖数量・暦季調、G1前期比非年率／GY前年同期比）。`world_oecd_fixed_capital_formation` はDEU/EA/IDN/IND/JPN/USAの2017Q1–2026Q3（39四半期、468座標）を固定したon-demand原本。EAはQNAのEA21、CNやその他ASEANは補完しない。A/Pを利用しPは暫定、E・不明・欠測は原値と状態を保持するが比較に使わない。CONF_STATUS=Fのみ、[OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)に従い出典・受領版を明記する。住宅・建物・機械・知的財産等の固定資産取得から処分を引いた額の実質変化であり、名目設備受注、金融勘定、個社設備投資・売上・収益と同一ではない。保存済み版は `baibai-jobs acquire-economic read world_oecd_fixed_capital_formation --db <固定SQLite> --latest-retained --cutoff <実受領時刻上限>` で全期間の原値・単位・状態・実受領・SHAを読む。取得済み原本の受入は `baibai-jobs acquire-economic accept-oecd-fixed-capital-formation` の明示SHA/URL/受領時計と新規私有packet（共通offline受付）を用いる。過去初回公表値の復元ではなく、World配信・日次group・銘柄判定には追加しない。
 
+固定範囲の研究用原本は、OECD就業率・P51Gは新四半期の実公表後、WDIは新年次値の実公表後に対象期間・公式metadata・利用条件を確認する。現行原本を読むだけでは新期間は増えないため、対象期の追加または判断を変え得る改訂が確認できた場合だけ明示更新し、日次の同一範囲取得は行わない。範囲変更時も、旧実受領の正確なURL・期間・定義・SHAと受領時計を保ち、旧受領締切での読取を維持する。新範囲の原本は明示検証・受入し、未公表値や旧公表初版を推定しない。
+
 L1は再利用する構造化原本と必要な明示公式文書に限り、ニュース巡回・本文DBは作らない。外部事象の影響は[既存のカタリスト調査](stock-assessment.md#recent-news-research)で検証し、複数業種に実質的に波及する場合のみ既存の市場環境判断へ反映する。点数・銘柄採用・売買へ自動反映しない。
 
 ## 配信境界
