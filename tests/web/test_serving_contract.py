@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from baibai_engine.opportunities.funds import FundView
 from baibai_engine.opportunities.public_view import OpportunityReportContext, OpportunityView
 from baibai_engine.strategy_lab.artifact import StrategyView
 from baibai_engine.world_economy.view import WorldView
@@ -17,12 +18,14 @@ def test_materialized_route_keys_match_the_generated_root_contract():
     assert independent == {
         "/api/opportunities/jp": "opportunities/jp.json",
         "/api/opportunities/us": "opportunities/us.json",
+        "/api/opportunities/etf": "opportunities/etf.json",
         "/api/strategy": "views/strategy.json",
         "/api/world": "views/world.json",
     }
     assert {
         "opportunities/jp.json": OpportunityView,
         "opportunities/us.json": OpportunityView,
+        "opportunities/etf.json": FundView,
         "views/strategy.json": StrategyView,
         "views/world.json": WorldView,
     } == INDEPENDENT_VIEWS
@@ -65,7 +68,7 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 41
+    assert schema["schemaVersion"] == 42
     assert schema["roots"]["views/world.json"] == "#/$defs/WorldView"
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
@@ -145,3 +148,15 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     }
     assert "price_observation" in definitions["StrategyReviews"]["required"]
     assert "AssessmentRoleBinding" not in definitions
+
+
+def test_fund_contract_exports_only_the_reviewed_public_projection():
+    schema = build_schema()
+    assert schema["roots"]["opportunities/etf.json"] == "#/$defs/FundView"
+    definitions = schema["$defs"]
+    assert "artifact_generation" in definitions["FundView"]["required"]
+    assert "FundArtifact" not in definitions
+    assert "ReviewedFund" not in definitions
+    assert "FundAssessment" not in definitions
+    assert "author" not in definitions["FundItem"]["properties"]
+    assert "reference" not in definitions["FundSourcePublic"]["properties"]

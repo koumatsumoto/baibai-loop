@@ -8,7 +8,7 @@ import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { readSystemDateSource, type DisplayedDates, type SystemDate, type SystemDateFeed, type SystemDates } from '../api/system-dates'
 import { formatJstDateTime } from '../lib/format'
-import { ACTIONS_URL, NAV_TABS } from '../lib/nav'
+import { ACTIONS_URL, ETF_PATH, NAV_TABS } from '../lib/nav'
 
 const DATE_STATUS = {
   missing: '記録なし', unpublished: '未公開', error: '取得できません',
@@ -31,8 +31,9 @@ function DateRow({ label, value }: { label: string, value?: SystemDate }) {
 export function SystemInfo({ dates }: { dates: SystemDates }) {
   const worldVisible = Object.hasOwn(dates, 'world')
   const strategyVisible = Object.hasOwn(dates, 'strategy')
+  const etfVisible = Object.hasOwn(dates, 'etf')
   const pending = [dates.generated, dates.ledger, dates.valuation, dates.JP, dates.US,
-    ...(worldVisible ? [dates.world] : []), ...(strategyVisible ? [dates.strategy] : [])].some(date => date === undefined)
+    ...(worldVisible ? [dates.world] : []), ...(strategyVisible ? [dates.strategy] : []), ...(etfVisible ? [dates.etf] : [])].some(date => date === undefined)
   return (
     <>
       <div className="flex items-center justify-between">
@@ -47,6 +48,7 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
         <DateRow label="一覧公開 · 米国株" value={dates.US} />
         {worldVisible && <DateRow label="世界公開" value={dates.world} />}
         {strategyVisible && <DateRow label="戦略公開" value={dates.strategy} />}
+        {etfVisible && <DateRow label="ETF調査公開" value={dates.etf} />}
       </dl>
       <div className="mt-3 border-t pt-2">
         <Button asChild variant="ghost">
@@ -106,7 +108,8 @@ export function AppShell({ displayed }: SystemInfoProps) {
   const opportunityHref = NAV_TABS.opportunities.activeHref(pathname)
   // Do not carry a page-owned world or strategy clock into another tab before cleanup.
   const pageOwned = displayed?.source === 'world' || displayed?.source === 'strategy' ? displayed.source : null
-  const menuDisplayed = pageOwned && !NAV_TABS[pageOwned].activeHref(pathname) ? undefined : displayed
+  const menuDisplayed = (pageOwned && !NAV_TABS[pageOwned].activeHref(pathname))
+    || (displayed?.source === 'etf' && opportunityHref !== ETF_PATH) ? undefined : displayed
   const [lastMarketHref, setLastMarketHref] = useState<string>(NAV_TABS.opportunities.to)
   // Remember only the market while this shell is mounted, not the report or its fragment.
   if (opportunityHref && pathname.replace(/\/+$/, '') === opportunityHref && opportunityHref !== lastMarketHref) {

@@ -1,8 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 41,
+  "schemaVersion": 42,
   "roots": {
+    "opportunities/etf.json": "#/$defs/FundView",
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
     "views/portfolio-dashboard.json": "#/$defs/DashboardView",
@@ -312,6 +313,13 @@
       "title": "ConsumptionWindowChange",
       "type": "object"
     },
+    "Currency": {
+      "enum": [
+        "JPY",
+        "USD"
+      ],
+      "type": "string"
+    },
     "DashboardView": {
       "properties": {
         "generated_at": {
@@ -552,6 +560,10 @@
       ],
       "title": "DashboardView",
       "type": "object"
+    },
+    "Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
     },
     "DiscoveryMethodCaseResult": {
       "additionalProperties": false,
@@ -929,6 +941,763 @@
         "year_on_year_pct"
       ],
       "title": "ExistingHousingVolumeSeries",
+      "type": "object"
+    },
+    "FundBenchmark": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z]{3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Currency"
+        },
+        "return_basis": {
+          "enum": [
+            "price",
+            "net_total_return",
+            "gross_total_return",
+            "total_return_unspecified",
+            "unknown"
+          ],
+          "title": "Return Basis",
+          "type": "string"
+        },
+        "source_ids": {
+          "$ref": "#/$defs/SourceIds"
+        }
+      },
+      "required": [
+        "name",
+        "currency",
+        "return_basis",
+        "source_ids"
+      ],
+      "title": "FundBenchmark",
+      "type": "object"
+    },
+    "FundBroker": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "available",
+            "unavailable",
+            "unverified"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "checked_on": {
+          "format": "date",
+          "title": "Checked On",
+          "type": "string"
+        },
+        "detail": {
+          "minLength": 1,
+          "title": "Detail",
+          "type": "string"
+        },
+        "source_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Source Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "checked_on",
+        "detail",
+        "source_ids"
+      ],
+      "title": "FundBroker",
+      "type": "object"
+    },
+    "FundComparisonResult": {
+      "additionalProperties": false,
+      "properties": {
+        "units": {
+          "$ref": "#/$defs/Units"
+        },
+        "buy_fee": {
+          "ge": 0,
+          "title": "Buy Fee",
+          "type": "string"
+        },
+        "entry_fx_jpy_per_currency": {
+          "gt": 0,
+          "title": "Entry Fx Jpy Per Currency",
+          "type": "string"
+        },
+        "cash_annual_fraction": {
+          "ge": 0,
+          "lt": 1,
+          "title": "Cash Annual Fraction",
+          "type": "string"
+        },
+        "cash_period_return_fraction": {
+          "minLength": 1,
+          "title": "Cash Period Return Fraction",
+          "type": "string"
+        },
+        "scenarios": {
+          "items": {
+            "$ref": "#/$defs/FundScenarioResult"
+          },
+          "minItems": 1,
+          "title": "Scenarios",
+          "type": "array"
+        }
+      },
+      "required": [
+        "units",
+        "buy_fee",
+        "entry_fx_jpy_per_currency",
+        "cash_annual_fraction",
+        "cash_period_return_fraction",
+        "scenarios"
+      ],
+      "title": "FundComparisonResult",
+      "type": "object"
+    },
+    "FundFee": {
+      "additionalProperties": false,
+      "properties": {
+        "annual_fraction": {
+          "ge": 0,
+          "lt": 1,
+          "title": "Annual Fraction",
+          "type": "string"
+        },
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "As Of"
+        },
+        "source_ids": {
+          "$ref": "#/$defs/SourceIds"
+        }
+      },
+      "required": [
+        "annual_fraction",
+        "basis",
+        "as_of",
+        "source_ids"
+      ],
+      "title": "FundFee",
+      "type": "object"
+    },
+    "FundIndexValuation": {
+      "additionalProperties": false,
+      "description": "The named index's valuation, not NAV or an intrinsic value of the fund.",
+      "properties": {
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "pe": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pe"
+        },
+        "pb": {
+          "anyOf": [
+            {
+              "gt": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pb"
+        },
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "source_ids": {
+          "$ref": "#/$defs/SourceIds"
+        }
+      },
+      "required": [
+        "as_of",
+        "pe",
+        "pb",
+        "basis",
+        "source_ids"
+      ],
+      "title": "FundIndexValuation",
+      "type": "object"
+    },
+    "FundItem": {
+      "additionalProperties": false,
+      "properties": {
+        "exposure_country": {
+          "enum": [
+            "IN",
+            "ID"
+          ],
+          "title": "Exposure Country",
+          "type": "string"
+        },
+        "market": {
+          "enum": [
+            "JP",
+            "US"
+          ],
+          "title": "Market",
+          "type": "string"
+        },
+        "ticker": {
+          "minLength": 1,
+          "pattern": "^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$",
+          "title": "Ticker",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "mic": {
+          "anyOf": [
+            {
+              "const": "XTKS",
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/PrimaryUSVenue"
+            }
+          ],
+          "title": "Mic"
+        },
+        "instrument_id": {
+          "minLength": 1,
+          "title": "Instrument Id",
+          "type": "string"
+        },
+        "listing_currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "fund_currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Currency"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "underlying_currency": {
+          "anyOf": [
+            {
+              "enum": [
+                "INR",
+                "IDR"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Underlying Currency"
+        },
+        "benchmark": {
+          "$ref": "#/$defs/FundBenchmark"
+        },
+        "structure": {
+          "enum": [
+            "physical",
+            "futures",
+            "synthetic",
+            "mixed",
+            "unknown"
+          ],
+          "title": "Structure",
+          "type": "string"
+        },
+        "hedge": {
+          "enum": [
+            "hedged_to_jpy",
+            "hedged_other",
+            "unhedged",
+            "unknown"
+          ],
+          "title": "Hedge",
+          "type": "string"
+        },
+        "product_source_ids": {
+          "$ref": "#/$defs/SourceIds"
+        },
+        "fee": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FundFee"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "broker": {
+          "$ref": "#/$defs/FundBroker"
+        },
+        "quote": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FundQuote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nav": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FundNav"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lot_size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Units"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index_valuation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FundIndexValuation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "known_at": {
+          "format": "date-time",
+          "title": "Known At",
+          "type": "string"
+        },
+        "horizon_end": {
+          "format": "date",
+          "title": "Horizon End",
+          "type": "string"
+        },
+        "conclusion": {
+          "enum": [
+            "supported",
+            "not_supported",
+            "undetermined"
+          ],
+          "title": "Conclusion",
+          "type": "string"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "countercase": {
+          "minLength": 1,
+          "title": "Countercase",
+          "type": "string"
+        },
+        "revisit_when": {
+          "minLength": 1,
+          "title": "Revisit When",
+          "type": "string"
+        },
+        "risks": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Risks",
+          "type": "array"
+        },
+        "assessment_id": {
+          "$ref": "#/$defs/Digest"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/FundSourcePublic"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FundComparisonResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "exposure_country",
+        "market",
+        "ticker",
+        "name",
+        "mic",
+        "instrument_id",
+        "listing_currency",
+        "fund_currency",
+        "underlying_currency",
+        "benchmark",
+        "structure",
+        "hedge",
+        "product_source_ids",
+        "fee",
+        "broker",
+        "quote",
+        "nav",
+        "lot_size",
+        "index_valuation",
+        "as_of",
+        "known_at",
+        "horizon_end",
+        "conclusion",
+        "rationale",
+        "countercase",
+        "revisit_when",
+        "risks",
+        "assessment_id",
+        "sources",
+        "comparison"
+      ],
+      "title": "FundItem",
+      "type": "object"
+    },
+    "FundNav": {
+      "additionalProperties": false,
+      "properties": {
+        "price": {
+          "gt": 0,
+          "title": "Price",
+          "type": "string"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "date": {
+          "format": "date",
+          "title": "Date",
+          "type": "string"
+        },
+        "units": {
+          "$ref": "#/$defs/Units"
+        },
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "source_ids": {
+          "$ref": "#/$defs/SourceIds"
+        }
+      },
+      "required": [
+        "price",
+        "currency",
+        "date",
+        "units",
+        "basis",
+        "source_ids"
+      ],
+      "title": "FundNav",
+      "type": "object"
+    },
+    "FundQuote": {
+      "additionalProperties": false,
+      "properties": {
+        "price": {
+          "gt": 0,
+          "title": "Price",
+          "type": "string"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        },
+        "date": {
+          "format": "date",
+          "title": "Date",
+          "type": "string"
+        },
+        "basis": {
+          "enum": [
+            "unadjusted_close",
+            "split_adjusted_close"
+          ],
+          "title": "Basis",
+          "type": "string"
+        },
+        "daily_volume_units": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Daily Volume Units"
+        },
+        "source_ids": {
+          "$ref": "#/$defs/SourceIds"
+        }
+      },
+      "required": [
+        "price",
+        "currency",
+        "date",
+        "basis",
+        "daily_volume_units",
+        "source_ids"
+      ],
+      "title": "FundQuote",
+      "type": "object"
+    },
+    "FundScenarioResult": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "terminal_price": {
+          "ge": 0,
+          "title": "Terminal Price",
+          "type": "string"
+        },
+        "distributions_per_unit": {
+          "ge": 0,
+          "title": "Distributions Per Unit",
+          "type": "string"
+        },
+        "sell_fee": {
+          "ge": 0,
+          "title": "Sell Fee",
+          "type": "string"
+        },
+        "exit_fx_jpy_per_currency": {
+          "gt": 0,
+          "title": "Exit Fx Jpy Per Currency",
+          "type": "string"
+        },
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "return_jpy_fraction": {
+          "minLength": 1,
+          "title": "Return Jpy Fraction",
+          "type": "string"
+        },
+        "profit_jpy": {
+          "minLength": 1,
+          "title": "Profit Jpy",
+          "type": "string"
+        },
+        "cash_meets": {
+          "title": "Cash Meets",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label",
+        "terminal_price",
+        "distributions_per_unit",
+        "sell_fee",
+        "exit_fx_jpy_per_currency",
+        "basis",
+        "return_jpy_fraction",
+        "profit_jpy",
+        "cash_meets"
+      ],
+      "title": "FundScenarioResult",
+      "type": "object"
+    },
+    "FundSourcePublic": {
+      "additionalProperties": false,
+      "description": "The checked citation date is not a source publication or raw receipt time.",
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "public_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Public Url"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "checked_on": {
+          "format": "date",
+          "title": "Checked On",
+          "type": "string"
+        },
+        "observed_on": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Observed On"
+        },
+        "received_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Received At"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "id",
+        "checked_on",
+        "observed_on",
+        "received_at",
+        "sha256"
+      ],
+      "title": "FundSourcePublic",
+      "type": "object"
+    },
+    "FundView": {
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "ready",
+            "empty"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "generation": {
+          "$ref": "#/$defs/Digest"
+        },
+        "artifact_generation": {
+          "$ref": "#/$defs/Digest"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/FundItem"
+          },
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "status",
+        "generation",
+        "artifact_generation",
+        "published_at",
+        "items"
+      ],
+      "title": "FundView",
       "type": "object"
     },
     "HistoricalCashSensitivity": {
@@ -2604,6 +3373,14 @@
       ],
       "type": "string"
     },
+    "SourceIds": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
     "StrategyAssessmentReference": {
       "additionalProperties": false,
       "description": "Only a cited source's display-safe reference, not stored private inputs.",
@@ -3250,6 +4027,10 @@
       ],
       "title": "TrialReview",
       "type": "object"
+    },
+    "Units": {
+      "exclusiveMinimum": 0,
+      "type": "integer"
     },
     "UsBankDelinquencyObservation": {
       "additionalProperties": false,

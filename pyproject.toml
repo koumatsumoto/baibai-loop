@@ -315,7 +315,7 @@ forbidden_modules = ["baibai_engine.investment_judgment", "baibai_engine.cli.app
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Machine recipe excludes independent opportunity, strategy and World publication"
+name = "Machine recipe excludes independent opportunity, fund, strategy and World publication"
 type = "forbidden"
 # This transitive boundary justifies excluding independent reviewed research
 # publishers and the strategy and World publication domains from the recipe.
@@ -335,6 +335,8 @@ source_modules = [
 ]
 forbidden_modules = [
   "baibai_jobs.publication.opportunities",
+  "baibai_jobs.publication.funds",
+  "baibai_engine.opportunities.funds",
   "baibai_jobs.publication.strategy",
   "baibai_jobs.publication.world",
   "baibai_engine.strategy_lab",

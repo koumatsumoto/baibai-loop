@@ -56,6 +56,8 @@ export interface ConsumptionWindowChange {
   household_pct: number
 }
 
+export type Currency = 'JPY' | 'USD'
+
 export interface DashboardView {
   generated_at: string
   ledger_exists: boolean
@@ -89,6 +91,8 @@ export interface DashboardView {
   warnings: WarningView[]
   executions: ExecutionView[]
 }
+
+export type Digest = string
 
 export interface DiscoveryMethodCaseResult {
   ticker: string
@@ -165,6 +169,132 @@ export interface ExistingHousingVolumeSeries {
   latest: ExistingHousingVolumePeriod | null
   previous_year: ExistingHousingVolumePeriod | null
   year_on_year_pct: number | null
+}
+
+export interface FundBenchmark {
+  name: string
+  currency: string | null
+  return_basis: 'price' | 'net_total_return' | 'gross_total_return' | 'total_return_unspecified' | 'unknown'
+  source_ids: SourceIds
+}
+
+export interface FundBroker {
+  status: 'available' | 'unavailable' | 'unverified'
+  checked_on: string
+  detail: string
+  source_ids: string[]
+}
+
+export interface FundComparisonResult {
+  units: Units
+  buy_fee: string
+  entry_fx_jpy_per_currency: string
+  cash_annual_fraction: string
+  cash_period_return_fraction: string
+  scenarios: FundScenarioResult[]
+}
+
+export interface FundFee {
+  annual_fraction: string
+  basis: string
+  as_of: string | null
+  source_ids: SourceIds
+}
+
+/**
+ * The named index's valuation, not NAV or an intrinsic value of the fund.
+ */
+export interface FundIndexValuation {
+  as_of: string
+  pe: string | null
+  pb: string | null
+  basis: string
+  source_ids: SourceIds
+}
+
+export interface FundItem {
+  exposure_country: 'IN' | 'ID'
+  market: 'JP' | 'US'
+  ticker: string
+  name: string
+  mic: 'XTKS' | PrimaryUSVenue
+  instrument_id: string
+  listing_currency: Currency
+  fund_currency: Currency | null
+  underlying_currency: 'INR' | 'IDR' | null
+  benchmark: FundBenchmark
+  structure: 'physical' | 'futures' | 'synthetic' | 'mixed' | 'unknown'
+  hedge: 'hedged_to_jpy' | 'hedged_other' | 'unhedged' | 'unknown'
+  product_source_ids: SourceIds
+  fee: FundFee | null
+  broker: FundBroker
+  quote: FundQuote | null
+  nav: FundNav | null
+  lot_size: Units | null
+  index_valuation: FundIndexValuation | null
+  as_of: string
+  known_at: string
+  horizon_end: string
+  conclusion: 'supported' | 'not_supported' | 'undetermined'
+  rationale: string
+  countercase: string
+  revisit_when: string
+  risks: string[]
+  assessment_id: Digest
+  sources: FundSourcePublic[]
+  comparison: FundComparisonResult | null
+}
+
+export interface FundNav {
+  price: string
+  currency: Currency
+  date: string
+  units: Units
+  basis: string
+  source_ids: SourceIds
+}
+
+export interface FundQuote {
+  price: string
+  currency: Currency
+  date: string
+  basis: 'unadjusted_close' | 'split_adjusted_close'
+  daily_volume_units: number | null
+  source_ids: SourceIds
+}
+
+export interface FundScenarioResult {
+  label: string
+  terminal_price: string
+  distributions_per_unit: string
+  sell_fee: string
+  exit_fx_jpy_per_currency: string
+  basis: string
+  return_jpy_fraction: string
+  profit_jpy: string
+  cash_meets: boolean
+}
+
+/**
+ * The checked citation date is not a source publication or raw receipt time.
+ */
+export interface FundSourcePublic {
+  label: string
+  public_url?: string | null
+  id: string
+  checked_on: string
+  observed_on: string | null
+  received_at: string | null
+  sha256: Digest | null
+}
+
+export interface FundView {
+  schema_version: 1
+  status: 'ready' | 'empty'
+  generation: Digest
+  artifact_generation: Digest
+  published_at: string
+  items: FundItem[]
 }
 
 /**
@@ -493,6 +623,8 @@ export interface ResidentialPriceComparison {
 
 export type RuleStatus = 'meets' | 'not_meet' | 'unavailable'
 
+export type SourceIds = string[]
+
 /**
  * Only a cited source's display-safe reference, not stored private inputs.
  */
@@ -630,6 +762,8 @@ export interface TrialReview {
   reason: string
   next_action: string
 }
+
+export type Units = number
 
 /**
  * Separate US bank business and credit card balances, not issuer or private-credit risk.

@@ -82,6 +82,47 @@ PUBLIC_SOURCE_ROUTES: dict[str, PublicSourceRoute] = {
         "patterns": (r"/retail/releases/historical/marts/adv[0-9]{2}(?:0[1-9]|1[0-2])\.pdf",),
         "canonical": True,
     },
+    # Selected ETF public product and dated disclosure references only; no API or query links.
+    "www.blackrock.com": {
+        "patterns": (r"/jp/individual/ja/products/337792/ishares-nifty-50-etf",),
+        "canonical": True,
+    },
+    "www.daiwa-am.co.jp": {
+        "patterns": (
+            r"/etf/funds/3536/",
+            r"/etf/fund_details/233a/",
+            r"/etf/faq/buying-and-selling/",
+        ),
+        "canonical": True,
+    },
+    "www.nomura-am.co.jp": {
+        "patterns": (
+            r"/fund/pros_gen/Y2141678\.pdf",
+            r"/fund/monthly2/141678/M1141678_202609\.pdf",
+        ),
+        "canonical": True,
+    },
+    "www.ishares.com": {
+        "patterns": (r"/us/products/239661/ishares-msci-indonesia-etf",),
+        "canonical": True,
+    },
+    "www.rakuten-sec.co.jp": {
+        "patterns": (r"/smartphone/us/special/india_stocks/", r"/web/special/blackrock_etf/"),
+        "canonical": True,
+    },
+    "niftyindices.com": {
+        "patterns": (r"/Index_Dashboard/Index_Dashboard_DEC2026\.pdf",),
+        "canonical": True,
+    },
+    "ojk.go.id": {
+        "patterns": (
+            (
+                r"/en/berita-dan-kegiatan/siaran-pers/Pages/OJK-Reaffirms-Commitment-to-Capital-"
+                r"Market-Reform-and-Strengthening-Global-Investor-Confidence\.aspx"
+            ),
+        ),
+        "canonical": True,
+    },
     "www.federalregister.gov": {
         "patterns": (
             (

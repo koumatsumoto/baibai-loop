@@ -93,6 +93,7 @@ describe('shared primary navigation', () => {
   it.each([
     ['/opportunities/jp', '割安評価 · 日本株'],
     ['/opportunities/us', '割安評価 · 米国株'],
+    ['/opportunities/etf?country=IN', 'ETF調査'],
     ['/portfolio', '>資産状況</h1>'],
     ['/portfolio/executions', '>約定履歴</h1>'],
     ['/world?area=HK&metric=yoy', '>世界経済</h1>'],
@@ -120,6 +121,18 @@ describe('shared primary navigation', () => {
       router.dispose()
       vi.useRealTimers()
     }
+  })
+
+  it.each(['IN', 'ID'] as const)('preserves the selected ETF lens when switching Strategy views (%s)', async country => {
+    const entry = '/strategy?view=lab&area=' + country
+    const router = createMemoryRouter(applicationRoutes, { initialEntries: [entry] })
+    try {
+      const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
+      await stream.allReady
+      const html = await new Response(stream).text()
+      expect(html).toContain('href="/strategy?area=' + country + '"')
+      expect(html).toContain('href="/strategy?view=lab&amp;area=' + country + '"')
+    } finally { router.dispose() }
   })
 
   it.each(['/strategy', '/strategy?view=lab'])('renders the selected sub-tab at %s without a separate route', async entry => {
@@ -179,18 +192,19 @@ describe('shared primary navigation', () => {
     ['/tasks', null],
     ['/opportunities/jp', '/opportunities/jp'],
     ['/opportunities/us?assessment=sample', '/opportunities/us'],
+    ['/opportunities/etf?country=ID&assessment=sample', '/opportunities/etf'],
     ['/strategy', '/strategy'],
     ['/strategy?view=lab', '/strategy'],
     ['/world', '/world'],
     ['/world?area=HK&metric=yoy', '/world'],
     ['/world/invalid', null],
     ['/strategy/invalid', null],
-  ])('shows assets, world, strategy and analysis in the requested order at %s', (entry, activeHref) => {
+  ])('shows assets, world, strategy and research in the requested order at %s', (entry, activeHref) => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [entry] }, createElement(AppShell)))
     const nav = html.match(/<nav\b[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? ''
     const links = [...nav.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
 
-    const opportunityHref = activeHref === '/opportunities/us' ? activeHref : '/opportunities/jp'
+    const opportunityHref = activeHref?.startsWith('/opportunities/') ? activeHref : '/opportunities/jp'
     expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual(['/portfolio', '/world', '/strategy', opportunityHref])
     expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産', '世界', '戦略', '調査'])
     expect(nav).toContain('grid-cols-4')
@@ -219,6 +233,7 @@ describe('shared primary navigation', () => {
     ['jp', '/portfolio'], ['jp', '/portfolio/executions'],
     ['us', '/strategy'], ['jp', '/strategy'],
     ['us', '/world'], ['jp', '/world'],
+    ['etf', '/portfolio'], ['etf', '/world'], ['etf', '/strategy'],
   ] as const)('returns from %s via %s to that market list without replacing report history', async (market, assetRoute) => {
     // SSR mounts a fresh tree for each route snapshot. Preserve just the
     // AppShell state slot between snapshots to model its mounted lifetime.
