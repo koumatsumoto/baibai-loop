@@ -19,6 +19,7 @@ from baibai_engine.data_collection.providers.world_macro_document import (
     SOURCES,
     completed_quarter,
     read_macro_rows,
+    request_history_start,
     request_url,
 )
 from baibai_engine.data_collection.providers.world_retail_volume_document import (
@@ -95,8 +96,7 @@ def accepted_document(
             body, url=url, received_at=received_at, as_of=completed_through
         )
     source = SOURCES[source_id]
-    if url != request_url(source_id, completed_through):
-        raise ValueError("world macro original URL differs from the fixed source request")
+    history_start = request_history_start(source_id, completed_through, url)
     if received_at.utcoffset() is None or received_at.astimezone(JST).date() < completed_through:
         raise ValueError("world macro receipt time precedes its requested period")
     scope_end = (
@@ -104,7 +104,9 @@ def accepted_document(
         if source.frequency == "quarterly"
         else completed_through
     )
-    rows = read_macro_rows(source_id, body, completed_through=scope_end)
+    rows = read_macro_rows(
+        source_id, body, completed_through=scope_end, history_start=history_start
+    )
     # Preserve the effective query boundary; bulk ZIPs only need their latest
     # returned period. An unchanged source body is not copied each day.
     if source_id not in OECD_GROWTH_IDS:

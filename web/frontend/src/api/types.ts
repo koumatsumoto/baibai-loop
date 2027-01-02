@@ -933,6 +933,7 @@ export interface WorldCapitalFlow {
   net_inflow: number | null
   reported_net?: number | null
   reported_net_basis?: 'liabilities_minus_assets' | 'assets_minus_liabilities' | null
+  net_reconciliation?: 'inconsistent_reported_net' | null
   definition: string
   receipt: WorldReceipt
 }

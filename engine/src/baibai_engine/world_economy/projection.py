@@ -37,6 +37,7 @@ from baibai_engine.machine_analysis.observations.world_economy.profile import (
     WORLD_SOURCE_PROFILE,
     WorldSourceFamily,
 )
+from baibai_engine.primitives.dates import add_months_clamped
 from baibai_engine.strategy_lab.market_observation import MarketObservation, read_market_observation
 from baibai_engine.world_economy.view import (
     WorldContent,
@@ -83,10 +84,28 @@ def verify_world_receipt(
         raise ValueError("world fact does not match its exact retained original")
 
 
+_QUARTERLY_HISTORY_METRICS = frozenset(
+    (
+        "real_gdp_qoq",
+        "real_gdp_yoy",
+        "real_gdp_acceleration_pp",
+        "real_exports_qoq",
+        "real_exports_yoy",
+        "real_imports_qoq",
+        "real_imports_yoy",
+    )
+)
+_MONTHLY_VOLUME_HISTORY_METRICS = frozenset(
+    ("industrial_production_yoy", "manufacturing_production_yoy", "retail_trade_volume_yoy")
+)
+_QUARTERLY_HISTORY_MONTHS = 57  # Latest quarter plus preceding nineteen calendar quarters.
+_MONTHLY_VOLUME_HISTORY_MONTHS = 59  # Latest month plus preceding fifty-nine calendar months.
+
+
 def _recent_macro(rows: Sequence[WorldObservation]) -> tuple[WorldObservation, ...]:
-    # Keep eight actual quarters or twelve actual months per metric. Daily
-    # policy settings preserve the latest actual day and, when it is missing,
-    # the last measured setting as a separate dated observation.
+    # The display history has a source-specific calendar bound, not a count
+    # that could extend a gap into a different period. Other observations and
+    # daily policy settings retain the existing short decision scope.
     grouped: dict[tuple[str, str], list[WorldObservation]] = defaultdict(list)
     for row in rows:
         grouped[row.area_id, row.metric].append(row)
@@ -115,6 +134,12 @@ def _recent_macro(rows: Sequence[WorldObservation]) -> tuple[WorldObservation, .
                     selected.append(previous)
                     selected.sort(key=lambda row: row.period_start)
             result.extend(selected)
+        elif group[0].metric in _QUARTERLY_HISTORY_METRICS:
+            start = add_months_clamped(group[-1].period_start, -_QUARTERLY_HISTORY_MONTHS)
+            result.extend(row for row in group if row.period_start >= start)
+        elif group[0].metric in _MONTHLY_VOLUME_HISTORY_METRICS:
+            start = add_months_clamped(group[-1].period_start, -_MONTHLY_VOLUME_HISTORY_MONTHS)
+            result.extend(row for row in group if row.period_start >= start)
         else:
             limit = 8 if group[0].frequency == "quarterly" else 12
             result.extend(group[-limit:])
@@ -125,12 +150,13 @@ def _recent_capital(rows: Sequence[WorldCapitalFlow]) -> tuple[WorldCapitalFlow,
     grouped: dict[tuple[str, str], list[WorldCapitalFlow]] = defaultdict(list)
     for row in rows:
         grouped[row.area_id, row.category].append(row)
-    result = []
+    result: list[WorldCapitalFlow] = []
     for key in sorted(grouped):
         group = sorted(grouped[key], key=lambda row: row.period_start)
         if len({row.period_start for row in group}) != len(group):
             raise ValueError("world capital source coordinates overlap")
-        result.extend(group[-4:])
+        start = add_months_clamped(group[-1].period_start, -_QUARTERLY_HISTORY_MONTHS)
+        result.extend(row for row in group if row.period_start >= start)
     return tuple(result)
 
 

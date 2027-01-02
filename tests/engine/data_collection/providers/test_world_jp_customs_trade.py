@@ -180,9 +180,16 @@ def test_exact_monthly_contract_preserves_units_native_yoy_and_edition() -> None
     assert doc.request_key == "2026-11-30"
     assert doc.payload == body
     rows, indices = parse_trade_document(doc)
-    assert len(rows) == 88
+    assert len(rows) == 104
     assert len(indices) == 120
-    assert len({(r.direction, r.partner_code, r.commodity_id) for r in rows}) == 88
+    assert len({(r.direction, r.partner_code, r.commodity_id) for r in rows}) == 104
+    steel = [row for row in rows if row.commodity_id == "iron_and_steel_products"]
+    assert len(steel) == 16
+    assert {(row.direction, row.partner_code, row.quantity_unit) for row in steel} == {
+        (direction, partner, unit)
+        for direction, unit in (("export", "TMT"), ("import", "MT"))
+        for partner in PARTNERS
+    }
     assert {r.receipt.body_sha256 for r in rows} == {sha256(body).hexdigest()}
     assert {r.receipt.received_at for r in rows} == {_RECEIVED}
     assert all(r.receipt.released_at is None for r in rows)

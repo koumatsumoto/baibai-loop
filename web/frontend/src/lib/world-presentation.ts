@@ -145,6 +145,47 @@ export function provisionalTradeVolume(row: Observation | undefined) {
   return row?.receipt?.source_id === 'world_oecd_g20_trade_volume' && row.definition.includes('source observation status P')
 }
 
+export const HISTORY_METRICS = [
+  ['GDP', ['real_gdp_qoq', 'real_gdp_yoy']],
+  ['輸出入', ['real_exports_qoq', 'real_exports_yoy', 'real_imports_qoq', 'real_imports_yoy']],
+  ['生産・小売', ['industrial_production_yoy', 'manufacturing_production_yoy', 'retail_trade_volume_yoy']],
+] as const
+export type HistoryMetric = typeof HISTORY_METRICS[number][1][number]
+
+const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1
+const periodDate = (index: number) => Math.floor(index / 12) + '-' + String(index % 12 + 1).padStart(2, '0') + '-01'
+
+/** A history uses one actual source edition and calendar. Row definitions may carry period-specific operands/status. */
+export function macroHistory(view: WorldView, areaId: string, metric: HistoryMetric) {
+  const quarterly = metric.startsWith('real_')
+  const rows = view.macro.filter(row => row.area_id === areaId && row.metric === metric
+    && row.unit === 'percent' && row.frequency === (quarterly ? 'quarterly' : 'monthly'))
+    .sort((a, b) => a.period_start.localeCompare(b.period_start))
+  const latest = rows.at(-1)
+  if (!latest) return null
+  const anchor = rows.findLast(row => row.receipt)
+  const receipt = anchor?.receipt
+  const sameEdition = rows.filter(row => {
+    const source = row.receipt
+    if (!source) return knownValue(row) === null
+    return receipt != null && source.source_id === receipt.source_id && source.request_key === receipt.request_key
+      && source.source_url === receipt.source_url && source.body_sha256 === receipt.body_sha256
+      && source.received_at === receipt.received_at && source.released_at === receipt.released_at
+      && source.edition === receipt.edition
+  })
+  const byPeriod = new Map(sameEdition.map(row => [row.period_start, row]))
+  const first = monthIndex(sameEdition[0]?.period_start ?? latest.period_start)
+  const last = monthIndex(latest.period_start)
+  const step = quarterly ? 3 : 1
+  const points = Array.from({ length: Math.floor((last - first) / step) + 1 }, (_, index) => {
+    const period = periodDate(first + index * step)
+    const row = byPeriod.get(period)
+    return { period, row, value: knownValue(row) }
+  })
+  const count = points.filter(point => point.value !== null).length
+  return { quarterly, points, count, anchor }
+}
+
 export const TIC_MAIN_SERIES = [
   ['monthly_portfolio_inflows', 'TIC総計（混合）'],
   ['net_long_term_transactions', '長期証券取引の純額'],

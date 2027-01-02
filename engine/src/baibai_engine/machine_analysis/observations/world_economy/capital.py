@@ -21,7 +21,18 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     quarter_end,
 )
 
-_AREA = {"JPN": "JP", "USA": "US", "CHN": "CN", "IND": "IN", "IDN": "ID", "EA": "EA"}
+_AREA = {
+    "JPN": "JP",
+    "USA": "US",
+    "CHN": "CN",
+    "IND": "IN",
+    "IDN": "ID",
+    "EA": "EA",
+    "GBR": "GB",
+    "KOR": "KR",
+    "AUS": "AU",
+    "CAN": "CA",
+}
 _CATEGORY: dict[str, Literal["direct", "portfolio", "other"]] = {
     "FA_D_F": "direct",
     "FA_P_F": "portfolio",
@@ -55,22 +66,31 @@ def parse_capital_document(document: SourceDocument) -> tuple[WorldCapitalFlow, 
         assets, liabilities, net = (_amount(entries.get(key)) for key in ("A", "L", "N"))
         if assets is None and liabilities is None and net is None:
             continue
+        reconciliation: Literal["inconsistent_reported_net"] | None = None
+        discrepancy_note = ""
         if assets is not None and liabilities is not None and net is not None:
             tolerance = sum(_reporting_step(entries[key]) for key in ("A", "L", "N")) / 2
-            if abs(assets - liabilities - net) > tolerance:
-                raise ValueError(
-                    "OECD BOP reported net differs from its asset/liability transactions"
+            discrepancy = assets - liabilities - net
+            if abs(discrepancy) > tolerance:
+                # The original reports all three amounts, but they do not reconcile.
+                # Never hide that conflict with a looser tolerance or a substituted net.
+                reconciliation = "inconsistent_reported_net"
+                discrepancy_note = (
+                    f" Reported A−L−N={discrepancy:f} USD exceeds allowance "
+                    f"{tolerance:f} USD. No comparable net inflow; original amounts retained."
                 )
         asset_amount = float(assets) if assets is not None else None
         liability_amount = float(liabilities) if liabilities is not None else None
         reported_net = float(net) if net is not None else None
-        inflow = (
-            liability_amount - asset_amount
-            if asset_amount is not None and liability_amount is not None
-            else -reported_net
-            if reported_net is not None
-            else None
-        )
+        inflow = None
+        if reconciliation is None:
+            inflow = (
+                liability_amount - asset_amount
+                if asset_amount is not None and liability_amount is not None
+                else -reported_net
+                if reported_net is not None
+                else None
+            )
         year, quarter = divmod(quarter_index(period), 4)
         start = date(year, quarter * 3 + 1, 1)
         statuses = ", ".join(
@@ -81,7 +101,7 @@ def parse_capital_document(document: SourceDocument) -> tuple[WorldCapitalFlow, 
             "reported USD exchange-rate converted, millions (UNIT_MULT=6), scaled to USD. "
             "A=net acquisition of assets, L=net incurrence of liabilities, N=A−L; "
             "inflow=L−A (when both reported) or −N. Published component/net rounding may differ. "
-            f"Source area={area}; observation status {statuses}."
+            f"Source area={area}; observation status {statuses}.{discrepancy_note}"
         )
         result.append(
             WorldCapitalFlow(
@@ -93,6 +113,7 @@ def parse_capital_document(document: SourceDocument) -> tuple[WorldCapitalFlow, 
                 assets=asset_amount,
                 liabilities=liability_amount,
                 net_inflow=inflow,
+                net_reconciliation=reconciliation,
                 reported_net=reported_net,
                 reported_net_basis="assets_minus_liabilities" if reported_net is not None else None,
                 definition=definition,

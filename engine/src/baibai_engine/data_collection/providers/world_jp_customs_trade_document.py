@@ -75,6 +75,7 @@ EXPORT_COMMODITIES = {
     "(CAR)": ("passenger_cars", "NO"),
     "PARTS OF MOTOR VEHICLES": ("motor_vehicle_parts", "MT"),
     "SEMICON MACHINERY ETC": ("semiconductor_machinery", "MT"),
+    "IRON AND STEEL PRODUCTS": ("iron_and_steel_products", "TMT"),
     "MEDICAL PRODUCTS": ("medical_products", "KG"),
 }
 IMPORT_COMMODITIES = {
@@ -82,6 +83,7 @@ IMPORT_COMMODITIES = {
     "PETROLEUM": ("crude_petroleum", "TKL"),
     "LNG": ("lng", "TMT"),
     "LPG": ("lpg", "TMT"),
+    "IRON AND STEEL PRODUCTS": ("iron_and_steel_products", "MT"),
     "MEDICAL PRODUCTS": ("medical_products", "KG"),
 }
 DEFINITION = (

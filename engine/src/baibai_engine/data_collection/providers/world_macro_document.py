@@ -62,6 +62,7 @@ BIS_CPI = "world_bis_headline_cpi"
 BIS_RATE = "world_bis_policy_rate"
 REQUEST_KEY = "current"
 FIRST_DAY = date(2024, 1, 1)
+OECD_LONG_HISTORY_START = date(2017, 1, 1)
 OECD_TERMS = "https://www.oecd.org/en/about/terms-conditions.html"
 BIS_TERMS = "https://data.bis.org/help/legal"
 
@@ -228,8 +229,20 @@ def completed_quarter(end: date) -> date:
     return current_start - timedelta(days=1)
 
 
-def request_url(source_id: str, end: date) -> str:
+def _history_starts(source_id: str) -> tuple[date, ...]:
+    # Both ranges are actual supported OECD requests. The original URL binds
+    # the retained shorter edition; subsequent acquisitions use the longer one.
+    if source_id in {GDP_G20, OECD_TRADE_VOLUME}:
+        return OECD_LONG_HISTORY_START, FIRST_DAY
+    return (FIRST_DAY,)
+
+
+def request_url(source_id: str, end: date, *, history_start: date | None = None) -> str:
     source = SOURCES[source_id]
+    starts = _history_starts(source_id)
+    start = starts[0] if history_start is None else history_start
+    if start not in starts:
+        raise ValueError("world macro request history is not supported")
     if end < FIRST_DAY:
         raise ValueError("world macro acquisition precedes its fixed history floor")
     if source_id == INDUSTRIAL_PRODUCTION:
@@ -242,12 +255,19 @@ def request_url(source_id: str, end: date) -> str:
     if completed < FIRST_DAY:
         raise ValueError("world GDP acquisition has no completed quarter")
     params = {
-        "startPeriod": "2024-Q1",
+        "startPeriod": f"{start.year}-Q1",
         "endPeriod": f"{completed.year}-Q{(completed.month - 1) // 3 + 1}",
         "dimensionAtObservation": "AllDimensions",
         "format": "csvfilewithlabels",
     }
     return source.url + "?" + urlencode(params)
+
+
+def request_history_start(source_id: str, end: date, url: str) -> date:
+    for start in _history_starts(source_id):
+        if url == request_url(source_id, end, history_start=start):
+            return start
+    raise ValueError("world macro original URL differs from the fixed source request")
 
 
 def _quarter(token: str) -> tuple[date, date]:
@@ -288,7 +308,7 @@ def _value(raw: str, status: str) -> float | None:
     return value
 
 
-def _oecd_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
+def _oecd_rows(source_id: str, payload: bytes, *, history_start: date) -> Iterator[NativeMacroRow]:
     source = SOURCES[source_id]
     trade = source_id == OECD_TRADE_VOLUME
     label = "OECD trade volume" if trade else "OECD GDP"
@@ -331,12 +351,12 @@ def _oecd_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
         if area not in wanted or transform not in {"G1", "GY"}:
             raise ValueError(f"{label} observation is outside the requested dimensions")
         first, last = _quarter(row["TIME_PERIOD"])
-        if first < FIRST_DAY:
+        if first < history_start:
             raise ValueError(f"{label} period is outside the requested history")
         status = row["OBS_STATUS"]
-        if trade and status not in {"A", "P", "M", "L", "O"}:
+        if trade and status not in {"A", "P", "E", "M", "L", "O"}:
             raise ValueError(
-                "OECD trade volume status is not a reported actual/provisional or missing row"
+                "OECD trade volume status is not an actual/provisional, estimated or missing row"
             )
         subject = (
             "real exports of goods and services"
@@ -354,12 +374,17 @@ def _oecd_rows(source_id: str, payload: bytes) -> Iterator[NativeMacroRow]:
             definition += "; China's underlying national constant-price methodology may differ"
         elif area == "EA":
             definition += "; OECD euro-area aggregate (21-country edition)"
+        value = _value(row["OBS_VALUE"], status)
+        if trade and status == "E":
+            # The original retains the estimated number, not an observed growth rate.
+            value = None
+            definition += "; source-estimated value excluded from observed comparison"
         yield NativeMacroRow(
             _OECD_AREAS[area],
             f"{transaction}_{transform}" if trade else transform,
             first,
             last,
-            _value(row["OBS_VALUE"], status),
+            value,
             status,
             definition,
         )
@@ -539,7 +564,10 @@ def _bis_rate_rows(payload: bytes) -> Iterator[NativeMacroRow]:
 
 
 def _require_trade_coverage(
-    rows: dict[tuple[str, str, date], NativeMacroRow], *, completed_through: date
+    rows: dict[tuple[str, str, date], NativeMacroRow],
+    *,
+    completed_through: date,
+    history_start: date,
 ) -> None:
     # The newest requested quarter may be unpublished. Do not accept a
     # successful-looking edition that has lost one or more older quarters.
@@ -549,7 +577,7 @@ def _require_trade_coverage(
     first_seen: dict[str, date] = {}
     for area, _, day in rows:
         first_seen[area] = min(first_seen.get(area, day), day)
-    period = FIRST_DAY
+    period = history_start
     while period <= latest:
         coords = {(area, measure) for area, measure, day in rows if day == period}
         if period < latest:
@@ -580,7 +608,11 @@ def _require_trade_coverage(
 
 
 def read_macro_rows(
-    source_id: str, payload: bytes, *, completed_through: date
+    source_id: str,
+    payload: bytes,
+    *,
+    completed_through: date,
+    history_start: date = FIRST_DAY,
 ) -> tuple[NativeMacroRow, ...]:
     if source_id not in SOURCES:
         raise ValueError("unknown world macro source")
@@ -588,10 +620,14 @@ def read_macro_rows(
         raise ValueError("production levels use their native document reader")
     if source_id == RETAIL_VOLUME:
         raise ValueError("retail volume levels use their native document reader")
-    if not payload or completed_through < FIRST_DAY:
+    if (
+        not payload
+        or completed_through < FIRST_DAY
+        or history_start not in _history_starts(source_id)
+    ):
         raise ValueError("world macro source has no requested edition")
     if source_id in OECD_GROWTH_IDS:
-        iterator = _oecd_rows(source_id, payload)
+        iterator = _oecd_rows(source_id, payload, history_start=history_start)
     elif source_id in NATIONAL_GDP_IDS:
         area = {MY_GDP: "MY", TW_GDP: "TW", HK_GDP: "HK", SG_GDP: "SG"}[source_id]
         iterator = (
@@ -634,14 +670,16 @@ def read_macro_rows(
         # Earlier requested quarters are the complete history, not a silently
         # truncated successful response. Explicit missing rows still count.
         required_through = completed_quarter(completed_through)
-        period = FIRST_DAY
+        period = history_start
         while period <= required_through:
             if {(area, metric) for area, metric, day in rows if day == period} != expected:
                 raise ValueError("OECD GDP edition has incomplete earlier quarterly history")
             month = period.month + 3
             period = date(period.year + int(month > 12), (month - 1) % 12 + 1, 1)
     if source_id == OECD_TRADE_VOLUME:
-        _require_trade_coverage(rows, completed_through=completed_through)
+        _require_trade_coverage(
+            rows, completed_through=completed_through, history_start=history_start
+        )
     if source_id in NATIONAL_GDP_IDS:
         measures = {row.measure for row in rows.values()}
         expected_measures = {"level"} if source_id == SG_GDP else {"level", "G1"}

@@ -8,7 +8,9 @@ import pytest
 
 from baibai_engine.data_collection.providers import world_macro
 from baibai_engine.data_collection.providers.world_macro_document import (
+    FIRST_DAY,
     GDP_G20,
+    OECD_LONG_HISTORY_START,
     OECD_TRADE_VOLUME,
     SOURCES,
     request_url,
@@ -58,7 +60,7 @@ def _rows():
     ]
 
 
-def _accept(rows):
+def _accept(rows, *, history_start=FIRST_DAY):
     output = io.StringIO()
     writer = csv.DictWriter(output, list(rows[0]))
     writer.writeheader()
@@ -66,7 +68,7 @@ def _accept(rows):
     return world_macro.accepted_document(
         OECD_TRADE_VOLUME,
         output.getvalue().encode(),
-        url=request_url(OECD_TRADE_VOLUME, AS_OF),
+        url=request_url(OECD_TRADE_VOLUME, AS_OF, history_start=history_start),
         received_at=RECEIVED,
         completed_through=AS_OF,
     )
@@ -106,20 +108,18 @@ def test_trade_volume_is_a_separate_bounded_edition_with_no_filled_latest_or_new
     ("change", "message"),
     [
         ("transaction", "identity"),
-        ("estimate", "status"),
+        ("unsupported_status", "status"),
         ("duplicate", "duplicate"),
         ("history", "incomplete earlier quarterly history"),
         ("pilot", "four comparable core"),
     ],
 )
-def test_trade_owner_rejects_wrong_dimension_estimate_duplicate_or_truncated_edition(
-    change, message
-):
+def test_trade_owner_rejects_wrong_dimension_status_duplicate_or_truncated_edition(change, message):
     rows = _rows()
     if change == "transaction":
         rows[0]["TRANSACTION"] = "B1GQ"
-    elif change == "estimate":
-        rows[0]["OBS_STATUS"] = "E"
+    elif change == "unsupported_status":
+        rows[0]["OBS_STATUS"] = "B"
     elif change == "duplicate":
         rows.append(rows[0])
     elif change == "history":
@@ -140,3 +140,33 @@ def test_trade_owner_rejects_wrong_dimension_estimate_duplicate_or_truncated_edi
         ]
     with pytest.raises(ValueError, match=message):
         _accept(rows)
+
+
+def test_long_trade_edition_preserves_estimates_only_as_missing():
+    short_rows = _rows()
+    earlier_rows = [
+        row | {"TIME_PERIOD": f"{year}-Q{quarter}"}
+        for year in range(2017, 2024)
+        for quarter in range(1, 5)
+        for row in short_rows
+        if row["TIME_PERIOD"] == "2024-Q1"
+    ]
+    earlier_rows[0]["OBS_STATUS"] = "E"
+    old = _accept(short_rows)
+    long = _accept(earlier_rows + short_rows, history_start=OECD_LONG_HISTORY_START)
+    assert long.source_url == request_url(OECD_TRADE_VOLUME, AS_OF)
+    assert long.metadata["first_period"] == "2017-01-01"
+    assert old.metadata["first_period"] == "2024-01-01"
+    rows = parse_macro_document(long)
+    [estimated] = [row for row in rows if row.status == "missing"]
+    assert estimated.period_start == OECD_LONG_HISTORY_START
+    assert estimated.metric == "real_exports_qoq"
+    assert estimated.value is None
+    assert "source-estimated value" in estimated.definition
+    assert estimated.definition.endswith("source observation status E")
+    assert estimated.receipt is not None
+    assert estimated.receipt.source_url == long.source_url
+    with pytest.raises(ValueError, match="four comparable core"):
+        _accept(short_rows, history_start=OECD_LONG_HISTORY_START)
+    with pytest.raises(ValueError, match="outside the requested history"):
+        _accept(earlier_rows + short_rows)

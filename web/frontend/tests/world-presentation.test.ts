@@ -3,10 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
+import { parseWorldView } from '../src/api/world'
 import type { WorldFxFrame, WorldTicObservation, WorldView } from '../src/api/types'
-import { WorldFxPanel } from '../src/components/WorldFxPanel'
-import { WorldCapitalCard, WorldCountryDetail, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
+import { WorldFxPanel, WorldFxView } from '../src/components/WorldFxPanel'
+import { WorldCapitalCard, WorldCountryDetail, WorldHistoryView, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
+import { growthBand, growthObservation, growthRateLabel, macroHistory, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -91,30 +92,69 @@ describe('world observation presentation', () => {
         return { currency, area_ids, currency_per_eur: rate, jpy_per_currency: rate === null ? null : yen / rate }
       }),
     })
+    const fiveYears = frame('2025-12-31', 60, { INR: 100, IDR: 6000, USD: 1 })
+    const threeYears = frame('2027-12-31', 80, { INR: 100, IDR: 8000, USD: 1 })
     const earlier = frame('2029-12-31', 100, { INR: 100, IDR: 10000, USD: 1 })
     const third = frame('2030-09-30', 110, { INR: 100, IDR: 10000, USD: 1 })
+    const october = frame('2030-10-31', 111, { INR: 100, IDR: 11100, USD: 1 })
     const newest = frame('2030-12-02', 120, { INR: 100, IDR: 12000, USD: 1 })
-    const witness = { ...view, fx: [earlier, third, newest] }
+    const witness = { ...view, fx: [fiveYears, threeYears, earlier, third, october, newest] }
     const panel = (id: string, source = witness) => rendered(createElement(WorldFxPanel, { view: source, areaId: id }))
     const india = panel('IN')
     expect(india).toContain('参考レート · ')
     expect(india).toContain('INR（1通貨単位）')
     expect(india).toContain('2030-12-02')
     expect(india).toContain('2030-09-30')
-    expect(india).toContain('2029-12-31')
+    expect(india).toContain('2027-12-31')
     expect(india).toContain('+9.<span class="numeric-fraction">1</span>%')
-    expect(india).toContain('+20.<span class="numeric-fraction">0</span>%')
+    expect(india).toContain('+50.<span class="numeric-fraction">0</span>%')
+    expect(india).toContain('観測 5/37か月')
+    expect(india).toMatch(/aria-pressed="true"[^>]*>3年<\/button>/)
+    const choose = (years: 1|3|5, source = witness) => rendered(createElement(WorldFxView, { view: source, areaId:'IN', years, selectYears: ignore }))
+    const chart = (html: string) => html.match(/<svg[^>]*aria-label="INRの円換算参考レート・月次[135]年推移"[\s\S]*?<\/svg>/)?.[0] ?? ''
+    const path = (html: string) => chart(html).match(/<path d="([^"]+)"/)?.[1] ?? ''
+    expect(path(india).match(/M/g)).toHaveLength(4)
+    expect(path(india).match(/L/g)).toHaveLength(1)
+    expect(choose(1)).toContain('観測 4/13か月')
+    expect(choose(1)).toContain('+20.<span class="numeric-fraction">0</span>%')
+    expect(choose(5)).toContain('観測 6/61か月')
+    expect(choose(5)).toContain('2025-12-31')
+    expect(choose(5)).toContain('+100.<span class="numeric-fraction">0</span>%')
     expect(panel('ID')).toContain('IDR（1通貨単位）')
     expect(panel('ID')).toContain('0.<span class="numeric-fraction">0100</span>')
     expect(panel('AE')).toContain('AED（1通貨単位）')
     expect(panel('AE')).toContain('未観測')
+    expect(panel('AE')).toContain('観測 0/37か月')
     expect(panel('DE')).toContain('EUR（1通貨単位）')
     expect(panel('EA')).toContain('EUR（1通貨単位）')
     expect(panel('JP')).toContain('円は比較基準です。')
     expect(panel('JP')).not.toContain('JPY（1通貨単位）')
     const gap = { ...witness, fx: [earlier, frame('2030-08-30', 102, { INR: 100 }), newest] }
     expect(panel('IN',gap)).toContain('未比較')
-    expect(panel('IN',gap)).not.toContain('2030-08-30')
+    expect(panel('IN',gap).split('<figure')[0]).not.toContain('2030-08-30')
+    expect(chart(panel('IN',gap))).toContain('2030-08-30')
+    expect(path(panel('IN',gap)).match(/L/g)).toBeNull()
+    const continuous = { ...view, fx: Array.from({length:61},(_, index) => {
+      const d = new Date(Date.UTC(2026, index, 0)).toISOString().slice(0,10)
+      return frame(index === 60 ? '2030-12-02' : d, 100 + index, { INR:100 })
+    }) }
+    for (const [years, count] of [[1,13],[3,37],[5,61]] as const) {
+      const html = choose(years, continuous)
+      expect(html).toContain('観測 ' + count + '/' + count + 'か月')
+      expect(path(html).match(/M/g)).toHaveLength(1)
+      expect(path(html).match(/L/g)).toHaveLength(count - 1)
+    }
+    const wire = { ...continuous, macro: [], capital: [], policies: [], capital_common_quarter: null }
+    expect(parseWorldView(wire).fx).toHaveLength(61)
+    const tooEarly = frame('2025-11-30', 99, {INR:100})
+    expect(() => parseWorldView({...wire, fx:[tooEarly,...wire.fx]})).toThrow('Invalid world observation')
+    expect(() => parseWorldView({...wire, fx:[tooEarly,newest]})).toThrow('Invalid world observation')
+    expect(parseWorldView({...wire, fx:gap.fx}).fx).toHaveLength(3)
+    const missingRate = {...wire,fx:wire.fx.map((row,index)=>index===40 ? frame(row.observed_at,140,{USD:1}) : row)}
+    const gapChart = choose(5, parseWorldView(missingRate) as typeof continuous)
+    expect(gapChart).toContain('観測 60/61か月')
+    expect(path(gapChart).match(/M/g)).toHaveLength(2)
+    expect(path(gapChart).match(/L/g)).toHaveLength(58)
     const old = rendered(createElement(WorldContent, { view, area: 'IN', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
     expect(old).not.toContain('為替（円換算）')
     const full = rendered(createElement(WorldContent, { view: witness, area: 'IN', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
@@ -178,10 +218,12 @@ describe('world observation presentation', () => {
     expect(map.includes('-0.<span class="numeric-fraction">2</span>%超')).toBe(true)
     const detail = rendered(createElement(WorldCountryDetail, { view: witness, area: jp }))
     expect(detail).toContain('-0.<span class="numeric-fraction">2</span>%超')
-    expect(detail).toContain('-0.<tspan class="numeric-fraction">2</tspan>%超')
-    expect(detail).toContain('0.<tspan class="numeric-fraction">0</tspan>%未満')
-    expect(detail).toContain('0.<tspan class="numeric-fraction">0</tspan>%超')
-    expect(detail).toContain('<title>0.0%</title>')
+    expect(detail).toContain('<title>2030年 Q3：-0.2%超</title>')
+    expect(detail).toContain('<title>2030年 Q2：0.0%未満</title>')
+    expect(detail).toContain('<title>2030年 Q1：0.0%超</title>')
+    expect(detail).toContain('<title>2029年 Q4：0.0%</title>')
+    expect(detail).toContain('0.<span class="numeric-fraction">0</span>%未満')
+    expect(detail).toContain('0.<span class="numeric-fraction">0</span>%超')
   })
   it('keeps actual deceleration distinct from precisely zero in the selected economy', () => {
     const nl = areas.find(item => item.area_id === 'NL')!
@@ -378,10 +420,84 @@ describe('world observation presentation', () => {
   it('plots same-receipt quarters without filling a gap or combining a different source vintage', () => {
     const earlier = observation('JP', 'real_gdp_qoq', 0, '2030-01-01', '2030-03-31')
     const same = rendered(createElement(WorldContent, { view: { ...view, macro: [...view.macro, earlier] }, area: 'JP', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
-    expect(same).toContain('同一受領原本の実質GDP前期比の四半期推移')
-    expect(same).toMatch(/aria-label="同一受領原本の実質GDP前期比の四半期推移"[\s\S]*?未観測[\s\S]*?2030 Q2/)
+    expect(same).toContain('同一受領原本の実質GDP・前期比の推移')
+    expect(same).toContain('観測 2/3期')
+    expect(same).toMatch(/2030年 Q2<\/th><td[^>]*><span[^>]*>未観測/)
     const different = rendered(createElement(WorldContent, { view: { ...view, macro: [...view.macro, { ...earlier, receipt: { ...receipt, body_sha256: 'c'.repeat(64) } }] }, area: 'JP', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
-    expect(different).not.toContain('同一受領原本の実質GDP前期比の四半期推移')
+    expect(different).not.toContain('同一受領原本の実質GDP・前期比の推移')
+    expect(different).toContain('観測 1/1期')
+    expect(different).toContain('同一受領版の実測は1件です。')
+  })
+  it('marks OECD extra-country GDP provisional values without inferring status for other sources', () => {
+    const earlier = observation('NL', 'real_gdp_qoq', 0.1, '2030-04-01', '2030-06-30')
+    const recent = observation('NL', 'real_gdp_qoq', 0.2)
+    const body = (source_id: string) => ({ ...view, macro: [...view.macro, earlier, recent].map(row => row.area_id === 'NL'
+      ? { ...row, receipt: { ...receipt, source_id }, definition: 'source observation status P' } : row) })
+    const html = (source_id: string) => rendered(createElement(WorldHistoryView, { view: body(source_id), areaId: 'NL', metric: 'real_gdp_qoq', selectMetric: ignore }))
+    expect(html('world_oecd_extra_gdp')).toContain('○ 暫定値を含む')
+    expect(html('world_oecd_extra_gdp')).toContain('2030年 Q3：+0.2% · 暫定値を含む')
+    expect(html('world_oecd_g20_gdp')).toContain('○ 暫定値を含む')
+    expect(html('synthetic')).not.toContain('暫定値を含む')
+  })
+  it('keeps a selected 60-month actual-calendar history with explicit missing, estimated and other-receipt gaps', () => {
+    const retailReceipt = { ...receipt, source_id: 'world_oecd_retail_volume' }
+    const dates = (month: number) => {
+      const start = new Date(Date.UTC(2025, 11 + month, 1)).toISOString().slice(0, 10)
+      const end = new Date(Date.UTC(2026, month, 0)).toISOString().slice(0, 10)
+      return [start, end] as const
+    }
+    const history = Array.from({ length: 60 }, (_, month): Observation => {
+      const [start, end] = dates(month)
+      const absent = month === 15 || month === 44
+      return { ...observation('JP', 'retail_trade_volume_yoy', absent ? null : month % 10 - 4, start, end),
+        frequency: 'monthly', receipt: month === 30 ? { ...retailReceipt, body_sha256: 'c'.repeat(64) } : retailReceipt,
+        definition: month === 15 ? 'prior-year month unreturned' : month === 44 ? 'sender-estimated level excluded'
+          : month === 5 ? 'same received level (status P)' : 'same received level ' + month }
+    })
+    const data = { ...view, macro: [...view.macro, ...history, { ...history[0]!, area_id: 'US', value: 88 }] }
+    const trend = macroHistory(data, 'JP', 'retail_trade_volume_yoy')!
+    expect(trend.points).toHaveLength(60)
+    expect(trend.count).toBe(57)
+    expect(trend.points[15]?.row?.status).toBe('missing')
+    expect(trend.points[30]?.row).toBeUndefined()
+    expect(trend.points[44]?.row?.definition).toContain('sender-estimated')
+    expect(trend.points[0]?.period).toBe('2025-12-01')
+    expect(trend.points.at(-1)?.period).toBe('2030-11-01')
+    const html = rendered(createElement(WorldHistoryView, { view: data, areaId: 'JP', metric: 'retail_trade_volume_yoy', selectMetric: ignore }))
+    expect(html).toContain('2025/12〜2030/11 · 同一受領版')
+    expect(html).toContain('観測 57/60か月')
+    expect(html).toContain('前年同月値なし')
+    expect(html).toContain('推計値のため比較なし')
+    expect(html).toContain('○ 暫定値を含む')
+    expect(html).toContain('https://example.com/test-only')
+    const path = html.match(/<path d="([^"]+)" class="stroke-chart-1 fill-none"/)?.[1] ?? ''
+    expect(path.match(/M/g)).toHaveLength(4)
+    expect(path.match(/L/g)).toHaveLength(53)
+    expect(html).not.toContain('88.<span class="numeric-fraction">0</span>%')
+    const missing = rendered(createElement(WorldHistoryView, { view: data, areaId: 'ID', metric: 'retail_trade_volume_yoy', selectMetric: ignore }))
+    expect(missing).toContain('この指標の観測期は未収録です。')
+    expect(missing).not.toContain('観測 57/60か月')
+  })
+  it('keeps quarterly export/import history separate from monthly and other metrics or source editions', () => {
+    const tradeReceipt = { ...receipt, source_id: 'world_oecd_g20_trade_volume' }
+    const rows = Array.from({ length: 20 }, (_, index): Observation => {
+      const start = new Date(Date.UTC(2025, 9 + index * 3, 1)).toISOString().slice(0, 10)
+      const end = new Date(Date.UTC(2026, index * 3, 0)).toISOString().slice(0, 10)
+      const value = index === 8 ? null : index % 4 - 2
+      return { ...observation('EA', 'real_imports_qoq', value, start, end), receipt: tradeReceipt,
+        definition: value === null ? 'EA21 source-estimated value excluded from observed comparison; source observation status E' : index === 9 ? 'EA21 source observation status P' : 'EA21 source observation status A' }
+    })
+    const data = { ...view, macro: [...view.macro, ...rows, { ...rows[0]!, metric: 'real_exports_qoq' as const, value: 99 }] }
+    const trend = macroHistory(data, 'EA', 'real_imports_qoq')!
+    expect(trend.points).toHaveLength(20)
+    expect(trend.count).toBe(19)
+    const html = rendered(createElement(WorldHistoryView, { view: data, areaId: 'EA', metric: 'real_imports_qoq', selectMetric: ignore }))
+    expect(html).toContain('2025年 Q4〜2030年 Q3 · 同一受領版 · EA21')
+    expect(html).toContain('観測 19/20期')
+    expect(html).toContain('推計値のため比較なし')
+    expect(html).toContain('同一受領原本の実質輸入・前期比の推移')
+    expect(html).toContain('暫定値を含む')
+    expect(html).not.toContain('99.<span class="numeric-fraction">0</span>%')
   })
   it('shows monthly TIC as a US-reported aggregate, preserves original signs and does not mix source editions', () => {
     // Synthetic source-shaped data only. Missing cells remain unrecorded.
@@ -457,6 +573,21 @@ describe('world observation presentation', () => {
     const empty = rendered(createElement(WorldCapitalCard, { view: { ...view, capital: [], capital_common_quarter: null }, area: jp }))
     expect(empty).toContain('比較できる実取引は未確認です。')
     expect(empty).not.toContain('0 USD')
+  })
+  it('preserves raw inconsistent BOP amounts and excludes them from comparable net counts', () => {
+    const inconsistent = { ...flow('JP', 'other', null), assets: 100_000, liabilities: 120_000,
+      reported_net: -99_999, reported_net_basis: 'assets_minus_liabilities' as const, net_reconciliation: 'inconsistent_reported_net' as const }
+    const data = { ...view, capital: view.capital.map(row => row.area_id === 'JP' && row.category === 'other' ? inconsistent : row) }
+    const parsed = parseWorldView(data)
+    const html = rendered(createElement(WorldCapitalCard, { view: parsed, area: jp }))
+    expect(html).toContain('純流入 · 重点圏 1/6圏で3区分確認（試用）')
+    expect(html).toContain('原表不整合 · 純流入の比較対象外')
+    expect(html).toContain('原表純額（資産−負債）')
+    expect(html).toContain('100,000')
+    expect(html).toContain('120,000')
+    expect(html).toContain('-99,999')
+    expect(parsed.capital.find(row => row.area_id === 'JP' && row.category === 'other')?.net_inflow).toBeNull()
+    expect(() => parseWorldView({ ...data, capital: data.capital.map(row => row === inconsistent ? { ...row, net_inflow: 20_000 } : row) })).toThrow()
   })
   it('does not present a missing event collection as the absence of policy', () => {
     const empty = rendered(createElement(WorldPolicyCard, { view: { ...view, policies: [] }, area: jp }))

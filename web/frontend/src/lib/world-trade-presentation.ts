@@ -10,7 +10,7 @@ export const TRADE_PARTNERS = {
 
 const COMMODITIES: Readonly<Record<string, string>> = {
   total: '貿易総額', motor_vehicles: '自動車', passenger_cars: '乗用車', motor_vehicle_parts: '自動車の部分品',
-  semiconductor_machinery: '半導体等製造装置', medical_products: '医薬品',
+  semiconductor_machinery: '半導体等製造装置', medical_products: '医薬品', iron_and_steel_products: '鉄鋼製品',
   crude_petroleum: '石油', lng: '液化天然ガス（LNG）', lpg: '液化石油ガス（LPG）',
 }
 

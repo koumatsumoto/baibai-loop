@@ -18,6 +18,8 @@ from baibai_engine.primitives.time import JST
 EDITION = "OECD.SDD.STES:DSD_STES@DF_INDSERV(4.3)"
 CONTENT_TYPE = "application/vnd.sdmx.data+csv"
 TERMS_URL = "https://www.oecd.org/en/about/terms-conditions.html"
+_HISTORY_MONTHS = 72
+_PREVIOUS_HISTORY_MONTHS = 24
 # EA20 is this source's explicit 20-member aggregate, not QNA's EA21.
 _AREAS = {
     "AUS": "AU",
@@ -66,11 +68,15 @@ class VolumeLevel:
     status: str
 
 
-def requested_window(as_of: date) -> tuple[date, date]:
-    """Only completed calendar months, at most the most recent 24."""
+def _completed_month_window(as_of: date, months: int) -> tuple[date, date]:
     end = as_of.replace(day=1) - timedelta(days=1)
-    year, month = divmod(end.year * 12 + end.month - 1 - 23, 12)
+    year, month = divmod(end.year * 12 + end.month - months, 12)
     return date(year, month + 1, 1), end
+
+
+def requested_window(as_of: date) -> tuple[date, date]:
+    """72 completed months of levels, the first 12 for same-edition YoY denominators."""
+    return _completed_month_window(as_of, _HISTORY_MONTHS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +99,9 @@ class VolumeQuery:
         )
 
     def request_url(self, as_of: date) -> str:
-        start, end = requested_window(as_of)
+        return self._request_url(*requested_window(as_of))
+
+    def _request_url(self, start: date, end: date) -> str:
         return (
             self.source_url
             + "?"
@@ -205,8 +213,14 @@ class VolumeQuery:
             or document.request_key != "current"
             or document.content_type != CONTENT_TYPE
             or document.metadata.get("edition") != EDITION
-            or (start, end) != requested_window(as_of)
-            or document.source_url != self.request_url(as_of)
+            # A retained older receipt has the exact previous 24-month request;
+            # no new acquisition or arbitrary-range concatenation uses that window.
+            or (start, end)
+            not in (
+                requested_window(as_of),
+                _completed_month_window(as_of, _PREVIOUS_HISTORY_MONTHS),
+            )
+            or document.source_url != self._request_url(start, end)
             or document.fetched_at.utcoffset() is None
             or document.fetched_at.astimezone(JST).date() < as_of
         ):

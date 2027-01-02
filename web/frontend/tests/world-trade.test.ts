@@ -27,11 +27,15 @@ const rows: WorldTradeObservation[] = [
     value_yoy_percent: 4.8, quantity: 118_742, quantity_unit: 'NO', quantity_yoy_percent: -2.1 },
   { ...base, ...cn, commodity_id: 'semiconductor_machinery', commodity_label: 'SEMICON MACHINERY ETC',
     value_million_jpy: 202_867, value_yoy_percent: 45, quantity: 9_032, quantity_unit: 'MT', quantity_yoy_percent: 82.1 },
+  { ...base, ...cn, commodity_id: 'iron_and_steel_products', commodity_label: 'IRON AND STEEL PRODUCTS',
+    value_million_jpy: 33_194, value_yoy_percent: -12.1, quantity: 149, quantity_unit: 'TMT', quantity_yoy_percent: -19.8 },
   { ...base, partner_code: 'EU', partner_label: 'EU', commodity_id: 'medical_products', commodity_label: 'MEDICAL PRODUCTS',
     value_million_jpy: 999, value_yoy_percent: 101.2 },
   { ...base, partner_code: 'KR', partner_label: 'R KOREA', partner_kind: 'country', period_start: '2030-10-01', period_end: '2030-10-31',
     value_million_jpy: 999_999, value_yoy_percent: 1000 },
   { ...base, ...cn, ...inbound, value_million_jpy: 2_706_010, value_yoy_percent: 12.7 },
+  { ...base, ...cn, ...inbound, commodity_id: 'iron_and_steel_products', commodity_label: 'IRON AND STEEL PRODUCTS',
+    value_million_jpy: 24_796, value_yoy_percent: -1.8, quantity: 117_642, quantity_unit: 'MT', quantity_yoy_percent: -16.4 },
   { ...base, ...cn, ...inbound, commodity_id: 'crude_petroleum', commodity_label: 'PETROLEUM', value_million_jpy: null,
     value_yoy_percent: null, quantity: null, quantity_unit: 'TKL', quantity_yoy_percent: null },
   { ...base, ...cn, ...inbound, commodity_id: 'lng', commodity_label: 'LNG', value_million_jpy: 6_969,
@@ -83,6 +87,12 @@ describe('Japan principal-commodity trade observation', () => {
     expect(america).toContain('https://example.com/test-only')
     expect(america).not.toContain('202,867')
     expect(america).not.toContain('999,999')
+    const china = card('CN', rows)
+    expect(china).toContain('鉄鋼製品')
+    expect(china).toContain('33,194')
+    expect(china).toContain('149')
+    expect(china).toContain('千t')
+    expect(china).toContain('-19.<span class="numeric-fraction">8</span>%')
   })
   it('keeps a missing input, a rounded source zero, and an unavailable comparison distinct', () => {
     const scope = tradeScope(rows, 'CN', 'WORLD', 'import')!
@@ -97,6 +107,11 @@ describe('Japan principal-commodity trade observation', () => {
     expect(html).toContain('-50.<span class="numeric-fraction">0</span>%')
     expect(html).not.toContain('>0.<span class="numeric-fraction">0</span>%')
     expect(html).toContain('速報値 · CIF')
+    expect(html).toContain('鉄鋼製品')
+    expect(html).toContain('24,796')
+    expect(html).toContain('117,642')
+    expect(html).toContain(' t')
+    expect(html).toContain('-16.<span class="numeric-fraction">4</span>%')
     const emptyScope = tradeScope(rows, 'JP', 'EU', 'import')!
     expect(render(createElement(WorldTradeRows, { scope: emptyScope, direction: 'import' }))).toContain('この期間・方向の品目別貿易資料は未収録です。')
   })

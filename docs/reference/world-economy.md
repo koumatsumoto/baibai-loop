@@ -4,7 +4,7 @@
 
 ## 原本と観測
 
-- L1 は既存の canonical `indicators.sqlite` の `SourceDocument`。世界の source profile は明示した on-demand の資料だけを読む。日次 JP/US の登録系列・acquisition group には追加しない。
+- L1 は既存の canonical `indicators.sqlite` の `SourceDocument` と原系列のnative受領・確認。世界の文書source profile は明示した on-demand の資料だけを読み、市場観測・為替は必要な既存原系列を利用する。日次 JP/US の登録系列・acquisition group には追加しない。
 - L2 は実際の原本 SHA-256、受領時計、出典・版、観測期間、値・単位・定義・欠測状態。`known_at` は原本受領締切で、当時入手可能だった全データの復元ではない。原本公開時刻は確認できた時のみ記録する。最新採録で欠測や不正を他資料から暗黙に埋めない。
 - GDP は季節調整済実質前期比・非年率と前年同期比を別表示。同じ暦四半期で比較し、共通四半期は最低4 pilot 圏の観測がある最新の四半期を選ぶ。それ未満の試用は実際の欠測を残す。物価は headline 同比、政策金利は当局の原定義・レンジで表示する。単一の景況スコアは作らない。
 - 生産はOECDの同一受領版の実質生産量指数（2015=100、暦・季節調整済）の前年同月比。建設を除く産業全体BTEと製造業Cを分け、同じ地域・活動・版のtとt−12から算出する。欠測月や前年の値を他資料で補わず、比較は同じ暦月の観測だけ。画面の比較期はBTE/Cの両方が実測できる地域が4圏以上ある最新月とし、横比較の最低範囲を示すためだけの表示条件（観測の妥当性・銘柄選抜・公開の成立条件ではない）。初回2026年10月のBTE/Cは12/13圏、11月は米国のみの実測なので個別観測として期間を別表示する。CN/ID等の未観測地域を過去の月で代替しない。EAはこの原表の20圏集計（GDPの21圏と別）。生産の変化は需要・価格・個社売上の直接観測ではない。
@@ -19,11 +19,27 @@
 
 日本税関のASEAN集計は[2025年11月から東ティモールを含む11か国](https://www.customs.go.jp/toukei/sankou/sonotai/oj20251217.html)。2026年11月の同月比較は両時点11か国で、貿易指数のASIAとは別。税関の[XML提供形式変更のお知らせ](https://www.customs.go.jp/toukei/sankou/sonotai/20261106.html)ではHTML並行提供、XMLは2027年12月公表分での終了予定（条件付き）としており、正式変更前に推定で形式を切り替えない。
 
+L1は再利用する構造化原本と必要な明示公式文書に限り、ニュース巡回・本文DBは作らない。外部事象の影響は[既存のカタリスト調査](stock-assessment.md#recent-news-research)で検証し、複数業種に実質的に波及する場合のみ既存の市場環境判断へ反映する。点数・銘柄採用・売買へ自動反映しない。
+
 ## 配信境界
 
 独立した `WorldView` は実観測を限定履歴に投影する。市場観測は既存 JP/US `MarketObservation` と同じ型を使う。世代は共通期間・実際の値、定義、原本内容等による。受領時刻はwireに保持するが、同内容の再受領、公開時計、無関係な経済DBの全体SHAの変化だけでは世代を更新しない。正確な受領時刻は依然として締切検証の対象。新しい外部取得や本番配信はこのcoreの仕事ではない。
 
 公開前には少なくとも4 pilot 圏の共通期実質GDP前期比、実CPIと当局政策金利、同一四半期に4優先圏の3種の実資本取引、2圏以上の公式政策イベント3件を満たす。部分的な試用は見える状態に保てるが、公開済み観測を欠損や不正で置き換えない。
+
+### 指標別の原本期間・比較期間・表示期間
+
+原本の保有範囲、統計上比較できる期間、Worldで配信する期間を分ける。既存の正式原本を同じ受領版のまま利用し、必要な比較期間の欠落が判明した場合だけ公式利用条件に従って追加取得する。過去の初回公表時点を現行受領版から復元したことにはしない。下表の調査期間は用途別の目安であり、全指標一律に取得・配信する期間や買付条件ではない。配信本文は8 MiBの範囲で実測し、長い原本全量を毎回複製しない。
+
+| 指標・用途 | 原本の必要期間と比較・表示の優先範囲 |
+| --- | --- |
+| 為替 | 既存ECB参照日次（1999年以降）を保持。直近実参照月＋60か月をWorldで実月内最終観測だけ配信し、1/3/5年で同じ暦月を比較する。欠測月・通貨は補間しない。 |
+| GDP・財サービス外需 | G20実質GDPとP6/P7は実際の2017Q1–2026Q3原本で約10年の循環調査、Worldは最大20暦四半期（5年）、追加国は実返却期間だけ。2020年等の長い反証は原本同版を明示して比較し、欠測・旧公表初版を推定しない。 |
+| 生産・小売数量 | 公式STES水準の直近完了72か月を取得対象とし、最大60暦月の実際の前年同月比に必要な先行12か月をL1だけに残す。対象月・活動・季調・基準・推計状態を揃え、旧24か月受領版も別に検証できる。 |
+| 物価・政策金利・資本 | CPI・金利の既存長期原本から定義/制度別の5–10年循環を調査する。公開の短期物価/金利は現行表示を保つ。BOPは2022Q1–2026Q3の原本、最大20暦四半期の実取引（A/L/N・符号・整合確認）で比較。不整合は原数値を保持、利用可能純流入を欠測とする。 |
+| 日本内需・資金条件 | 保有済み消費は5年と2019年を比較、賃金は2024年の基準・標本変更後の実34月を3年目安（旧版は別）。住宅・新規/既存貸出・機械受注は10年循環、改修・返済負担・価格は5年。CICは延滞定義変更後の実20月のみ。原本は既存、長期調査で不要な再取得をしない。 |
+| 米国内需・資金条件 | 実質PCE/DPI・物価・雇用・SLOOS・延滞・長短金利/CPは10年循環、設備受注5年、短期画面は用途により限定。SOFRは2018年開始、ICE OASは[公式FRED配信の3年上限](https://fred.stlouisfed.org/series/BAMLH0A3HYC/)と利用条件に従い、別経路で上限を迂回しない。 |
+| 日本税関・米TIC・政策 | 現在実際に保存された月次品目・12か月貿易指数・TIC4か月・各公式イベントの原表範囲を明示。必要な追加資料だけ別途明示採録し、短い実履歴を長期推計で埋めない。 |
 
 ## 公式の取得元と再利用条件
 
@@ -31,10 +47,10 @@
 
 | 取得元 | 観測・定義 | 利用条件と出典 |
 | --- | --- | --- |
-| OECD QNA G20 / OECD additional | SDMX 1.1、実質連鎖・季調済（米GDPの年率とは別）、G1 / GY。EA統計版は原表の21圏集計 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html) と原表のconfidentiality=F。OECD出典・版を明記 |
-| OECD STES industrial production | SDMX 4.3、PRVM/IX、2015=100の生産量、BTE/C、M/Y、EA20。直近完了24か月の原表水準から同版のt/t−12、原表A/Pの状態を定義に保持 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html) と原表の提供範囲、OECD出典・版を明記 |
-| OECD STES retail volume | 同じSDMX4.3の別取得座標TOVM/IX/G47、M/Y、2015=100、EA20。24か月の同版水準t/t−12、A/PとEの違いを保持 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、原表の提供範囲とOECD出典・版を明記 |
-| OECD QNA real export/import growth | G20 1.1、P6/P7、Q/Y、S1、PC/L、G1/GY、T0102。取得対象2024Q1–2026Q4の実返却は2026Q3まで700点。同じGDPとは別原本・受領 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、原表のA/P状態・受領版を明記 |
+| OECD QNA G20 / OECD additional | SDMX 1.1、実質連鎖・季調済（米GDPの年率とは別）、G1 / GY。G20取得開始2017Q1（先行の2024Q1原本も読取り可）、additionalは従来の2024Q1。検証実返却2026Q3まで。EA統計版は原表の21圏集計 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html) と原表のconfidentiality=F。OECD出典・版を明記 |
+| OECD STES industrial production | SDMX 4.3、PRVM/IX、2015=100の生産量、BTE/C、M/Y、EA20。直近完了72か月（従来の24か月原本も読取り可）の原表水準から同版のt/t−12、原表A/Pの状態を定義に保持 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html) と原表の提供範囲、OECD出典・版を明記 |
+| OECD STES retail volume | 同じSDMX4.3の別取得座標TOVM/IX/G47、M/Y、2015=100、EA20。72か月（従来の24か月原本も読取り可）の同版水準t/t−12、A/PとEの違いを保持 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、原表の提供範囲とOECD出典・版を明記 |
+| OECD QNA real export/import growth | G20 1.1、P6/P7、Q/Y、S1、PC/L、G1/GY、T0102。取得開始2017Q1（旧2024Q1原本も読取可）、検証実返却2026Q3まで2,492点、IN推計42点は非観測。同じGDPとは別原本・受領 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、原表のA/P状態・受領版を明記 |
 | Malaysia DOSM | [季調済実質GDP](https://open.dosm.gov.my/data-catalogue/gdp_qtr_real_sa) 2015年価格。原報告q/q、同版の実質水準からt/t−4 | DOSMデータ開放条件、CC BY 4.0、出典を明記 |
 | Taiwan DGBAS / Hong Kong C&SD | DGBAS採録の連鎖実質2021年、saqr原報告と同表y/y。C&SD [310-31007](https://www.censtatd.gov.hk/api/get.php?id=310-31007&lang=en&full_series=1) 実質2024年連鎖・季調済水準とq/q、同版t/t−4 | [Taiwan Open Government Data License](https://data.gov.tw/license) / [Hong Kong DATA.GOV.HK conditions](https://data.gov.hk/en/terms-and-conditions)。出典を明記 |
 | Singapore SingStat | [M015662](https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662) 実質2015年連鎖・季調済水準から同版q/qとy/yを算出。別の非季調前年比を混ぜない | [Singapore Open Data Licence](https://data.gov.sg/open-data-licence)、Department of Statistics出典 |
@@ -42,9 +58,9 @@
 | ECB euro foreign exchange reference rates | 既存 `ecb-fx` 受領行。新規取得・DB・原本複写なし、同日JPYと通貨の実参照値 | [ECB公式参照レート](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)。ECB出典、取引利用を前提にしない |
 | US Treasury TIC monthly | [公式月次公表一覧](https://home.treasury.gov/data/treasury-international-capital-tic-system/tic-press-releases-by-topic/) のcross-border financial flows表、月次4か月の純額行・原表符号・公開時計、直接投資を含まない | [Treasury利用条件](https://home.treasury.gov/subfooter/site-policies-and-notices)、公式出典を明記、元資料の第三者著作物は収集しない |
 | Japan Customs | [月次貿易概況・主要品目](https://www.customs.go.jp/toukei/shinbun/happyou_e.htm) の全文月次XML、対象月末と公表日の別管理、名目百万円・原報告数量/単位と前年比 | [税関利用条件](https://www.customs.go.jp/copyright_e.htm)、[統計利用上の注意](https://www.customs.go.jp/toukei/sankou/howto/riyou.htm)。公式出典を明記、集計区分を企業やHS別実需に置き換えない |
-| OECD BOP | BPM6 1.1、対世界Q・USDの直接/証券/その他投資(A/L/N)。Nは原表A−Lで保存し、純流入だけ反転 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、公表dataflowと定義。dataflow annotationのNonProductionDataflow=trueは意味未確定で、初回はJP MOF/ID BI原表とも照合、取引値の裏付けと版限界を区別 |
+| OECD BOP | BPM6 1.1、対世界Q・USDの直接/証券/その他投資(A/L/N)。Nは原表A−Lで保存、純流入だけ反転。検証2022Q1–2026Q3・10圏、原表精度を超えるA/L/N不整合27組はraw保持・純流入欠測 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、公表dataflowと定義。dataflow annotationのNonProductionDataflow=trueは意味未確定で、初回はJP MOF/ID BI原表とも照合、取引値の裏付けと版限界を区別 |
 
-初回の比較ではGDPの2026Q3とBOPの2026Q2は異なる。同一版のGDP加速度は隣接四半期のq/q差のみ、前年比は原表又は同じ実質季調水準のt/t−4で算出する。日次政策金利の差は前回実報告日を付記した変化で、発表日ではない。明示NaNを跨いだ変化や空日を生成しない。最新月の最終実報告が欠測なら最新の欠測をそのまま表示し、同じ原本の最後の実測があれば日付付きで別表示する。BOPは2026Q2に優先6圏が3取引区分で比較可能、2026Q3はJP/IDのみの観測であり同じ母集団と比較しない。
+初回の比較ではGDPの2026Q3とBOPの2026Q2は異なる。同一版のGDP加速度は隣接四半期のq/q差のみ、前年比は原表又は同じ実質季調水準のt/t−4で算出する。日次政策金利の差は前回実報告日を付記した変化で、発表日ではない。明示NaNを跨いだ変化や空日を生成しない。最新月の最終実報告が欠測なら最新の欠測をそのまま表示し、同じ原本の最後の実測があれば日付付きで別表示する。BOP初回は2026Q2に優先6圏が3取引区分で比較可能、2026Q3はJP/IDのみ。10圏の長期検証原本でもQ3は5圏（優先圏JP/IDのみ）、Q2の豪州証券投資は原表不整合で純流入を比較しない。異なる母集団・未観測を同一比較として扱わない。
 
 ### 国策・産業（限定採録）
 

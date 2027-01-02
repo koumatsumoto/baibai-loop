@@ -14,13 +14,16 @@ from baibai_engine.data_collection.receipts.native_sources.documents import Sour
 
 SOURCE_ID = "world_oecd_bop"
 FLOW_ID = "OECD.SDD.TPS:DSD_BOP@DF_BOP(1.1)"
-SOURCE_URL = (
-    "https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_BOP@DF_BOP,1.1/"
-    "JPN+USA+CHN+IND+IDN+EA.WXD.FA_D_F+FA_P_F+FA_O_F.A+L+N.T.Q.USD_EXC.N"
-)
+_DATAFLOW_URL = "https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_BOP@DF_BOP,1.1/"
+_PRIOR_AREA_KEY = "JPN+USA+CHN+IND+IDN+EA"
+_AREA_KEY = _PRIOR_AREA_KEY + "+GBR+KOR+AUS+CAN"
+_TRANSACTION_KEY = ".WXD.FA_D_F+FA_P_F+FA_O_F.A+L+N.T.Q.USD_EXC.N"
+PRIOR_SOURCE_URL = _DATAFLOW_URL + _PRIOR_AREA_KEY + _TRANSACTION_KEY
+SOURCE_URL = _DATAFLOW_URL + _AREA_KEY + _TRANSACTION_KEY
 REQUEST_KEY = "current"
 CONTENT_TYPE = "application/vnd.sdmx.data+csv"
-AREAS = frozenset({"JPN", "USA", "CHN", "IND", "IDN", "EA"})
+_PRIOR_AREAS = frozenset(_PRIOR_AREA_KEY.split("+"))
+AREAS = frozenset(_AREA_KEY.split("+"))
 MEASURES = frozenset({"FA_D_F", "FA_P_F", "FA_O_F"})
 ENTRIES = frozenset({"A", "L", "N"})
 ACTUAL_STATUS = frozenset({"A", "P", "E"})
@@ -60,15 +63,15 @@ def _period(index: int) -> str:
 
 
 def query_periods(end: date) -> tuple[str, str]:
-    # Four completed calendar quarters, not a request for historical vintages.
+    # Five years of completed quarters, not a request for historical vintages.
     last = end.year * 4 + (end.month - 1) // 3 - 1
-    return _period(last - 3), _period(last)
+    return _period(last - 19), _period(last)
 
 
 def query_params(first: str, last: str) -> dict[str, str]:
     span = quarter_index(last) - quarter_index(first)
-    if not 0 <= span <= 3:
-        raise ValueError("OECD BOP request must cover at most four quarters")
+    if not 0 <= span <= 19:
+        raise ValueError("OECD BOP request must cover at most twenty quarters")
     return {
         "startPeriod": first,
         "endPeriod": last,
@@ -105,7 +108,9 @@ def _number(raw: str) -> Decimal | None:
     return value
 
 
-def read_reported_bop_rows(payload: bytes, *, first: str, last: str) -> tuple[ReportedBopRow, ...]:
+def read_reported_bop_rows(
+    payload: bytes, *, first: str, last: str, areas: frozenset[str] = AREAS
+) -> tuple[ReportedBopRow, ...]:
     """Do not fill absent rows or confuse financial stocks with transactions."""
     query_params(first, last)
     reader = csv.DictReader(StringIO(payload.decode("utf-8-sig"), newline=""), strict=True)
@@ -129,7 +134,7 @@ def read_reported_bop_rows(payload: bytes, *, first: str, last: str) -> tuple[Re
                 row["STRUCTURE"] != "DATAFLOW"
                 or row["STRUCTURE_ID"] != FLOW_ID
                 or row["ACTION"] != "I"
-                or area not in AREAS
+                or area not in areas
                 or row["COUNTERPART_AREA"] != "WXD"
                 or measure not in MEASURES
                 or entry not in ENTRIES
@@ -168,10 +173,20 @@ def read_bop_document(document: SourceDocument) -> tuple[ReportedBopRow, ...]:
         or not isinstance(first, str)
         or not isinstance(last, str)
         or document.fetched_at.utcoffset() is None
-        or document.source_url != document_url(first, last)
     ):
+        raise ValueError("retained OECD BOP document identity differs")
+    query = "?" + urlencode(query_params(first, last))
+    if document.source_url == SOURCE_URL + query:
+        areas = AREAS
+    elif quarter_index(last) - quarter_index(first) <= 3 and (
+        document.source_url == PRIOR_SOURCE_URL + query
+    ):
+        # The earlier six-area original remains evidence under its own exact URL
+        # and original four-quarter bound; it is not an acquisition fallback.
+        areas = _PRIOR_AREAS
+    else:
         raise ValueError("retained OECD BOP document identity differs")
     received = document.fetched_at.date()
     if quarter_index(last) >= received.year * 4 + (received.month - 1) // 3:
         raise ValueError("retained OECD BOP request extends beyond completed quarters")
-    return read_reported_bop_rows(document.payload, first=first, last=last)
+    return read_reported_bop_rows(document.payload, first=first, last=last, areas=areas)

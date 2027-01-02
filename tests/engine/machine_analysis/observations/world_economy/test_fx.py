@@ -25,6 +25,10 @@ def _native(connection, day, values, *, received=KNOWN - timedelta(hours=1)):
 
 def test_reference_frames_keep_one_native_date_and_missing_crosses(tmp_path):
     with closing(initialize_database(tmp_path / "economic.sqlite")) as db:
+        _native(db, date(2021, 11, 30), {"JPY": "100", "INR": "100"})
+        _native(db, date(2021, 12, 30), {"JPY": "110", "INR": "100"})
+        _native(db, date(2021, 12, 31), {"JPY": "120", "INR": "100"})
+        _native(db, date(2023, 12, 29), {"JPY": "130", "INR": "100"})
         _native(db, date(2025, 12, 31), {"JPY": "150", "INR": "100", "IDR": "20000"})
         _native(db, date(2026, 9, 30), {"JPY": "160", "INR": "125", "IDR": "16000"})
         _native(db, date(2026, 12, 29), {"JPY": "190", "INR": "100", "IDR": "25000"})
@@ -38,10 +42,18 @@ def test_reference_frames_keep_one_native_date_and_missing_crosses(tmp_path):
         )
         frames = read_fx_frames(db, as_of=AS_OF, known_at=KNOWN)
         assert [row.observed_at for row in frames] == [
+            date(2021, 12, 31),
+            date(2023, 12, 29),
             date(2025, 12, 31),
             date(2026, 9, 30),
             date(2026, 12, 31),
         ]
+        assert (
+            next(row for row in frames[0].quotes if row.currency == "INR").jpy_per_currency == 1.2
+        )
+        assert (
+            next(row for row in frames[1].quotes if row.currency == "INR").jpy_per_currency == 1.3
+        )
         latest = frames[-1]
         by_currency = {row.currency: row for row in latest.quotes}
         assert latest.jpy_per_eur == 180

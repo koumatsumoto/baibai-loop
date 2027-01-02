@@ -745,7 +745,12 @@ def test_fx_native_reference_keeps_optional_current_view_and_exact_research_key(
     path.write_bytes(original)
     # Synthetic native rows only; no external rate or broker quote.
     with closing(sqlite3.connect(path)) as connection, connection:
-        for day, idr in ((date(2026, 12, 30), "20000"), (AS_OF, "N/A")):
+        for day, idr in (
+            (date(2021, 12, 30), "21000"),
+            (date(2023, 12, 29), "22000"),
+            (date(2026, 12, 30), "20000"),
+            (AS_OF, "N/A"),
+        ):
             confirm_snapshot(
                 connection,
                 source_id="ecb-fx",
@@ -763,7 +768,9 @@ def test_fx_native_reference_keeps_optional_current_view_and_exact_research_key(
 
     expanded = publish(stores, tmp_path, with_fx)
     view = expanded.receipt.bind(expanded.serving.payload)
-    [frame] = view.fx
+    five_year, three_year, frame = view.fx
+    assert five_year.observed_at == date(2021, 12, 30)
+    assert three_year.observed_at == date(2023, 12, 29)
     assert frame.observed_at == AS_OF
     assert view.generation != before.receipt.generation
     assert view.macro == before.receipt.bind(before.serving.payload).macro
@@ -774,10 +781,17 @@ def test_fx_native_reference_keeps_optional_current_view_and_exact_research_key(
         expanded.receipt,
         as_of=AS_OF,
         known_at=KNOWN,
-        fx=(("INR", AS_OF.isoformat()),),
+        fx=(("INR", AS_OF.isoformat()), ("INR", "2021-12-30"), ("INR", "2023-12-29")),
     )
     assert selected["input"]["series_ids"] == ["ecb-fx"]
-    [selection] = selected["selections"]
+    selection, five_selection, three_selection = selected["selections"]
+    assert (
+        five_selection["observation"]["adopted_payload_sha256"] == five_year.adopted_payload_sha256
+    )
+    assert (
+        three_selection["observation"]["adopted_payload_sha256"]
+        == three_year.adopted_payload_sha256
+    )
     assert selection["kind"] == "fx"
     assert selection["observation"]["adopted_payload_sha256"] == frame.adopted_payload_sha256
     assert selection["observation"]["quote"]["jpy_per_currency"] == 1.8
@@ -788,4 +802,12 @@ def test_fx_native_reference_keeps_optional_current_view_and_exact_research_key(
             as_of=AS_OF,
             known_at=KNOWN,
             fx=(("IDR", AS_OF.isoformat()),),
+        )
+    with pytest.raises(ValueError, match="unavailable"):
+        world_research_input(
+            expanded.serving.payload,
+            expanded.receipt,
+            as_of=AS_OF,
+            known_at=KNOWN,
+            fx=(("INR", "2021-12-31"),),
         )

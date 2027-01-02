@@ -23,7 +23,10 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     previous_quarter,
     quarter_start,
 )
-from baibai_engine.machine_analysis.observations.world_economy.fx import WorldFxFrame
+from baibai_engine.machine_analysis.observations.world_economy.fx import (
+    FX_HISTORY_MONTHS,
+    WorldFxFrame,
+)
 from baibai_engine.machine_analysis.observations.world_economy.profile import (
     PILOT_AREAS,
     WORLD_AREAS,
@@ -144,9 +147,9 @@ class WorldContent(BaseModel):
             raise ValueError("world TIC scope contains duplicate coordinates")
         fx_months = tuple(frame.observed_at.replace(day=1) for frame in self.fx)
         if fx_months != tuple(sorted(set(fx_months))) or (
-            fx_months and fx_months[0] < add_months_clamped(fx_months[-1], -12)
+            fx_months and fx_months[0] < add_months_clamped(fx_months[-1], -FX_HISTORY_MONTHS)
         ):
-            raise ValueError("world ECB references require at most thirteen distinct months")
+            raise ValueError("world ECB references require at most sixty-one distinct months")
         return self
 
 

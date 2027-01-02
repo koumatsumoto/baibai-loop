@@ -13,7 +13,7 @@ from baibai_engine.data_collection.providers.world_macro_document import (
     REQUEST_KEY,
     SOURCES,
     read_macro_rows,
-    request_url,
+    request_history_start,
 )
 from baibai_engine.data_collection.providers.world_national_gdp_document import SG_GDP
 from baibai_engine.data_collection.providers.world_retail_volume_document import (
@@ -55,18 +55,26 @@ def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ..
     if source is None or document.request_key != REQUEST_KEY or not isinstance(cutoff, str):
         raise ValueError("world macro receipt is not an accepted source edition")
     completed = date.fromisoformat(cutoff)
-    if (
-        document.source_url
-        != request_url(
+    try:
+        history_start = request_history_start(
             document.source_id,
             completed + timedelta(days=1) if document.source_id in OECD_GROWTH_IDS else completed,
+            document.source_url,
         )
-        or document.content_type != source.content_type
+    except ValueError as exc:
+        raise ValueError("world macro receipt identity differs from its source") from exc
+    if (
+        document.content_type != source.content_type
         or document.metadata.get("edition") != source.edition
     ):
         raise ValueError("world macro receipt identity differs from its source")
     receipt = WorldReceipt.from_document(document, edition=source.edition)
-    native_rows = read_macro_rows(document.source_id, document.payload, completed_through=completed)
+    native_rows = read_macro_rows(
+        document.source_id,
+        document.payload,
+        completed_through=completed,
+        history_start=history_start,
+    )
     observations = [
         WorldObservation(
             area_id=row.area_id,
@@ -81,7 +89,7 @@ def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ..
             receipt=receipt,
         )
         for row in native_rows
-        if row.measure != "level" and row.period_start >= FIRST_DAY
+        if row.measure != "level" and row.period_start >= history_start
     ]
     # Where the official SA level is published but its yearly growth is not,
     # use the exact same retained edition at t and t-4, never rounded QoQ rates.

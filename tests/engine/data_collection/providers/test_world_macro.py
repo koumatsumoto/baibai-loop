@@ -17,7 +17,10 @@ from baibai_engine.data_collection.providers import world_macro
 from baibai_engine.data_collection.providers.world_macro_document import (
     BIS_CPI,
     BIS_RATE,
+    FIRST_DAY,
     GDP_EXTRA,
+    GDP_G20,
+    OECD_LONG_HISTORY_START,
     SOURCES,
     read_macro_rows,
     request_url,
@@ -70,18 +73,27 @@ _GDP_FIXED = {
 _GDP_FIELDS = [*_GDP_FIXED, "REF_AREA", "TRANSFORMATION", "TIME_PERIOD", "OBS_VALUE", "OBS_STATUS"]
 
 
-def _gdp(*, change=None, remove=None, duplicate=False):
+def _gdp(
+    *,
+    change=None,
+    remove=None,
+    duplicate=False,
+    source_id=GDP_EXTRA,
+    periods=("2024-Q1", "2024-Q2"),
+    areas=("CHE", "IRL", "NLD"),
+):
     rows = [
         {
             **_GDP_FIXED,
+            "STRUCTURE_ID": SOURCES[source_id].edition,
             "REF_AREA": area,
             "TRANSFORMATION": metric,
             "TIME_PERIOD": period,
             "OBS_VALUE": value,
             "OBS_STATUS": "P" if metric == "GY" else "A",
         }
-        for period in ("2024-Q1", "2024-Q2")
-        for area in ("CHE", "IRL", "NLD")
+        for period in periods
+        for area in areas
         for metric, value in (("G1", "-0.4"), ("GY", "1.7"))
     ]
     if change:
@@ -93,14 +105,63 @@ def _gdp(*, change=None, remove=None, duplicate=False):
     return _csv(_GDP_FIELDS, [[row[field] for field in _GDP_FIELDS] for row in rows])
 
 
-def _accept(source_id, body, end):
+def _accept(source_id, body, end, *, history_start=None):
     return world_macro.accepted_document(
         source_id,
         body,
-        url=request_url(source_id, end),
+        url=request_url(source_id, end, history_start=history_start),
         received_at=_RECEIVED,
         completed_through=end,
     )
+
+
+def test_g20_long_history_receipt_and_prior_range_are_both_native():
+    areas = (
+        "AUS",
+        "BRA",
+        "CAN",
+        "CHN",
+        "DEU",
+        "FRA",
+        "GBR",
+        "IDN",
+        "IND",
+        "ITA",
+        "JPN",
+        "KOR",
+        "MEX",
+        "SAU",
+        "USA",
+        "ZAF",
+        "EA",
+    )
+    end = date(2024, 7, 1)
+    prior_body = _gdp(source_id=GDP_G20, areas=areas)
+    long_periods = (
+        *(f"{year}-Q{quarter}" for year in range(2017, 2024) for quarter in range(1, 5)),
+        "2024-Q1",
+        "2024-Q2",
+    )
+    long_body = _gdp(source_id=GDP_G20, areas=areas, periods=long_periods)
+    prior = _accept(GDP_G20, prior_body, end, history_start=FIRST_DAY)
+    latest = _accept(GDP_G20, long_body, end)
+    assert "startPeriod=2024-Q1" in prior.source_url
+    assert "startPeriod=2017-Q1" in latest.source_url
+    assert latest.metadata["first_period"] == OECD_LONG_HISTORY_START.isoformat()
+    old_rows = parse_macro_document(prior)
+    long_rows = parse_macro_document(latest)
+    assert len(old_rows) == 17 * 5
+    assert len(long_rows) == 17 * (30 * 3 - 1)
+    assert min(row.period_start for row in long_rows) == OECD_LONG_HISTORY_START
+    assert all(row.receipt.source_url == latest.source_url for row in long_rows)
+    with pytest.raises(ValueError, match="incomplete earlier quarterly history"):
+        _accept(GDP_G20, prior_body, end)
+    with pytest.raises(ValueError, match="outside the requested history"):
+        _accept(GDP_G20, long_body, end, history_start=FIRST_DAY)
+    with pytest.raises(ValueError, match="receipt identity"):
+        parse_macro_document(
+            replace(latest, source_url=latest.source_url.replace("2017-Q1", "2018-Q1"))
+        )
 
 
 def test_gdp_one_document_and_exact_receipt_dedup(tmp_path, monkeypatch):
