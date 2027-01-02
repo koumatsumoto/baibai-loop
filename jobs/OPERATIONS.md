@@ -440,6 +440,22 @@ uv run --offline --no-sync baibai-jobs publish-opportunities --record-verificati
 
 **失敗時**：正本のSHAが返らないだけでは、未保存とはみなさない。私有コピーへの出力に失敗した場合も保存済みの可能性があるため、正本を保存し直さず、確認済みの正本を使って続ける。事前に控えたETagがあればR2のHEADで版の変化だけを確かめ、正本の版と配信対象が確認できるまで配信しない。正本の保存後に配信だけが失敗したら、保存し直さず、上の配信コマンドで現行の `main` から対象市場だけを同じ `SOURCE_SHA` で新規起動する（元のActions実行は再実行しない）。別の評価で正本が進んでいれば、対象の評価と他銘柄が残ることを確かめ、上の「配信は市場単位」に従い、未配信分も含め全件を配信してよいと確認した版だけを使う。APIの本文が正しく画面だけに問題があれば、現行の入口を直して[Webを配備](#web-serving)する。評価の再公開や台帳の変更は不要。
 
+### ETFの査読済み評価を独立配信する
+
+インド・インドネシアへのETF投資は個社株の評価とは別に、取引所・上場通貨・対象指数・構造・費用・正規価格と楽天証券での取扱確認を根拠にする。GDP成長をETF収益率に置き換えず、基準価額と市場価格、指数と分配、通貨換算と費用を分ける。取扱・価格が未確認でも調査結果は残せるが、購入を支持する根拠にはしない。
+
+[ETF評価の形式](../engine/src/baibai_engine/opportunities/funds.py)に従い、対象全件を固定した査読済み `FundArtifact` JSONをGit外の私有ファイルに用意する。独立査読が一致した全件だけを運用担当が現行 `main` で配信する。
+
+```bash
+set +x; umask 077
+FUND_ARTIFACT_SHA=$(sha256sum < "$PRIVATE_FUND_ARTIFACT" | cut -d ' ' -f 1)
+uv run --offline --no-sync baibai-jobs publish-funds \
+  --artifact "$PRIVATE_FUND_ARTIFACT" --artifact-sha256 "$FUND_ARTIFACT_SHA" \
+  --expected-current-wire-sha256 "$EXPECTED_FUND_WIRE_SHA" --receipt-dir "$PRIVATE_FUND_RECEIPT"
+```
+
+初回は配信物が未作成と確認して `EXPECTED_FUND_WIRE_SHA=absent` とし、次回は認証済み直前の本文全体のSHAを指定する。固定した正本を `baibai-stores/funds/artifacts/<artifact_generation>.json` に一度だけ保存し、ETagを条件に `baibai-serving/opportunities/etf.json` を置き換える。同じ正本・配信内容では書込みや公開時刻更新をしない。私有の新規receiptに正本と配信本文のSHAを残し、認証済み `/api/opportunities/etf` の本文と照合して受入する。未配信・失敗を空の表示で置き換えず、日米株、世界、戦略、App、日次の再公開を起動しない。実行不明なら読戻しを照合し、同じPUTを繰り返さない。
+
 <a id="machine-publication"></a>
 ## 共通公開とmachineの復旧
 
@@ -450,7 +466,7 @@ Machineの正本は `lake/pointers/market/current.json` が指す一件のLake r
 
 [運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。
 
-遅れて起動した共通統合は、元のrun対象日と原本の取得日時・対象日を保ったまま、照合済みRunsの日本株Generation基準日より統合・公開を逆戻りさせない。明示EDINET受入条件が現行より古ければ比較条件を変えず停止する。通常・手動の日次も、現行と同じ基準日の再実行（遅延runを含む）で同じ版の原本・モデル入力・対象期と既存の市場観測を確認でき、未sealの引渡しがないことを統合reportで確認できれば、既存Machineを維持して再生成・再公開を省く（`retained_current=true`）。同日訂正・追加原本・判断に効く時点の変化・未確認入力では通常の生成に進む。既存の公開を新規公開件数として数えず、取得失敗の報告・旧組の後処理・保有表示更新・lease返却は省略しない。生成元の全Git commitはLakeに残し、再利用の判断ではMarket/Runsの生成責務に属するコード・依存関係・実行環境のrecipeを照合する。独立したWeb・文書・試験・銘柄評価公開・World配信専用域だけの変更は再生成の理由にしない。Worldは同じ経済原本を読む別の公開であり、共有の取得元定義・観測・市場環境の計算は引き続きrecipeに含める。recipeを持たないか今回の境界変更前のrecipeを持つ既存世代は一度正規の生成で更新する（原本の再取得は不要）。
+遅れて起動した共通統合は、元のrun対象日と原本の取得日時・対象日を保ったまま、照合済みRunsの日本株Generation基準日より統合・公開を逆戻りさせない。明示EDINET受入条件が現行より古ければ比較条件を変えず停止する。通常・手動の日次も、現行と同じ基準日の再実行（遅延runを含む）で同じ版の原本・モデル入力・対象期と既存の市場観測を確認でき、未sealの引渡しがないことを統合reportで確認できれば、既存Machineを維持して再生成・再公開を省く（`retained_current=true`）。同日訂正・追加原本・判断に効く時点の変化・未確認入力では通常の生成に進む。既存の公開を新規公開件数として数えず、取得失敗の報告・旧組の後処理・保有表示更新・lease返却は省略しない。生成元の全Git commitはLakeに残し、再利用の判断ではMarket/Runsの生成責務に属するコード・依存関係・実行環境のrecipeを照合する。独立したWeb・文書・試験・銘柄・ETFの評価公開専用域・World配信専用域だけの変更は再生成の理由にしない。Worldは同じ経済原本を読む別の公開であり、共有の取得元定義・観測・市場環境の計算は引き続きrecipeに含める。recipeを持たないか今回の境界変更前のrecipeを持つ既存世代は一度正規の生成で更新する（原本の再取得は不要）。
 
 株式サイトの原本は、固定Lakeの原本objectを削除・再圧縮せず、その受領メタデータの全行を固定Marketへ展開して照合する。固定の受領メタデータ全行を照合し、全旧objectの同じ固定descriptorを保ち、同日・過去月も新規受領だけを追記する。新規objectの公開時の必須読戻し、旧objectの公開先の内容識別・容量確認は維持する。source sealでは新しい正規Machineと原本manifest・受領メタデータ全行の内容識別を照合し、採用した受領の実原本を検証する。未選択の旧本文を毎日読み直して検証する契約ではない。処理済み観測の変更月照合、source markerの確定条件、leaseと回復の境界は従来どおり。
 

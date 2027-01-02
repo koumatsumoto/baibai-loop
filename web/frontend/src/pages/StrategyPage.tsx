@@ -20,11 +20,12 @@ import { Button } from '../components/ui/button'
 import { CardDisclosureSummary } from '../components/ui/card'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/ui/table'
 import { formatComparisonFraction, formatEstimatedAmount, formatGroupedDecimal, formatJstDateTime, formatLocalAmount } from '../lib/format'
-import { STRATEGY_PATH, WORLD_PATH } from '../lib/nav'
+import { ETF_COUNTRIES, etfCountry, etfResearchHref, STRATEGY_PATH, strategyAreaHref, type EtfCountry, WORLD_PATH } from '../lib/nav'
 import { STRATEGY_GROUPS, strategyReportHref } from '../lib/strategy-presentation'
 
 const MAP_PATH = STRATEGY_PATH
 const LAB_PATH = `${STRATEGY_PATH}?view=lab`
+const labHref = (country?: EtfCountry) => country ? LAB_PATH + '&area=' + country : LAB_PATH
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
@@ -44,10 +45,10 @@ const DECISIONS = {
   meets: '適合', not_meet: '非適合', unavailable: '不明',
 } as const satisfies Record<StrategyRow['baseline_status'], string>
 
-function StrategyNavigation({ lab }: { lab: boolean }) {
+function StrategyNavigation({ lab, country }: { lab: boolean, country?: EtfCountry }) {
   const links = [
-    { label: '戦略マップ', to: MAP_PATH, active: !lab, Icon: Workflow },
-    { label: '戦略ラボ', to: LAB_PATH, active: lab, Icon: FlaskConical },
+    { label: '戦略マップ', to: country ? strategyAreaHref(country) : MAP_PATH, active: !lab, Icon: Workflow },
+    { label: '戦略ラボ', to: labHref(country), active: lab, Icon: FlaskConical },
   ]
   return <nav aria-label="戦略の表示" className="grid w-full max-w-sm grid-cols-2 gap-1">
     {links.map(({ label, to, active, Icon }) => (
@@ -59,7 +60,7 @@ function StrategyNavigation({ lab }: { lab: boolean }) {
   </nav>
 }
 
-function StageNode({ item }: { item: StrategyStage }) {
+function StageNode({ item, country }: { item: StrategyStage, country?: EtfCountry }) {
   const Icon = STAGE_ICONS[item.id]
   return <article className="grid min-w-0 content-start gap-2 rounded-lg border p-3 sm:p-4">
     <div className="flex items-center gap-2">
@@ -70,7 +71,7 @@ function StageNode({ item }: { item: StrategyStage }) {
     {item.details.length > 0 && <ul className={item.id === 'discovery' ? 'grid gap-2 sm:grid-cols-2' : 'grid list-disc gap-1.5 pl-4 type-body text-muted-foreground'}>
       {item.details.map((detail, index) => <li key={index} className={item.id === 'discovery' ? 'min-w-0 rounded-lg bg-surface-subtle p-2 type-body text-foreground report-prose' : 'report-prose'}>{detail}</li>)}
     </ul>}
-    {item.id === 'market' && <Link to={WORLD_PATH} className="route-choice flex min-h-11 items-center justify-between gap-2 px-2 type-body font-medium focus-visible:outline-2 focus-visible:outline-ring">
+    {item.id === 'market' && <Link to={country ? WORLD_PATH + '?area=' + country : WORLD_PATH} className="route-choice flex min-h-11 items-center justify-between gap-2 px-2 type-body font-medium focus-visible:outline-2 focus-visible:outline-ring">
       世界経済の観測を見る<ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
     </Link>}
   </article>
@@ -122,7 +123,7 @@ function MarketAssessmentCard({ assessment }: { assessment: NonNullable<Strategy
   </SectionCard>
 }
 
-export function StrategyMap({ view }: { view: StrategyView }) {
+export function StrategyMap({ view, country }: { view: StrategyView, country?: EtfCountry }) {
   const byId = new Map(view.map.map(stage => [stage.id, stage]))
   const reviewedTopics = [
     ...(view.discovery_comparison !== null ? ['発掘方法'] : []),
@@ -143,16 +144,16 @@ export function StrategyMap({ view }: { view: StrategyView }) {
           <div className="grid gap-2">
             <h3 className="type-body font-medium text-muted-foreground">{phase.label}</h3>
             <div className="grid items-stretch gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-              <StageNode item={byId.get(phase.ids[0])!} />
+              <StageNode item={byId.get(phase.ids[0])!} country={country} />
               <div aria-hidden="true" className="grid place-items-center text-primary-ink"><ArrowDown className="size-5 md:hidden" /><ArrowRight className="hidden size-5 md:block" /></div>
-              <StageNode item={byId.get(phase.ids[1])!} />
+              <StageNode item={byId.get(phase.ids[1])!} country={country} />
             </div>
           </div>
           {index < PHASES.length - 1 && <ArrowDown aria-hidden="true" className="mx-auto size-5 text-primary-ink" />}
         </li>)}
       </ol>
       {reviewedTopics.length > 0 && <div className="border-t pt-3">
-        <Link to={LAB_PATH} state={{ pageTop: true }} className="route-choice flex min-h-11 items-center justify-between gap-3 p-2 focus-visible:outline-2 focus-visible:outline-ring">
+        <Link to={labHref(country)} state={{ pageTop: true }} className="route-choice flex min-h-11 items-center justify-between gap-3 p-2 focus-visible:outline-2 focus-visible:outline-ring">
           <span className="min-w-0">
             <span className="block type-heading text-foreground">改善の判断・検証結果を見る</span>
             <span className="mt-0.5 block type-meta text-muted-foreground">{reviewedTopics.join('・')}</span>
@@ -162,10 +163,13 @@ export function StrategyMap({ view }: { view: StrategyView }) {
       </div>}
     </div>
   </SectionCard>
-  <nav aria-label="調査へ進む" className="grid grid-cols-2 gap-2">
+  <nav aria-label="調査へ進む" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
     {Object.entries(OPPORTUNITY_MARKETS).map(([id, market]) => <Link key={id} to={'/opportunities/' + id} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">
       <span className="flex items-center gap-1.5"><Search aria-hidden="true" className="size-4 shrink-0 text-primary-ink" />{market.label}の調査</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" />
     </Link>)}
+    <Link to={etfResearchHref(country)} className="route-choice col-span-2 flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring sm:col-span-1">
+      <span className="flex items-center gap-1.5"><Search aria-hidden="true" className="size-4 shrink-0 text-primary-ink" />{country ? ETF_COUNTRIES[country] + 'のETF調査' : 'ETFの調査'}</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+    </Link>
   </nav>
   </>
 }
@@ -336,7 +340,9 @@ export function StrategyLab({ view }: { view: StrategyView }) {
 export function StrategyPage() {
   const setDisplayed = useOutletContext<SetDisplayedDates>()
   const location = useLocation()
-  const lab = new URLSearchParams(location.search).get('view') === 'lab'
+  const params = new URLSearchParams(location.search)
+  const lab = params.get('view') === 'lab'
+  const country = etfCountry(params.get('area'))
   const [state, setState] = useState<ReadState>({ status: 'loading' })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -354,7 +360,7 @@ export function StrategyPage() {
   }, [retry, setDisplayed])
 
   return <PageShell title="戦略" width="reading">
-    <StrategyNavigation lab={lab} />
+    <StrategyNavigation lab={lab} country={country} />
     {state.status === 'loading' && <LoadingIndicator fromRouteStart={retry === 0} label="戦略を読み込んでいます" />}
     {state.status === 'unpublished' && <p className="type-body" role="status">戦略はまだ公開されていません。</p>}
     {state.status === 'unauthorized' && <p className="type-body" role="alert">認証が必要です。</p>}
@@ -362,6 +368,6 @@ export function StrategyPage() {
       <p className="type-body" role="alert">戦略を読み込めませんでした。</p>
       <Button onClick={() => { setState({ status: 'loading' }); setRetry(value => value + 1) }} type="button" variant="outline">再読み込み</Button>
     </div>}
-    {state.status === 'loaded' && (lab ? <StrategyLab view={state.view} /> : <StrategyMap view={state.view} />)}
+    {state.status === 'loaded' && (lab ? <StrategyLab view={state.view} /> : <StrategyMap view={state.view} country={country} />)}
   </PageShell>
 }

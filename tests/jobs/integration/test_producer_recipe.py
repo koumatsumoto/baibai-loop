@@ -45,6 +45,8 @@ def test_independent_publication_web_and_documents_can_change_git_without_recipe
         "docs/reference/stock-assessment.md",
         "jobs/OPERATIONS.md",
         "jobs/src/baibai_jobs/publication/opportunities.py",
+        "jobs/src/baibai_jobs/publication/funds.py",
+        "engine/src/baibai_engine/opportunities/funds.py",
         "jobs/src/baibai_jobs/publication/strategy.py",
         "jobs/src/baibai_jobs/publication/world.py",
         "engine/src/baibai_engine/strategy_lab/definition.py",

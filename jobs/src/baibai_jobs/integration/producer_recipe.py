@@ -18,6 +18,8 @@ from baibai_engine.storage.snapshots.identity import source_repo_root
 # CI forbids generation imports of the excluded independent publishers.
 _INDEPENDENT = {
     "jobs/src/baibai_jobs/publication/opportunities.py",
+    "jobs/src/baibai_jobs/publication/funds.py",
+    "engine/src/baibai_engine/opportunities/funds.py",
     "jobs/scripts/verify-opportunity-release.mjs",
     ".github/workflows/cloud-opportunities.yml",
     "engine/src/baibai_engine/cli/strategy.py",

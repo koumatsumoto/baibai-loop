@@ -3,10 +3,11 @@
     "/api/dashboard": "views/portfolio-dashboard.json",
     "/api/opportunities/jp": "opportunities/jp.json",
     "/api/opportunities/us": "opportunities/us.json",
+    "/api/opportunities/etf": "opportunities/etf.json",
     "/api/strategy": "views/strategy.json",
     "/api/world": "views/world.json"
   },
-  "independent": ["/api/opportunities/jp", "/api/opportunities/us", "/api/strategy", "/api/world"],
+  "independent": ["/api/opportunities/jp", "/api/opportunities/us", "/api/opportunities/etf", "/api/strategy", "/api/world"],
   "computed": [
     "/api/health"
   ]

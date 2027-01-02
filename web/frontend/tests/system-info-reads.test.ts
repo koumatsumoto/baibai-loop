@@ -9,6 +9,7 @@ import type { DisplayedDates } from '../src/api/system-dates'
 import { AppShell } from '../src/components/AppShell'
 import { StrategyPage } from '../src/pages/StrategyPage'
 import { WorldPage } from '../src/pages/WorldPage'
+import { FundPage } from '../src/pages/FundPage'
 
 type Effect = { onMount: () => void | (() => void); inputs: readonly unknown[] }
 const hooks = vi.hoisted(() => ({ effects: [] as Effect[], contentKey: '' }))
@@ -171,10 +172,10 @@ function startReadPage(update: (value?: DisplayedDates) => void, path: string, P
   const router = createMemoryRouter([{ path, element: createElement(Outlet, { context: update }),
     children: [{ index: true, element: createElement(Page) }] }], { initialEntries: [entry] })
   renderToStaticMarkup(createElement(RouterProvider, { router }))
-  const effect = hooks.effects.find(item => item.inputs?.includes(update))
-  expect(effect).toBeDefined()
-  const stop = effect?.onMount()
-  return () => { stop?.(); router.dispose() }
+  const effects = hooks.effects.filter(item => item.inputs?.includes(update))
+  expect(effects.length).toBeGreaterThan(0)
+  const stops = effects.map(effect => effect.onMount())
+  return () => { stops.forEach(stop => stop?.()); router.dispose() }
 }
 
 it.each([
@@ -242,6 +243,41 @@ it.each([
     expect(fetch.mock.calls.map(([path]) => path)).toEqual([WORLD, ...feeds])
     expect(panel.render('/strategy', loaded)).not.toContain('世界公開')
     expect(fetch.mock.calls.filter(([path]) => path === WORLD)).toHaveLength(1)
+  } finally {
+    panel.close()
+    stop()
+  }
+  expect(update).toHaveBeenLastCalledWith()
+})
+
+const ETF = '/api/opportunities/etf'
+const fundView = {
+  schema_version: 1, generation: 'a'.repeat(64), artifact_generation: 'b'.repeat(64),
+  published_at: '2030-01-04T10:25:00Z', status: 'empty', items: [],
+}
+it.each([
+  [() => Response.json(fundView), { dateTime: fundView.published_at }, '2030-01-04 19:25 JST'],
+  [() => Response.json({ ...fundView, published_at: 'invalid' }), 'error', '取得できません'],
+  [() => Response.json({ detail: 'view not found' }, { status: 404 }), 'unpublished', '未公開'],
+] as const)('uses exactly one ETF page response for its publication clock (%s)', async (response, expected, text) => {
+  const fetch = vi.fn((path: string, _init: RequestInit) => path === ETF
+    ? Promise.resolve(response()) : new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('localStorage', { getItem: () => 'synthetic' })
+  const update = vi.fn<(value?: DisplayedDates) => void>()
+  const stop = startReadPage(update, '/opportunities/etf', FundPage, '/opportunities/etf?country=IN')
+  const panel = settings()
+  try {
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([ETF])
+    const loading = update.mock.calls[0]?.[0]
+    expect(loading).toEqual({ source: 'etf', dates: { etf: undefined } })
+    expect(panel.render('/opportunities/etf', loading)).toContain('ETF調査公開')
+    await vi.waitFor(() => expect(update).toHaveBeenLastCalledWith({ source: 'etf', dates: { etf: expected } }))
+    const loaded = update.mock.calls.at(-1)?.[0]
+    expect(panel.render('/opportunities/etf?country=ID', loaded).replace(/<[^>]*>/g, '')).toContain('ETF調査公開' + text)
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([ETF, ...feeds])
+    expect(panel.render('/opportunities/jp', loaded)).not.toContain('ETF調査公開')
+    expect(fetch.mock.calls.filter(([path]) => path === ETF)).toHaveLength(1)
   } finally {
     panel.close()
     stop()

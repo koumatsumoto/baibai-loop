@@ -109,6 +109,52 @@
     ],
     "canonical": true
   },
+  "www.blackrock.com": {
+    "patterns": [
+      "/jp/individual/ja/products/337792/ishares-nifty-50-etf"
+    ],
+    "canonical": true
+  },
+  "www.daiwa-am.co.jp": {
+    "patterns": [
+      "/etf/funds/3536/",
+      "/etf/fund_details/233a/",
+      "/etf/faq/buying-and-selling/"
+    ],
+    "canonical": true
+  },
+  "www.nomura-am.co.jp": {
+    "patterns": [
+      "/fund/pros_gen/Y2141678\\.pdf",
+      "/fund/monthly2/141678/M1141678_202609\\.pdf"
+    ],
+    "canonical": true
+  },
+  "www.ishares.com": {
+    "patterns": [
+      "/us/products/239661/ishares-msci-indonesia-etf"
+    ],
+    "canonical": true
+  },
+  "www.rakuten-sec.co.jp": {
+    "patterns": [
+      "/smartphone/us/special/india_stocks/",
+      "/web/special/blackrock_etf/"
+    ],
+    "canonical": true
+  },
+  "niftyindices.com": {
+    "patterns": [
+      "/Index_Dashboard/Index_Dashboard_DEC2026\\.pdf"
+    ],
+    "canonical": true
+  },
+  "ojk.go.id": {
+    "patterns": [
+      "/en/berita-dan-kegiatan/siaran-pers/Pages/OJK-Reaffirms-Commitment-to-Capital-Market-Reform-and-Strengthening-Global-Investor-Confidence\\.aspx"
+    ],
+    "canonical": true
+  },
   "www.federalregister.gov": {
     "patterns": [
       "/documents/[0-9]{4}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12][0-9]|3[01])/[0-9]{4}-[0-9]{5}/[a-z0-9]+(?:-[a-z0-9]+)*"

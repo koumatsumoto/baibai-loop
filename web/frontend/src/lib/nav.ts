@@ -7,6 +7,22 @@ export const ACTIONS_URL =
 const PORTFOLIO_PATH = '/portfolio'
 export const WORLD_PATH = '/world'
 export const STRATEGY_PATH = '/strategy'
+export const ETF_PATH = '/opportunities/etf'
+export const ETF_COUNTRIES = { IN: 'インド', ID: 'インドネシア' } as const
+export type EtfCountry = keyof typeof ETF_COUNTRIES
+
+export function etfCountry(value: string | null | undefined): EtfCountry | undefined {
+  return value === 'IN' || value === 'ID' ? value : undefined
+}
+
+export function etfResearchHref(country?: EtfCountry) {
+  return country ? ETF_PATH + '?country=' + country : ETF_PATH
+}
+
+export function strategyAreaHref(area: string) {
+  const country = etfCountry(area)
+  return country ? STRATEGY_PATH + '?area=' + country : STRATEGY_PATH
+}
 export const EXECUTION_HISTORY_PATH = `${PORTFOLIO_PATH}/executions`
 export const REPORT_WIDE_VIEW = '(min-width: 48rem)'
 
@@ -54,6 +70,7 @@ export const NAV_TABS = {
   opportunities: {
     to: '/opportunities/jp', label: '調査', activeHref: (pathname) =>
       matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
-        : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
+        : matchPath('/opportunities/us', pathname) ? '/opportunities/us'
+          : matchPath(ETF_PATH, pathname) ? ETF_PATH : undefined,
   },
 } as const satisfies Record<'portfolio' | 'world' | 'opportunities' | 'strategy', NavTab>
