@@ -9,6 +9,7 @@ import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
 from tests.helpers.edinet_metrics import _edinet_document
 from tests.helpers.edinet_native import native_edinet_store
+from tests.helpers.edinet_research_sources import source_zip
 from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 
 from baibai_engine.cli.app import main
@@ -7441,3 +7442,107 @@ def test_cash_source_receipt_cannot_precede_known_submission(
     valid_annual = accepted or which == "interim"
     assert (annual is not None) == valid_annual
     assert len(reads) == int(valid_annual)
+
+
+@pytest.mark.parametrize("case", ["matched", "after_cutoff", "wrong_type1_issuer"])
+def test_selected_annual_borrowing_text_block_keeps_table_cells(tmp_path, monkeypatch, case):
+    # The existing 1873 source excerpt retains the actual tables; the DEI
+    # and receipt/selection envelope below are synthetic, not new facts.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    ticker, issuer = "1873", "E00197"
+    concept = "jpcrp_cor:AnnexedConsolidatedDetailedScheduleOfBorrowingsTextBlock"
+    context = "CurrentYearDuration"
+    dei = {
+        "SecurityCode": ticker + "0",
+        "EDINETCode": issuer,
+        "AccountingStandards": "Japan GAAP",
+        "WhetherConsolidatedFinancialStatementsArePrepared": "true",
+        "CurrentFiscalYearStartDate": "2025-05-01",
+        "CurrentFiscalYearEndDate": "2026-04-30",
+        "CurrentPeriodEndDate": "2026-04-30",
+        "TypeOfCurrentPeriod": "FY",
+        "AmendmentFlag": "false",
+    }
+    raw = body(
+        True,
+        standard="Japan GAAP",
+        basis="consolidated",
+        deis=dei,
+        extra_rows=[(concept, context, "－", "flattened table text")],
+    )
+    xbrl_dei = {**dei, **({"EDINETCode": "E00000"} if case == "wrong_type1_issuer" else {})}
+    excerpt = source_zip(
+        "S100YR5P",
+        replace={
+            "</xbrli:xbrl>": (
+                '<xbrli:context id="FilingDateInstant"><xbrli:entity>'
+                '<xbrli:identifier scheme="http://disclosure.edinet-fsa.go.jp">E00197-000'
+                "</xbrli:identifier></xbrli:entity><xbrli:period>"
+                "<xbrli:instant>2026-07-22</xbrli:instant></xbrli:period></xbrli:context>"
+                + "".join(
+                    f'<jpdei_cor:{name}DEI contextRef="FilingDateInstant">{value}'
+                    f"</jpdei_cor:{name}DEI>"
+                    for name, value in xbrl_dei.items()
+                )
+                + "</xbrli:xbrl>"
+            )
+        },
+    )
+    csv = NativeArchive.from_response("S100YR5P", 5, EdinetResponse(AT, raw))
+    xbrl = NativeArchive.from_response(
+        "S100YR5P",
+        1,
+        EdinetResponse(AT + timedelta(days=1) if case == "after_cutoff" else AT, excerpt),
+    )
+    archives = native.publish((csv, xbrl))
+    result = owner.read_selected_edinet_fields(
+        ticker,
+        owner.SelectedEdinetResearchReader(archives, "S100YR5P"),
+        doc_id="S100YR5P",
+        document_type="120",
+        submitted_at=datetime(2026, 7, 22, 1, tzinfo=UTC),
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis="consolidated",
+        cutoff=AT,
+        requests=((concept, context),),
+    )
+    assert result is not None
+    field = result["fields"][0]
+    assert field["rows"][0]["raw_value"] == "flattened table text"
+    if case != "matched":
+        assert "structured_annual_borrowing_tables" not in field
+        return
+    evidence = field["structured_annual_borrowing_tables"]
+    assert evidence["source"]["source_type"] == 1
+    assert evidence["source"]["sha256"] == xbrl.metadata.sha256
+    assert evidence["source"]["submitted_at"] == "2026-07-22T01:00:00+00:00"
+    assert evidence["period_end"] == "2026-04-30"
+    assert evidence["consolidation_basis"] == "consolidated"
+    assert evidence["source_context"] == context
+    first, later = evidence["tables"]
+    assert first["source_locator"].endswith("/table[0]")
+    assert first["cells"][0][2] == "当期末残高(百万円)"
+    current_lease = next(row for row in first["cells"] if row[0] == "1年以内に返済予定のリース債務")
+    assert current_lease[2] == "331"
+    assert later["source_locator"].endswith("/table[1]")
+    assert later["cells"][-1] == ["リース債務", "275", "52", "8", "-"]
+    assert any("加重平均利率" in note for note in evidence["notes"])
+
+    # Reading another exact field never opens type-1.
+    def unexpected_read(_doc_id):
+        pytest.fail("unrequested type-1 read")
+
+    monkeypatch.setattr(archives, "read_xbrl_zip", unexpected_read)
+    other = owner.read_selected_edinet_fields(
+        ticker,
+        owner.SelectedEdinetResearchReader(archives, "S100YR5P"),
+        doc_id="S100YR5P",
+        document_type="120",
+        submitted_at=datetime(2026, 7, 22, 1, tzinfo=UTC),
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis="consolidated",
+        cutoff=AT,
+        requests=(("jpdei_cor:CurrentFiscalYearStartDateDEI", "FilingDateInstant"),),
+    )
+    assert other is not None
+    assert "structured_annual_borrowing_tables" not in other["fields"][0]
