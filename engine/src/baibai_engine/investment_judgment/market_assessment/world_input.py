@@ -57,6 +57,7 @@ def world_assessment_input(
         {row.receipt.source_id for row in view.macro if row.status == "observed" and row.receipt}
         | {row.receipt.source_id for row in view.capital if row.net_inflow is not None}
         | {event.receipt.source_id for event in view.policies}
+        | {row.receipt.source_id for row in view.tic}
         | {
             row.receipt.source_id
             for row in view.trade
@@ -87,6 +88,14 @@ _MACRO_LABELS = {
     "pmi_services": "サービス業PMI",
 }
 _CAPITAL_LABELS = {"direct": "直接投資", "portfolio": "証券投資", "other": "その他投資"}
+_TIC_BASIS_LABELS = {
+    "foreign_net_us_acquisition": "外国投資家の米国証券純取得",
+    "us_net_foreign_sales": "米国投資家の外国証券純売却",
+    "net_long_term_inflow": "長期証券・取得調整の純流入",
+    "foreign_liability_increase": "外国向け保管債務の変化",
+    "bank_net_liability_increase": "銀行の純ドル債務の変化",
+    "net_dollar_portfolio_inflow": "長期取得・保管債務・銀行債務の混合純流入",
+}
 
 
 def _evidence(label: str, original: WorldReceipt) -> dict[str, object]:
@@ -117,6 +126,7 @@ def world_research_input(
     policy: tuple[tuple[str, str], ...] = (),
     trade: tuple[tuple[str, str, str, str, str], ...] = (),
     trade_index: tuple[tuple[str, str, str, str], ...] = (),
+    tic: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, object]:
     """Select exact observations; no inferred company exposure or valuation.
 
@@ -125,9 +135,11 @@ def world_research_input(
     for the explicitly requested fact.
     """
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
-    if not (macro or capital or policy or trade or trade_index):
+    if not (macro or capital or policy or trade or trade_index or tic):
         raise ValueError("world research input requires an explicit observation or policy fact")
-    if any(len(keys) != len(set(keys)) for keys in (macro, capital, policy, trade, trade_index)):
+    if any(
+        len(keys) != len(set(keys)) for keys in (macro, capital, policy, trade, trade_index, tic)
+    ):
         raise ValueError("duplicate world research selection")
     areas = {area.area_id: area.name for area in view.areas}
     sources: set[str] = set()
@@ -251,6 +263,27 @@ def world_research_input(
                 "kind": "trade_index",
                 "observation": index_row.model_dump(mode="json"),
                 "evidence": _evidence(label, index_row.receipt),
+            }
+        )
+    for tic_key in tic:
+        tic_rows = [
+            row for row in view.tic if (row.series_id, row.period_start.isoformat()) == tic_key
+        ]
+        if len(tic_rows) != 1:
+            raise ValueError(f"world TIC observation is unavailable: {tic_key}")
+        tic_row = tic_rows[0]
+        sources.add(tic_row.receipt.source_id)
+        label = _period(
+            f"米国TIC {_TIC_BASIS_LABELS[tic_row.basis]}・原表{tic_row.source_line} "
+            f"{tic_row.source_label}（10億USD）",
+            tic_row.period_start,
+            tic_row.period_end,
+        )
+        selections.append(
+            {
+                "kind": "tic",
+                "observation": tic_row.model_dump(mode="json"),
+                "evidence": _evidence(label, tic_row.receipt),
             }
         )
     for event_id, fact_label in policy:

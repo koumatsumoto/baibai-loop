@@ -1,10 +1,10 @@
 import { useId, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 
-import type { WorldView } from '../api/types'
+import type { WorldTicObservation, WorldView } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
-import { GROWTH, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, type GrowthMetric } from '../lib/world-presentation'
+import { GROWTH, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, ticComparison, type GrowthMetric } from '../lib/world-presentation'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../lib/world-geography'
 import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -339,6 +339,70 @@ function CapitalDetails({ row }: { row: Capital }) {
   </div>
 }
 
+const TIC_BASIS = {
+  foreign_net_us_acquisition: '外国による米国証券の純取得',
+  us_net_foreign_sales: '米国による外国証券の純売却',
+  net_long_term_inflow: '長期証券の純額',
+  foreign_liability_increase: '外国保有の米国短期証券・預り負債等の増減',
+  bank_net_liability_increase: '銀行の純ドル負債増減',
+  net_dollar_portfolio_inflow: 'TIC総計（混合）',
+} as const satisfies Record<WorldTicObservation['basis'], string>
+const TIC_MEASURES = { securities_transaction: '証券取引', other_acquisition_adjustment: 'その他取得の調整', adjusted_acquisition: '調整後取得', custody_liability_change: '預り負債等の変化', bank_liability_change: '銀行負債の変化', mixed_portfolio_inflow: '混合総計' } as const satisfies Record<WorldTicObservation['measure'], string>
+const TIC_SECTORS = { total: '合計', private: '民間', official: '公的' } as const
+const ticAmount = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' })
+const ticMonth = (month: string) => month.slice(0, 7).replace('-', '/')
+
+function TicValue({ row, extent }: { row: WorldTicObservation | undefined, extent?: number }) {
+  if (!row) return <span className="type-meta text-muted-foreground">未収録</span>
+  const value = row.value_usd_billion
+  return <div className="grid min-w-0 gap-1">
+    <NumericText text={ticAmount.format(value)} className="font-medium" />
+    {extent !== undefined && <svg className="h-2 w-full" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 100 12">
+      <path className="stroke-border" d="M0 6h100" strokeWidth="1.5" />
+      {value !== 0 && <line x1={50} x2={50 + 50 * value / extent} y1={6} y2={6} stroke="var(--chart-1)" strokeWidth={6} />}
+      <path className="stroke-foreground" d="M50 0v12" vectorEffect="non-scaling-stroke" />
+    </svg>}
+  </div>
+}
+
+function WorldTicPanel({ rows, areaId }: { rows: readonly WorldTicObservation[], areaId: string }) {
+  const comparison = ticComparison(rows)
+  if (!comparison) return null
+  const { anchor, months, primary, extent, original } = comparison
+  const columns = <>{months.map(month => <th className="px-1 py-1 text-right font-medium wrap-anywhere" key={month} scope="col"><time dateTime={month}>{ticMonth(month)}</time></th>)}</>
+  return <details open={areaId === 'US'} className="group mt-3 min-w-0 border-t pt-3 type-body">
+    <summary className="route-choice flex min-h-11 list-none items-center justify-between gap-2 px-2 py-2 focus-visible:outline-2 focus-visible:outline-ring">
+      <span className="grid min-w-0 gap-1"><span className="type-heading">米国の証券・資金移動（月次TIC）</span>
+        <span className="type-meta text-muted-foreground">米国報告の対外集計（国別配分ではない） · {ticMonth(months[0]!)}〜{ticMonth(months[months.length - 1]!)}</span></span>
+      <ChevronRight aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-90" />
+    </summary>
+    <div className="grid min-w-0 gap-3 py-3">
+      <p className="type-meta text-muted-foreground">10億米ドル · 非季調 · 同一受領版 · 0中心（共通 ±<NumericText text={ticAmount.format(extent).replace('+', '')} />）</p>
+      <table aria-label="米国月次TICの主要6系列" className="w-full table-fixed text-left type-meta">
+        <thead><tr className="text-muted-foreground"><th className="w-[36%] py-1 font-medium" scope="col">原表の主要系列</th>{columns}</tr></thead>
+        <tbody>{primary.map(series => <tr key={series.id} className="border-t">
+          <th className="py-2 pr-1 font-medium wrap-anywhere" scope="row">{series.label}</th>
+          {series.points.map((row, index) => <td className="p-1 text-right align-middle wrap-anywhere" key={months[index]}><TicValue row={row} extent={extent} /></td>)}
+        </tr>)}</tbody>
+      </table>
+      <p className="type-meta text-muted-foreground">外国証券の正値は米国による純売却。総計は調整後の長期証券取得・預り負債・銀行負債の変化を含むため、上の行を合算しません。</p>
+      <details className="type-body">
+        <CardDisclosureSummary>収録した原表系列・符号の定義</CardDisclosureSummary>
+        <table aria-label="米国月次TICの収録原表系列" className="mt-2 w-full table-fixed text-left type-meta">
+          <thead><tr className="text-muted-foreground"><th className="w-[36%] py-1 font-medium" scope="col">原表行（10億米ドル）</th>{columns}</tr></thead>
+          <tbody>{original.map(({ row, points }) => <tr key={row.series_id} className="border-t">
+            <th scope="row" className="py-2 pr-1 text-left font-medium wrap-anywhere">{row.source_line} · {row.source_label}<span className="block type-meta text-muted-foreground font-normal">{TIC_SECTORS[row.sector]} · {TIC_MEASURES[row.measure]} · {TIC_BASIS[row.basis]}</span></th>
+            {points.map((point, index) => <td className="p-1 text-right align-middle wrap-anywhere" key={months[index]}><TicValue row={point} /></td>)}
+          </tr>)}</tbody>
+        </table>
+        <p className="mt-2 type-meta text-muted-foreground">民間区分には国際・地域機関を含みます。</p>
+        <p className="mt-2 type-meta text-muted-foreground report-prose">{anchor.definition}</p>
+      </details>
+      <div className="grid gap-1"><p className="type-meta text-muted-foreground">米財務省TIC · 原表公表 <time dateTime={anchor.published_on}>{anchor.published_on}</time></p><SourceReference receipt={anchor.receipt} /></div>
+    </div>
+  </details>
+}
+
 export function WorldCapitalCard({ view, area }: { view: WorldView, area: Area }) {
   const periods = Array.from(new Set(view.capital.map(row => row.period_start))).sort().reverse()
   const [periodChoice, setPeriodChoice] = useState<string | null>(null)
@@ -349,7 +413,7 @@ export function WorldCapitalCard({ view, area }: { view: WorldView, area: Area }
     view.capital.some(row => row.period_start === quarter && row.area_id === id && row.category === category && row.net_inflow != null))).length
   const complete = completeAt(period)
   return <SectionCard title="資本移動" description={period === null ? '同期間の純流入は未確認' : quarterLabel(period) + ' · 純流入 · 重点圏 ' + complete + '/6圏で3区分確認' + (complete < 4 ? '（試用）' : '')}
-    hint={<p>国際収支の実際の金融取引。純流入は負債増加−資産取得の向きです。通貨と原表の符号は保持し、為替評価、残高、株価や国内補助金とは区別します。異なる通貨を合計・順位付けしません。</p>} padded>
+    hint={<div className="grid gap-2"><p>国際収支の実際の金融取引。純流入は負債増加−資産取得の向きです。通貨と原表の符号は保持し、為替評価、残高、株価や国内補助金とは区別します。異なる通貨を合計・順位付けしません。</p>{(view.tic?.length ?? 0) > 0 && <p>米国の月次TICは四半期の国際収支と別の統計です。対外取引・負債変化等の原表値で、直接投資、最終投資家の国別配分、為替や株価への影響を示しません。</p>}</div>} padded>
     {periods.length > 1 && <label className="mb-3 flex items-center gap-2 type-meta text-muted-foreground">比較期<select aria-label="資本移動の比較期" value={period ?? ''} onChange={event => setPeriodChoice(event.target.value)} className="min-h-11 min-w-0 rounded-lg border bg-surface px-2 type-body text-foreground focus-visible:outline-2 focus-visible:outline-ring">{period === null && <option value="">未確認</option>}{periods.map(day => <option key={day} value={day}>{quarterLabel(day)}（{completeAt(day)}/6圏）</option>)}</select></label>}
     {groups.length === 0 ? <p className="type-body text-muted-foreground" role="status">比較できる実取引は未確認です。</p> : <div className="grid min-w-0 divide-y">
       {groups.map(group => <details key={group.area.area_id} className="group min-w-0 type-body py-2">
@@ -369,6 +433,7 @@ export function WorldCapitalCard({ view, area }: { view: WorldView, area: Area }
       </details>)}
       {!groups.some(group => group.area.area_id === area.area_id) && <p className="pt-3 type-meta text-muted-foreground">{area.name}の同期間の資料は未確認です。</p>}
     </div>}
+    <WorldTicPanel rows={view.tic ?? []} areaId={area.area_id} />
   </SectionCard>
 }
 

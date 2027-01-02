@@ -19,6 +19,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldPolicyEvent,
     WorldPolicyFact,
     WorldReceipt,
+    WorldTicObservation,
     WorldTradeIndex,
     WorldTradeObservation,
 )
@@ -47,7 +48,16 @@ DOCUMENT = SourceDocument(
 
 
 def project(
-    path, *, as_of, known_at, published_at, growth=1.0, complete=True, trade=(), trade_indices=()
+    path,
+    *,
+    as_of,
+    known_at,
+    published_at,
+    growth=1.0,
+    complete=True,
+    trade=(),
+    trade_indices=(),
+    tic=(),
 ):
     [(family, document)] = list(read_world_documents(path, as_of=as_of, known_at=known_at))
     assert family == "macro"
@@ -133,6 +143,7 @@ def project(
         market_observation=None,
         trade=trade,
         trade_indices=trade_indices,
+        tic=tic,
     )
 
 
@@ -367,6 +378,85 @@ def test_trade_extension_is_one_existing_view_publication_and_real_assessment_so
         )
         assert only.series_ids == expected
     assert publish(stores, tmp_path, with_trade).serving == expanded.serving
+    assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]
+    assert private.put_keys == []
+
+
+def test_tic_extension_uses_exact_existing_assessment_selector_and_optional_view(
+    stores, tmp_path, capsys
+):
+    private, serving, _, _ = stores
+    before = publish(stores, tmp_path)
+    assert b'"tic"' not in before.serving.payload
+    row = WorldTicObservation(
+        reporter_area_id="US",
+        series_id="domestic_long_term",
+        source_label="Domestic Securities, net U.S. sales",
+        source_line=3,
+        measure="securities_transaction",
+        sector="total",
+        basis="foreign_net_us_acquisition",
+        period_start=date(2026, 10, 1),
+        period_end=date(2026, 10, 31),
+        published_on=date(2026, 12, 15),
+        value_usd_billion=0,
+        definition="Synthetic net actual, zero is a reported value",
+        receipt=WorldReceipt.from_document(
+            SourceDocument(
+                source_id="world_us_tic_monthly",
+                request_key="2026-10-31",
+                source_url="https://example.org/tic",
+                content_type="text/html",
+                fetched_at=KNOWN,
+                payload=b"synthetic TIC",
+                metadata={},
+            )
+        ),
+    )
+
+    def with_tic(path, **kwargs):
+        return project(path, **kwargs, tic=[row])
+
+    expanded = publish(stores, tmp_path, with_tic)
+    assert expanded.receipt.bind(expanded.serving.payload).tic == (row,)
+    item = world_assessment_input(
+        expanded.serving.payload, expanded.receipt, as_of=AS_OF, known_at=KNOWN
+    )
+    assert item.series_ids == tuple(sorted(("world_us_tic_monthly", SOURCE)))
+    view_path = tmp_path / "tic-view.json"
+    receipt_path = tmp_path / "tic-receipt.json"
+    view_path.write_bytes(expanded.serving.payload)
+    receipt_path.write_text(expanded.receipt.model_dump_json())
+    args = [
+        "world-input",
+        "--view",
+        str(view_path),
+        "--receipt",
+        str(receipt_path),
+        "--asof",
+        AS_OF.isoformat(),
+        "--known-at",
+        KNOWN.isoformat(),
+    ]
+    selection = ["--tic", "domestic_long_term", "2026-10-01"]
+    assert assessment_cli([*args, *selection]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["input"]["series_ids"] == ["world_us_tic_monthly"]
+    [selected] = result["selections"]
+    assert selected["kind"] == "tic"
+    assert selected["observation"] == row.model_dump(mode="json")
+    assert selected["evidence"]["public_url"] == row.receipt.source_url
+    assert "外国投資家の米国証券純取得" in selected["evidence"]["label"]
+    for invalid in (
+        ["--tic", "missing", "2026-10-01"],
+        ["--tic", "domestic_long_term", "2026-11-01"],
+        selection * 2,
+    ):
+        assert assessment_cli([*args, *invalid]) == 1
+        failure = capsys.readouterr()
+        assert "unavailable" in failure.err or "duplicate" in failure.err
+        assert not failure.out
+    assert publish(stores, tmp_path, with_tic).serving == expanded.serving
     assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]
     assert private.put_keys == []
 

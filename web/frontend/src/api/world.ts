@@ -131,6 +131,25 @@ function tradeIndex(value: unknown, areas: Set<string>, asOf: string, knownAt: s
       && (change === null || level !== null))
 }
 
+function tic(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
+  if (!record(value) || value.reporter_area_id !== 'US' || !areas.has('US')
+    || !text(value.series_id) || !text(value.source_label) || !finite(value.source_line)
+    || !Number.isSafeInteger(value.source_line) || value.source_line <= 0
+    || !oneOf(value.sector, ['total', 'private', 'official'])
+    || !isCalendarDay(value.period_start) || !isCalendarDay(value.period_end)
+    || !period(value.period_start, value.period_end, 'monthly') || value.period_end > asOf
+    || !isCalendarDay(value.published_on) || value.published_on < value.period_end || value.published_on > asOf
+    || !finite(value.value_usd_billion) || !text(value.definition) || !receipt(value.receipt, knownAt)) return false
+  switch (value.measure) {
+    case 'securities_transaction': return oneOf(value.basis, ['foreign_net_us_acquisition', 'us_net_foreign_sales', 'net_long_term_inflow'])
+    case 'other_acquisition_adjustment': case 'adjusted_acquisition': return value.basis === 'net_long_term_inflow'
+    case 'custody_liability_change': return value.basis === 'foreign_liability_increase'
+    case 'bank_liability_change': return value.basis === 'bank_net_liability_increase'
+    case 'mixed_portfolio_inflow': return value.basis === 'net_dollar_portfolio_inflow'
+    default: return false
+  }
+}
+
 function policy(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
   if (!record(value) || typeof value.area_id !== 'string' || !areas.has(value.area_id)
     || !text(value.event_id) || !text(value.title) || !text(value.sector) || !text(value.scope)
@@ -175,6 +194,7 @@ export function parseWorldView(value: unknown): WorldView {
     || !value.policies.every(item => policy(item, areas, asOf, knownAt))
     || (value.trade !== undefined && (!Array.isArray(value.trade) || !value.trade.every(item => trade(item, areas, asOf, knownAt))))
     || (value.trade_indices !== undefined && (!Array.isArray(value.trade_indices) || !value.trade_indices.every(item => tradeIndex(item, areas, asOf, knownAt))))
+    || (value.tic !== undefined && (!Array.isArray(value.tic) || !value.tic.every(item => tic(item, areas, asOf, knownAt))))
     || (record(value.market_observation) && value.market_observation.as_of !== asOf)) {
     throw new TypeError('Invalid world observation')
   }
@@ -184,7 +204,8 @@ export function parseWorldView(value: unknown): WorldView {
     || !unique(parsed.capital.map(row => [row.area_id, row.category, row.period_start].join(':')))
     || !unique(parsed.policies.map(row => row.event_id))
     || !unique((parsed.trade ?? []).map(row => [row.reporter_area_id, row.partner_code, row.direction, row.commodity_id, row.period_start].join(':')))
-    || !unique((parsed.trade_indices ?? []).map(row => [row.reporter_area_id, row.partner_code, row.direction, row.period_start].join(':')))) throw new TypeError('Duplicate world observation')
+    || !unique((parsed.trade_indices ?? []).map(row => [row.reporter_area_id, row.partner_code, row.direction, row.period_start].join(':')))
+    || !unique((parsed.tic ?? []).map(row => [row.series_id, row.period_start].join(':')))) throw new TypeError('Duplicate world observation')
   // Scope, receipt identities and comparative values are the backend's fixed observation.
   return parsed
 }

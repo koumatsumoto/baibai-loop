@@ -720,6 +720,25 @@ export interface WorldReceipt {
 }
 
 /**
+ * One official monthly US TIC line, not a quarterly BOP flow or a holding.
+ */
+export interface WorldTicObservation {
+  reporter_area_id: 'US'
+  series_id: string
+  source_label: string
+  source_line: number
+  measure: 'securities_transaction' | 'other_acquisition_adjustment' | 'adjusted_acquisition' | 'custody_liability_change' | 'bank_liability_change' | 'mixed_portfolio_inflow'
+  sector: 'total' | 'private' | 'official'
+  basis: 'foreign_net_us_acquisition' | 'us_net_foreign_sales' | 'net_long_term_inflow' | 'foreign_liability_increase' | 'bank_net_liability_increase' | 'net_dollar_portfolio_inflow'
+  period_start: string
+  period_end: string
+  published_on: string
+  value_usd_billion: number
+  definition: string
+  receipt: WorldReceipt
+}
+
+/**
  * Published monthly trade index series, not a product unit price or nominal amount.
  */
 export interface WorldTradeIndex {
@@ -778,6 +797,7 @@ export interface WorldView {
   policies: WorldPolicyEvent[]
   trade?: WorldTradeObservation[]
   trade_indices?: WorldTradeIndex[]
+  tic?: WorldTicObservation[]
   market_observation: MarketObservation | null
   generation: string
   as_of: string

@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldPolicyEvent,
     WorldPolicyFact,
     WorldReceipt,
+    WorldTicObservation,
     WorldTradeIndex,
     WorldTradeObservation,
     quarter_end,
@@ -163,6 +164,7 @@ def _build(
     *,
     trade=(),
     trade_indices=(),
+    tic=(),
     known_at=KNOWN,
     published_at=KNOWN,
     as_of=AS_OF,
@@ -177,6 +179,7 @@ def _build(
         market_observation=None,
         trade=trade,
         trade_indices=trade_indices,
+        tic=tic,
     )
 
 
@@ -312,6 +315,51 @@ def test_trade_index_is_separate_optional_actual_value_and_quantity_with_same_re
 def test_trade_index_source_dimensions_and_actual_levels(changes):
     with pytest.raises(ValidationError):
         _trade_index(**changes)
+
+
+def test_tic_monthly_signed_lines_are_separate_optional_source_bound_facts():
+    before = _build(*_ready())
+    row = WorldTicObservation(
+        reporter_area_id="US",
+        series_id="monthly_portfolio_inflows",
+        source_label="Mixed total",
+        source_line=30,
+        measure="mixed_portfolio_inflow",
+        sector="total",
+        basis="net_dollar_portfolio_inflow",
+        period_start=date(2026, 10, 1),
+        period_end=date(2026, 10, 31),
+        published_on=date(2026, 12, 15),
+        value_usd_billion=19.1,
+        definition="Synthetic mixed flows, not securities or FDI",
+        receipt=_receipt(source_id="world_us_tic_monthly"),
+    )
+    after = _build(*_ready(), tic=[row])
+    assert b'"tic"' not in world_view_bytes(before)
+    assert decode_world_view(world_view_bytes(before)) == before
+    assert after.capital == before.capital
+    assert after.tic == (row,)
+    assert after.generation != before.generation
+    assert row.receipt in after.receipts()
+    assert decode_world_view(world_view_bytes(after)) == after
+    assert (
+        WorldTicObservation.model_validate(
+            row.model_dump() | {"value_usd_billion": -1}
+        ).value_usd_billion
+        == -1
+    )
+    for invalid in (
+        {"reporter_area_id": "JP"},
+        {"basis": "foreign_net_us_acquisition"},
+        {"period_end": date(2026, 11, 1)},
+        {"published_on": date(2026, 10, 1)},
+    ):
+        with pytest.raises(ValidationError):
+            WorldTicObservation.model_validate(row.model_dump() | invalid)
+    with pytest.raises(ValidationError, match="duplicate coordinates"):
+        _build(tic=[row, row])
+    with pytest.raises(ValidationError, match="period cutoff"):
+        _build(tic=[row], as_of=date(2026, 12, 14))
 
 
 def test_complete_pilot_uses_separate_quarters_and_exact_wire():

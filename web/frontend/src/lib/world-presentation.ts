@@ -1,4 +1,4 @@
-import type { WorldView } from '../api/types'
+import type { WorldTicObservation, WorldView } from '../api/types'
 import { formatPct, formatSignedChange } from './format'
 
 type Observation = WorldView['macro'][number]
@@ -79,4 +79,34 @@ export function industrialProductionComparison(view: WorldView, areaId: string) 
 /** The OECD definition preserves the source status for both levels of the YoY calculation. */
 export function provisionalProduction(row: Observation | undefined) {
   return row?.receipt?.source_id === 'world_oecd_industrial_production' && row.definition.includes('(status P)')
+}
+
+export const TIC_MAIN_SERIES = [
+  ['monthly_portfolio_inflows', 'TIC総計（混合）'],
+  ['net_long_term_transactions', '長期証券取引の純額'],
+  ['domestic_long_term', '外国による米国長期証券の純取得'],
+  ['foreign_long_term', '米国による外国長期証券の純売却'],
+  ['short_term_custody', '外国保有の米国短期証券・預り負債増減'],
+  ['banks_net_dollar_liabilities', '銀行自身の純ドル負債増減'],
+] as const
+
+/** Keep all plotted months in one received TIC release; never join vintages. */
+export function ticComparison(rows: readonly WorldTicObservation[]) {
+  const anchor = [...rows].sort((a, b) => b.published_on.localeCompare(a.published_on)
+    || Date.parse(b.receipt.received_at) - Date.parse(a.receipt.received_at))[0]
+  if (!anchor) return null
+  const receipt = anchor.receipt
+  const sameEdition = rows.filter(row => row.published_on === anchor.published_on
+    && row.receipt.source_id === receipt.source_id && row.receipt.request_key === receipt.request_key
+    && row.receipt.source_url === receipt.source_url && row.receipt.body_sha256 === receipt.body_sha256
+    && row.receipt.received_at === receipt.received_at && row.receipt.released_at === receipt.released_at
+    && row.receipt.edition === receipt.edition)
+  const months = [...new Set(sameEdition.map(row => row.period_start))].sort()
+  const points = (id: string) => months.map(month => sameEdition.find(row => row.series_id === id && row.period_start === month))
+  const primary = TIC_MAIN_SERIES.map(([id, label]) => ({ id, label, points: points(id) }))
+  const extent = Math.max(1, Math.ceil(Math.max(0, ...primary.flatMap(series =>
+    series.points.map(row => Math.abs(row?.value_usd_billion ?? 0)))) / 10) * 10)
+  const original = [...new Map(sameEdition.map(row => [row.series_id, row])).values()]
+    .sort((a, b) => a.source_line - b.source_line).map(row => ({ row, points: points(row.series_id) }))
+  return { anchor, months, primary, extent, original }
 }

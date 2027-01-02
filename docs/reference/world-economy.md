@@ -9,8 +9,11 @@
 - GDP は季節調整済実質前期比・非年率と前年同期比を別表示。同じ暦四半期で比較し、共通四半期は最低4 pilot 圏の観測がある最新の四半期を選ぶ。それ未満の試用は実際の欠測を残す。物価は headline 同比、政策金利は当局の原定義・レンジで表示する。単一の景況スコアは作らない。
 - 生産はOECDの同一受領版の実質生産量指数（2015=100、暦・季節調整済）の前年同月比。建設を除く産業全体BTEと製造業Cを分け、同じ地域・活動・版のtとt−12から算出する。欠測月や前年の値を他資料で補わず、比較は同じ暦月の観測だけ。画面の比較期はBTE/Cの両方が実測できる地域が4圏以上ある最新月とし、横比較の最低範囲を示すためだけの表示条件（観測の妥当性・銘柄選抜・公開の成立条件ではない）。初回2026年10月のBTE/Cは12/13圏、11月は米国のみの実測なので個別観測として期間を別表示する。CN/ID等の未観測地域を過去の月で代替しない。EAはこの原表の20圏集計（GDPの21圏と別）。生産の変化は需要・価格・個社売上の直接観測ではない。
 - 資本取引は金融勘定の直接投資・証券投資・その他投資。原表の資産、負債、純額と符号を残し、純流入は負債増加−資産取得とする。A/Lが不明なら推計せず原報告純額だけを符号反転する。金額は原通貨の通貨単位、残高・評価替えや為替とは別。資本層の共通四半期はGDPと同じとは限らない。
+- 米国TIC月次は、米国の長期証券の外国投資家による純取得、米国投資家による外国証券の純売却、その他調整、カストディ・銀行の負債変化、混合純流入総額を別の原表行・符号で保持する（非季調、原表10億USD）。同じ月でも行は重複するため合算しない。四半期BOP、直接投資、保有残高、究極投資家の国籍とは異なる。私的部門には国際・地域機関等が含まれ、部門分類には取引先の偏りがある。4か月の値は最新公表の同一受領版で、過去月の初回公表値とは断定しない。
 - 政策は公示と施行・失効・実績報告を区別し、制度税率/上限/交付/実績/目標も別義。イベントは原公示が記述した状態であり、空欄の失効日から現時点の有効性を推定しない。
 - 貿易は日本税関の月次主要品目別輸出・輸入。報告国JP、輸出先/輸入元、主要品目（HS分類ではない）、原表の数量・単位・名目百万円とそれぞれの前年同月比・公表日・版を区別する。輸出FOB、輸入CIF。EUはユーロ圏EAと別で、世界/アジア/ASEAN等は重複するため合算しない。原表の非数値比較を補間せず、丸め表示0は正確な取引量ゼロではない。同一XMLに公表された別表の貿易指数（2020=100）は、金額・数量・価格それぞれの実指数と原表前年比を直近12か月の同一受領版で保持し、過去の初回公表版、品目の単価や物価水準、為替寄与とは区別する。速報マークが空でも確定値とはみなさない。会社の売上・原価・注文ではなく、戦略の仮説と次の個社調査を選ぶ上流資料とする。
+
+日本税関のASEAN集計は[2025年11月から東ティモールを含む11か国](https://www.customs.go.jp/toukei/sankou/sonotai/oj20251217.html)。2026年11月の同月比較は両時点11か国で、貿易指数のASIAとは別。税関の[XML提供形式変更のお知らせ](https://www.customs.go.jp/toukei/sankou/sonotai/20261106.html)ではHTML並行提供、XMLは2027年12月公表分での終了予定（条件付き）としており、正式変更前に推定で形式を切り替えない。
 
 ## 配信境界
 
@@ -30,6 +33,7 @@
 | Taiwan DGBAS / Hong Kong C&SD | DGBAS採録の連鎖実質2021年、saqr原報告と同表y/y。C&SD [310-31007](https://www.censtatd.gov.hk/api/get.php?id=310-31007&lang=en&full_series=1) 実質2024年連鎖・季調済水準とq/q、同版t/t−4 | [Taiwan Open Government Data License](https://data.gov.tw/license) / [Hong Kong DATA.GOV.HK conditions](https://data.gov.hk/en/terms-and-conditions)。出典を明記 |
 | Singapore SingStat | [M015662](https://tablebuilder.singstat.gov.sg/api/table/tabledata/M015662) 実質2015年連鎖・季調済水準から同版q/qとy/yを算出。別の非季調前年比を混ぜない | [Singapore Open Data Licence](https://data.gov.sg/open-data-licence)、Department of Statistics出典 |
 | BIS CPI / policy rates | BIS bulk原本（CPI全国headline同比、政策金利の日次原値）。各国の原定義・指標差と実報告日を残す | [BIS Data Portal legal terms](https://data.bis.org/help/legal)。BIS出典を明記し翻訳は非公式、BISの推奨を意味しない |
+| US Treasury TIC monthly | [公式月次公表一覧](https://home.treasury.gov/data/treasury-international-capital-tic-system/tic-press-releases-by-topic/) のcross-border financial flows表、月次4か月の純額行・原表符号・公開時計、直接投資を含まない | [Treasury利用条件](https://home.treasury.gov/subfooter/site-policies-and-notices)、公式出典を明記、元資料の第三者著作物は収集しない |
 | Japan Customs | [月次貿易概況・主要品目](https://www.customs.go.jp/toukei/shinbun/happyou_e.htm) の全文月次XML、対象月末と公表日の別管理、名目百万円・原報告数量/単位と前年比 | [税関利用条件](https://www.customs.go.jp/copyright_e.htm)、[統計利用上の注意](https://www.customs.go.jp/toukei/sankou/howto/riyou.htm)。公式出典を明記、集計区分を企業やHS別実需に置き換えない |
 | OECD BOP | BPM6 1.1、対世界Q・USDの直接/証券/その他投資(A/L/N)。Nは原表A−Lで保存し、純流入だけ反転 | [OECD利用条件](https://www.oecd.org/en/about/terms-conditions.html)、公表dataflowと定義。dataflow annotationのNonProductionDataflow=trueは意味未確定で、初回はJP MOF/ID BI原表とも照合、取引値の裏付けと版限界を区別 |
 

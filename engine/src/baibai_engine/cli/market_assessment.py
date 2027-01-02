@@ -66,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar=("REPORTER", "PARTNER", "DIRECTION", "START"),
     )
+    world.add_argument("--tic", action="append", nargs=2, default=[], metavar=("SERIES", "START"))
     return parser
 
 
@@ -113,7 +114,14 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 json.loads(fixed_body(args.receipt), object_pairs_hook=unique_json_object)
             )
             body = fixed_body(args.view)
-            if args.macro or args.capital or args.policy or args.trade or args.trade_index:
+            if (
+                args.macro
+                or args.capital
+                or args.policy
+                or args.trade
+                or args.trade_index
+                or args.tic
+            ):
                 result = world_research_input(
                     body,
                     receipt,
@@ -132,6 +140,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                         (reporter, partner, direction, start)
                         for reporter, partner, direction, start in args.trade_index
                     ),
+                    tic=tuple((series, start) for series, start in args.tic),
                 )
             else:
                 result = world_assessment_input(

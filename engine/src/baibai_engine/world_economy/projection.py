@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldObservation,
     WorldPolicyEvent,
     WorldReceipt,
+    WorldTicObservation,
     WorldTradeIndex,
     WorldTradeObservation,
 )
@@ -155,6 +156,7 @@ def build_world_view(
     market_observation: MarketObservation | None,
     trade: Sequence[WorldTradeObservation] = (),
     trade_indices: Sequence[WorldTradeIndex] = (),
+    tic: Sequence[WorldTicObservation] = (),
 ) -> WorldView:
     """Reduce already verified facts, without fetching or adopting a new source."""
     observed_macro = _recent_macro(macro)
@@ -188,6 +190,7 @@ def build_world_view(
                 ),
             )
         ),
+        tic=tuple(sorted(tic, key=lambda row: (row.period_start, row.source_line))),
         policies=tuple(
             sorted(policies, key=lambda event: (event.published_on, event.event_id), reverse=True)
         ),
@@ -213,6 +216,7 @@ def prepare_world_view(
     from baibai_engine.machine_analysis.observations.world_economy.policy import (
         parse_policy_document,
     )
+    from baibai_engine.machine_analysis.observations.world_economy.tic import parse_tic_document
     from baibai_engine.machine_analysis.observations.world_economy.trade import parse_trade_document
 
     macro: list[WorldObservation] = []
@@ -220,6 +224,7 @@ def prepare_world_view(
     policies: list[WorldPolicyEvent] = []
     trade: list[WorldTradeObservation] = []
     trade_indices: list[WorldTradeIndex] = []
+    tic: list[WorldTicObservation] = []
     for family, document in read_world_documents(path, as_of=as_of, known_at=known_at):
         digest = sha256(document.payload).hexdigest()
         if family == "macro":
@@ -242,6 +247,11 @@ def prepare_world_view(
                 verify_world_receipt(document, digest, index.receipt)
                 if index.period_end <= as_of and index.published_on <= as_of:
                     trade_indices.append(index)
+        elif family == "tic":
+            for row in parse_tic_document(document):
+                verify_world_receipt(document, digest, row.receipt)
+                if row.period_end <= as_of and row.published_on <= as_of:
+                    tic.append(row)
         else:
             for event in parse_policy_document(document):
                 verify_world_receipt(document, digest, event.receipt)
@@ -257,4 +267,5 @@ def prepare_world_view(
         market_observation=read_market_observation(path, as_of=as_of),
         trade=trade,
         trade_indices=trade_indices,
+        tic=tic,
     )

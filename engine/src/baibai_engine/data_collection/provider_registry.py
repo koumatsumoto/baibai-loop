@@ -44,6 +44,7 @@ from baibai_engine.data_collection.providers.university_of_michigan.sentiment im
 from baibai_engine.data_collection.providers.world_jp_customs_trade import WorldJpCustomsTradeSource
 from baibai_engine.data_collection.providers.world_macro import WorldMacroSource
 from baibai_engine.data_collection.providers.world_policy_official import WorldPolicyOfficialSource
+from baibai_engine.data_collection.providers.world_us_tic import WorldUsTicMonthlySource
 from baibai_engine.data_collection.providers.yahoo import YahooChartSource
 from baibai_engine.data_collection.providers.zenshinhoren import ZenshinhorenCreditGuaranteeSource
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
@@ -82,6 +83,7 @@ DOCUMENT_END_PROVIDERS = (
     OecdBopSource,
     WorldPolicyOfficialSource,
     WorldJpCustomsTradeSource,
+    WorldUsTicMonthlySource,
 )
 DOCUMENT_NO_RANGE_PROVIDERS = (MatsuiMarginSource, TsrBankruptciesSource)
 DOCUMENT_STREAM_END_PROVIDERS = (CicInstallmentSource, MhlwLaborEconomySource)
