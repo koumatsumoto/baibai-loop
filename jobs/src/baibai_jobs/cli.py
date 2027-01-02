@@ -16,6 +16,7 @@ _COMMANDS = {
     "publish-opportunities": "baibai_jobs.publication.opportunities",
     "publish-strategy": "baibai_jobs.publication.strategy",
     "snapshots": "baibai_jobs.publication.snapshot_cli",
+    "mirror-native-inputs": "baibai_jobs.maintenance.native_input_mirror",
     "model-integration": "baibai_jobs.integration.models",
     "external-assessment": "baibai_jobs.acquisition.external_assessments.cli",
     "rakuten-universe-check": "baibai_jobs.acquisition.rakuten_universe_check",

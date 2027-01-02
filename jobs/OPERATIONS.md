@@ -232,6 +232,8 @@ uv run baibai-jobs snapshots mirror \
 
 同じmirrorでは既存objectをサイズとSHA-256で照合し、正常な本文は再取得しない。bucketを省略するとlocalの完全性だけを照合する。成功は指定した固定公開グラフの全object保持を意味する（`dataset_coverage` のpartialは提供元の取得範囲であり、完全な取得へ変更しない）。別世代・未参照objectの削除、Lake外の独立native原本・App・経済DBの取得、R2への書込みは行わない。通常のオンラインhydrateは大きなobjectを退避せず削除する作業cacheを使うため、永続mirrorでは次のbucketなしの展開を使う。
 
+Lake外の独立native原本は、確認済みの固定入力・原本受領から必要なkey、SHA-256、byte数を列挙した私有plan（`{"format":"native-mirror-plan-v1","entries":[{"key":"…","sha256":"…","bytes":123}]}`）だけを `uv run baibai-jobs mirror-native-inputs --plan "$PLAN" --plan-sha256 "$PLAN_SHA256" --mirror "$NATIVE_MIRROR" --bucket baibai-stores` で取得する。元のbyte数が不明な場合だけ `bytes:null` と提供元契約で確認した `max_bytes` を指定する。正常な既存本文は照合して再利用し、異なる本文を上書きしない。更新された同名のhead/checkpointは旧本文と非一致なら拒否し、停止済みの別作業領域で明示した固定版として扱う。取得済みの同一公開版・固定入力を再調査するときは全mirror・hydrate・pullを繰り返さず、変更版のimmutable差分だけを追加する。独立した経済DBは受領ETag・SHA-256・byte数と手元を別途照合し、未反映のApp作業DBは上書きしない。古いコピーの整理は閉じた作業領域で同一SHA-256・byte数を確認した重複だけを対象とし、この取得操作では削除しない。
+
 固定したreleaseの値を調べるには、[`snapshots hydrate`](src/baibai_jobs/publication/snapshot_write_cli.py)へそのIDと同じmanifestのSHA-256を**両方**渡す。
 現在の正本の取得はportfolio用も含め、収録された全データセットを同じ現行契約で受け入れる。固定releaseを直接指定して展開する場合も、展開対象の契約に旧wireを補完しない。旧原本と公開済みobjectの識別子・内容は保持し、版の切替が必要なときだけ個別の明示移行を行う。
 
