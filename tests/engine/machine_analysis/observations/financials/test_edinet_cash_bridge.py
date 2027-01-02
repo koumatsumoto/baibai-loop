@@ -3,6 +3,7 @@
 import json
 from csv import DictReader
 from datetime import UTC, date, datetime, timedelta
+from html import escape
 from pathlib import Path
 
 import pytest
@@ -7546,3 +7547,121 @@ def test_selected_annual_borrowing_text_block_keeps_table_cells(tmp_path, monkey
     )
     assert other is not None
     assert "structured_annual_borrowing_tables" not in other["fields"][0]
+
+
+@pytest.mark.parametrize("case", ["matched", "wrong_risk_scenario", "wrong_unit"])
+def test_selected_ifrs_financial_risk_keeps_exact_current_tables(tmp_path, monkeypatch, case):
+    # Synthetic identity and a reduced observed table layout. The source values
+    # are raw cells from the 4503 form; this fixture is not a new issuer filing.
+    _, _, native = native_edinet_store(tmp_path, monkeypatch)
+    ticker, issuer = "1873", "E00197"
+    concept = "jpigp_cor:NotesFinancialInstrumentsConsolidatedFinancialStatementsIFRSTextBlock"
+    context = "CurrentYearDuration"
+    dei = {
+        "SecurityCode": ticker + "0",
+        "EDINETCode": issuer,
+        "AccountingStandards": "IFRS",
+        "WhetherConsolidatedFinancialStatementsArePrepared": "true",
+        "CurrentFiscalYearStartDate": "2025-05-01",
+        "CurrentFiscalYearEndDate": "2026-04-30",
+        "CurrentPeriodEndDate": "2026-04-30",
+        "TypeOfCurrentPeriod": "FY",
+        "AmendmentFlag": "false",
+    }
+    unit = "千円" if case == "wrong_unit" else "百万円"
+    scenario = (
+        "為替が1%上昇した場合"
+        if case == "wrong_risk_scenario"
+        else "変動金利の借入金の金利が1%上昇した場合"
+    )
+    sensitivity = (
+        "<table><tr><td></td><td></td><td>(単位:百万円)</td></tr>"
+        "<tr><td>項目</td><td>前連結会計年度(自2024年5月1日至2025年4月30日)</td>"
+        "<td>当連結会計年度(自2025年5月1日至2026年4月30日)</td></tr>"
+        "<tr><td>税引前利益への影響額</td><td>△2,981</td><td>△2,458</td></tr></table>"
+    )
+    note = (
+        "<p>当連結会計年度(2026年4月30日)</p>"
+        f'<table><tr><td colspan="7">(単位:{unit})</td></tr>'
+        "<tr><td></td><td>帳簿価額</td><td>契約上のキャッシュ・フロー</td>"
+        "<td>1年以内</td><td>1年超2年以内</td><td>2年超5年以内</td><td>5年超</td></tr>"
+        "<tr><td>社債及び借入金</td><td>565,952</td><td>574,348</td><td>250,125</td>"
+        "<td>122,200</td><td>181,920</td><td>20,104</td></tr></table>"
+        # Same table headings, but a different preceding risk scenario.
+        "<p>米ドル及びユーロに対して10%円高になった場合の税引前利益に与える影響額</p>"
+        "<p>なお、その他の変動要因は一定であることを前提としています。</p>"
+        + sensitivity
+        + f"<p>{scenario}の税引前利益に与える影響額は、以下のとおりです。</p>"
+        "<p>なお、その他の変動要因は一定であることを前提としています。</p>"
+        + sensitivity
+        + "<p>(注)上表の△は、金利が1%上昇した場合に、税引前利益に与える"
+        "マイナスの影響額を意味しています。</p>"
+    )
+    raw = body(
+        True,
+        standard="IFRS",
+        basis="consolidated",
+        deis=dei,
+        extra_rows=[(concept, context, "－", "flattened financial risk tables")],
+    )
+    excerpt = source_zip(
+        "S100YR5P",
+        replace={
+            "<xbrli:xbrl ": (
+                '<xbrli:xbrl xmlns:jpigp_cor="http://disclosure.edinet-fsa.go.jp/'
+                'taxonomy/jpigp/2025-11-01/jpigp_cor" '
+            ),
+            "</xbrli:xbrl>": (
+                '<xbrli:context id="FilingDateInstant"><xbrli:entity>'
+                '<xbrli:identifier scheme="http://disclosure.edinet-fsa.go.jp">E00197-000'
+                "</xbrli:identifier></xbrli:entity><xbrli:period>"
+                "<xbrli:instant>2026-07-22</xbrli:instant></xbrli:period></xbrli:context>"
+                + "".join(
+                    f'<jpdei_cor:{name}DEI contextRef="FilingDateInstant">{value}</jpdei_cor:{name}DEI>'
+                    for name, value in dei.items()
+                )
+                + f'<{concept} contextRef="{context}">{escape(note)}</{concept}>'
+                + "</xbrli:xbrl>"
+            ),
+        },
+    )
+    csv = NativeArchive.from_response("S100YR5P", 5, EdinetResponse(AT, raw))
+    xbrl = NativeArchive.from_response("S100YR5P", 1, EdinetResponse(AT, excerpt))
+    fixed = native.publish((csv, xbrl))
+    result = owner.read_selected_edinet_fields(
+        ticker,
+        owner.SelectedEdinetResearchReader(fixed, "S100YR5P"),
+        doc_id="S100YR5P",
+        document_type="120",
+        submitted_at=datetime(2026, 7, 22, 1, tzinfo=UTC),
+        expected_period=(date(2025, 5, 1), date(2026, 4, 30)),
+        basis="consolidated",
+        cutoff=AT,
+        requests=((concept, context),),
+    )
+    assert result is not None
+    field = result["fields"][0]
+    assert field["rows"][0]["raw_value"] == "flattened financial risk tables"
+    if case != "matched":
+        assert "structured_annual_ifrs_financial_risk_tables" not in field
+        return
+    evidence = field["structured_annual_ifrs_financial_risk_tables"]
+    assert evidence["source"]["sha256"] == xbrl.metadata.sha256
+    assert evidence["period_end"] == "2026-04-30"
+    maturity, risk = evidence["tables"]
+    assert maturity["source_locator"].endswith("/table[0]")
+    assert maturity["heading"] == "当連結会計年度(2026年4月30日)"
+    assert maturity["unit_header"] == "(単位:百万円)"
+    assert maturity["cells"][1] == [
+        "社債及び借入金",
+        "565,952",
+        "574,348",
+        "250,125",
+        "122,200",
+        "181,920",
+        "20,104",
+    ]
+    assert risk["source_locator"].endswith("/table[2]")  # Not the FX table[1].
+    assert risk["cells"][2] == ["税引前利益への影響額", "△2,981", "△2,458"]
+    assert "変動金利の借入金の金利が1%上昇" in risk["scenario_text"][0]
+    assert "マイナスの影響額" in risk["notes"][0]

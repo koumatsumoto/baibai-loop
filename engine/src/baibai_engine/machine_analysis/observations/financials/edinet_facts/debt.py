@@ -1,4 +1,4 @@
-"""Two explicit EDINET debt tables, without free-text or issuer-specific inference."""
+"""EDINET principal facts and explicitly requested raw annual debt-risk tables."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def is_borrowings_source_request(concept: str, basis: str) -> bool:
     )
 
 
-def borrowing_source_tables(
+def _annual_source_block(
     instance: Instance,
     *,
     concept: str,
@@ -77,13 +77,12 @@ def borrowing_source_tables(
     ticker: str,
     issuer: str,
     basis: str,
+    standard: str,
     period: tuple[date, date],
-) -> dict[str, object] | None:
-    """Exact annual borrowing TextBlock cells, not interpreted debt principal."""
-    if not is_borrowings_source_request(concept, basis):
-        return None
+) -> tuple[ET.Element, Context, str] | None:
     qname = expand_qname(concept, instance.namespaces)
-    if not qname.startswith("{http://disclosure.edinet-fsa.go.jp/taxonomy/jpcrp/"):
+    taxonomy = "jpigp" if standard == "IFRS" else "jpcrp"
+    if not qname.startswith("{http://disclosure.edinet-fsa.go.jp/taxonomy/" + taxonomy + "/"):
         return None
     # Bind the independently retained type-1 instance to the previously
     # verified type-5 annual filing and its issuer/scope/period.
@@ -93,7 +92,7 @@ def borrowing_source_tables(
     dei_values = {
         "EDINETCode": issuer,
         "SecurityCode": ticker + "0",
-        "AccountingStandards": "Japan GAAP",
+        "AccountingStandards": standard,
         "WhetherConsolidatedFinancialStatementsArePrepared": (
             "true" if basis == "consolidated" else "false"
         ),
@@ -135,6 +134,35 @@ def borrowing_source_tables(
     if len(elements) != 1:
         return None
     html, _ = xml_root(("<root>" + (elements[0].text or "") + "</root>").encode())
+    return html, context, qname
+
+
+def borrowing_source_tables(
+    instance: Instance,
+    *,
+    concept: str,
+    context_id: str,
+    ticker: str,
+    issuer: str,
+    basis: str,
+    period: tuple[date, date],
+) -> dict[str, object] | None:
+    """Exact annual borrowing TextBlock cells, not interpreted debt principal."""
+    if not is_borrowings_source_request(concept, basis):
+        return None
+    block = _annual_source_block(
+        instance,
+        concept=concept,
+        context_id=context_id,
+        ticker=ticker,
+        issuer=issuer,
+        basis=basis,
+        standard="Japan GAAP",
+        period=period,
+    )
+    if block is None:
+        return None
+    html, context, qname = block
     tables = [element for element in html.iter() if local_name(element.tag) == "table"]
     if not tables:
         return None
@@ -162,6 +190,161 @@ def borrowing_source_tables(
         ],
         "notes": notes,
         "read_semantics": "reported_annual_borrowing_table_cells_not_interpreted_principal",
+    }
+
+
+IFRS_FINANCIAL_RISK_REQUEST = (
+    "jpigp_cor:NotesFinancialInstrumentsConsolidatedFinancialStatementsIFRSTextBlock",
+    "CurrentYearDuration",
+)
+
+
+def _ifrs_unit_and_maturity_cells(table: ET.Element) -> list[list[str]] | None:
+    # Only the observed unit-only leading spanning row is exceptional. All
+    # data/header rows use the same strict rectangular debt table parser.
+    rows = [row for row in table.iter() if local_name(row.tag) == "tr"]
+    if not rows or any(local_name(e.tag) == "table" for child in table for e in child.iter()):
+        return None
+    unit_cells = [cell for cell in rows[0] if local_name(cell.tag) in {"td", "th"}]
+    if len(unit_cells) != 1:
+        return None
+    cell = unit_cells[0]
+    if (
+        cell.get("colspan") != "7"
+        or cell.get("rowspan", "1") != "1"
+        or normalized("".join(cell.itertext())) != "(単位:百万円)"
+    ):
+        return None
+    matrix = ET.Element("table")
+    for row in rows[1:]:
+        matrix.append(row)
+    cells = _cells(matrix)
+    if (
+        cells[0]
+        != [
+            "",
+            "帳簿価額",
+            "契約上のキャッシュ・フロー",
+            "1年以内",
+            "1年超2年以内",
+            "2年超5年以内",
+            "5年超",
+        ]
+        or sum(row[0] == "社債及び借入金" for row in cells[1:]) != 1
+    ):
+        return None
+    return cells
+
+
+def ifrs_financial_risk_source_tables(
+    instance: Instance,
+    *,
+    concept: str,
+    context_id: str,
+    ticker: str,
+    issuer: str,
+    basis: str,
+    period: tuple[date, date],
+) -> dict[str, object] | None:
+    """Observed IFRS liquidity and rate-sensitivity layouts, not estimated obligations."""
+    if (concept, context_id) != IFRS_FINANCIAL_RISK_REQUEST or basis != "consolidated":
+        return None
+    block = _annual_source_block(
+        instance,
+        concept=concept,
+        context_id=context_id,
+        ticker=ticker,
+        issuer=issuer,
+        basis=basis,
+        standard="IFRS",
+        period=period,
+    )
+    if block is None:
+        return None
+    html, context, qname = block
+    locator = f"{instance.filename}#{qname}[contextRef={context_id}]"
+
+    def jp_day(day: date) -> str:
+        return f"{day.year}年{day.month}月{day.day}日"
+
+    latest_heading = f"当連結会計年度({jp_day(period[1])})"
+    latest_sensitivity = f"当連結会計年度(自{jp_day(period[0])}至{jp_day(period[1])})"
+    tables = [element for element in html.iter() if local_name(element.tag) == "table"]
+    indices = {table: index for index, table in enumerate(tables)}
+    descendants = {element for table in tables for element in table.iter()}
+    before: list[str] = []
+    maturity: list[dict[str, object]] = []
+    sensitivity: list[dict[str, object]] = []
+    pending_note: dict[str, object] | None = None
+    for element in html.iter():
+        if element in indices:
+            pending_note = None
+            index = indices[element]
+            if before and before[-1] == latest_heading:
+                # The enclosing financial note contains unrelated tables
+                # sharing the date heading. Only the exact contractual-cash
+                # flow header/shape is admitted.
+                try:
+                    cells = _ifrs_unit_and_maturity_cells(element)
+                except SourceFormatError:
+                    cells = None
+                if cells is not None:
+                    maturity.append(
+                        {
+                            "kind": "contractual_financial_liability_cash_flows",
+                            "source_locator": f"{locator}/table[{index}]",
+                            "heading": before[-1],
+                            "unit_header": "(単位:百万円)",
+                            "cells": cells,
+                        }
+                    )
+            if len(before) >= 2 and (
+                "変動金利の借入金の金利が1%上昇した場合" in before[-2]
+                and "税引前利益に与える影響額" in before[-2]
+                and before[-1] == "なお、その他の変動要因は一定であることを前提としています。"
+            ):
+                # An FX sensitivity table has a similar shape; admit only
+                # the immediate observed interest-rate scenario paragraph.
+                try:
+                    cells = _cells(element)
+                except SourceFormatError:
+                    cells = []
+                if (
+                    len(cells) == 3
+                    and cells[0] == ["", "", "(単位:百万円)"]
+                    and len(cells[1]) == 3
+                    and cells[1][0] == "項目"
+                    and cells[1][1].startswith("前連結会計年度(")
+                    and cells[1][2] == latest_sensitivity
+                    and cells[2][0] == "税引前利益への影響額"
+                ):
+                    pending_note = {
+                        "kind": "reported_interest_rate_sensitivity",
+                        "source_locator": f"{locator}/table[{index}]",
+                        "scenario_text": before[-2:],
+                        "cells": cells,
+                        "notes": [],
+                    }
+                    sensitivity.append(pending_note)
+            before = []
+        elif local_name(element.tag) == "p" and element not in descendants:
+            if text := normalized("".join(element.itertext())):
+                before.append(text)
+                if pending_note is not None:
+                    if text.startswith("(注)") and "マイナスの影響額" in text:
+                        pending_note["notes"] = [text]
+                    pending_note = None
+    if len(maturity) != 1 or len(sensitivity) != 1:
+        return None
+    return {
+        "source_element": qname,
+        "source_context": context_id,
+        "issuer_id": context.issuer_id,
+        "period_start": context.period_start,
+        "period_end": context.period_end,
+        "consolidation_basis": basis,
+        "tables": [maturity[0], sensitivity[0]],
+        "read_semantics": "reported_ifrs_cash_flows_and_pretax_sensitivity_not_principal",
     }
 
 

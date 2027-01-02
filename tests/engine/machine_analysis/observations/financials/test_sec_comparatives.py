@@ -1265,10 +1265,17 @@ def test_generic_investment_cash_flows_are_not_short_term_or_business_acquisitio
         "PaymentsToAcquireShortTermInvestments",
         "ProceedsFromMaturitiesPrepaymentsAndCallsOfShortTermInvestments",
         "ProceedsFromSaleOfShortTermInvestments",
-        "PaymentsToAcquireBusinessesNetOfCashAcquired",
     ):
         raw[tag] = [_fact(_YTD, 9), _fact(_PRIOR_YTD, 8)]
     assert set(_by_metric(_observe(_capture(raw)))) == set(baseline)
+    acquisition_tag = "PaymentsToAcquireBusinessesNetOfCashAcquired"
+    acquisition_metric = "business_acquisition_cash_paid_net_of_cash_acquired"
+    raw[acquisition_tag] = [_fact(_YTD, 0), _fact(_PRIOR_YTD, 34_931_000)]
+    acquisition_only = _by_metric(_observe(_capture(raw)))
+    acquisition = acquisition_only.pop(acquisition_metric)
+    assert (acquisition.current.amount, acquisition.prior.amount) == (0, 34_931_000)
+    assert acquisition.current.concept == acquisition.prior.concept == "us-gaap:" + acquisition_tag
+    assert set(acquisition_only) == set(baseline)
     raw[_INVESTMENT_PURCHASE] = [_fact(_YTD, 185_117_000), _fact(_PRIOR_YTD, 17_905_000)]
     raw[_INVESTMENT_PROCEEDS] = [_fact(_YTD, 110_714_000), _fact(_PRIOR_YTD, 59_115_000)]
     rows = _by_metric(_observe(_capture(raw)))
@@ -1276,6 +1283,9 @@ def test_generic_investment_cash_flows_are_not_short_term_or_business_acquisitio
     proceeds = rows.pop("investment_sale_maturity_collection_cash_received")
     assert (purchase.current.amount, purchase.prior.amount) == (185_117_000, 17_905_000)
     assert (proceeds.current.amount, proceeds.prior.amount) == (110_714_000, 59_115_000)
+    acquisition = rows.pop(acquisition_metric)
+    assert (acquisition.current.amount, acquisition.prior.amount) == (0, 34_931_000)
+    assert acquisition.current.concept == acquisition.prior.concept == "us-gaap:" + acquisition_tag
     assert set(rows) == set(baseline)
     for metric in ("operating_cash_flow", "ppe_cash_paid"):
         assert rows[metric].current.amount == baseline[metric].current.amount

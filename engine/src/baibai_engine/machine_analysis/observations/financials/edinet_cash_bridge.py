@@ -34,7 +34,9 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
     reported_cash_semantics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.debt import (
+    IFRS_FINANCIAL_RISK_REQUEST,
     borrowing_source_tables,
+    ifrs_financial_risk_source_tables,
     is_borrowings_source_request,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl import read_instance
@@ -366,15 +368,26 @@ def read_selected_edinet_fields(
     def reported_cell(row: Mapping[str, str]) -> dict[str, str]:
         return {name: row[column] for column, name in columns.items() if column in row}
 
-    # Only an explicit exact standard borrowing TextBlock in an unamended
-    # Japanese GAAP annual filing may open its retained type-1 counterpart.
-    # Ordinary type-5 evidence, interim reads and model generation stay unchanged.
+    # Only named annual borrowing or IFRS financial-risk TextBlocks open
+    # their retained type-1 counterpart. Interim/model reads stay unchanged.
     structured = {}
-    if document_type == "120" and standard == "Japan GAAP" and basis is not None:
+    field_name = (
+        "structured_annual_borrowing_tables"
+        if standard == "Japan GAAP"
+        else "structured_annual_ifrs_financial_risk_tables"
+    )
+    if document_type == "120" and basis is not None:
         table_requests = [
             (concept, context)
             for concept, context in requests
-            if is_borrowings_source_request(concept, basis)
+            if (
+                (standard == "Japan GAAP" and is_borrowings_source_request(concept, basis))
+                or (
+                    standard == "IFRS"
+                    and basis == "consolidated"
+                    and (concept, context) == IFRS_FINANCIAL_RISK_REQUEST
+                )
+            )
             and len(
                 [
                     row
@@ -390,8 +403,13 @@ def read_selected_edinet_fields(
                 instance = read_instance(
                     reader.archives.read_xbrl_zip(doc_id), include_labels=False
                 )
+                table_reader = (
+                    borrowing_source_tables
+                    if standard == "Japan GAAP"
+                    else ifrs_financial_risk_source_tables
+                )
                 for concept, context in table_requests:
-                    evidence = borrowing_source_tables(
+                    evidence = table_reader(
                         instance,
                         concept=concept,
                         context_id=context,
@@ -441,7 +459,7 @@ def read_selected_edinet_fields(
                     if row["要素ID"] == concept and row["コンテキストID"] == context
                 ],
                 **(
-                    {"structured_annual_borrowing_tables": structured[(concept, context)]}
+                    {field_name: structured[(concept, context)]}
                     if (concept, context) in structured
                     else {}
                 ),
