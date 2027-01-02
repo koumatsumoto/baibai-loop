@@ -125,7 +125,7 @@ function latest(view: WorldView, areaId: string, metric: Observation['metric']) 
     .sort((left, right) => right.period_end.localeCompare(left.period_end))[0]
 }
 
-function NumberValue({ row }: { row: Observation | undefined }) {
+function NumberValue({ row, className = 'type-heading' }: { row: Observation | undefined, className?: string }) {
   const value = knownValue(row)
   if (value === null || !row) return <span className="type-body text-muted-foreground">{unknownText(row)}</span>
   const formatted = row.metric === 'real_gdp_qoq' || row.metric === 'real_gdp_yoy' ? growthRateLabel(value, row.metric)
@@ -133,14 +133,15 @@ function NumberValue({ row }: { row: Observation | undefined }) {
     : row.unit === 'basis_point' ? formatSignedChange(value, 'bp')
     : row.unit === 'percent' ? row.metric === 'policy_rate' ? formatPct(value) : formatSignedChange(value)
     : new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(value === 0 ? 0 : value)
-  return <span className="type-heading"><NumericText text={formatted} />{row.upper_value != null && row.upper_value !== value && <>〜<NumericText text={formatPct(row.upper_value)} /></>}</span>
+  return <span className={className}><NumericText text={formatted} />{row.upper_value != null && row.upper_value !== value && <>〜<NumericText text={formatPct(row.upper_value)} /></>}</span>
 }
 
-function MetricValue({ row, metric, period }: { row: Observation | undefined, metric: Observation['metric'], period?: string }) {
+function MetricValue({ row, metric, period, previous }: { row: Observation | undefined, metric: Observation['metric'], period?: string, previous?: Observation }) {
   return <div className="grid min-w-0 gap-1">
     <dt className="type-meta text-muted-foreground">{METRIC_LABEL[metric]}</dt>
     <dd><NumberValue row={row} /></dd>
     {(row || period) && <dd className="type-meta text-muted-foreground">{row ? periodLabel(row) : period}</dd>}
+    {previous && <dd className="type-meta text-muted-foreground">最後の実測 <NumberValue row={previous} className="text-foreground" />（{periodLabel(previous)}）</dd>}
   </div>
 }
 
@@ -207,6 +208,14 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
   const yoy = growthObservation(view, id, 'real_gdp_yoy')
   const cpi = latest(view, id, 'headline_cpi_yoy')
   const policy = latest(view, id, 'policy_rate')
+  const policyReceipt = policy?.receipt
+  const previousPolicy = policy?.status === 'missing' && policyReceipt
+    ? view.macro.filter(row => row.area_id === id && row.metric === 'policy_rate'
+      && knownValue(row) !== null && row.period_end < policy.period_end
+      && row.receipt?.source_id === policyReceipt.source_id && row.receipt.request_key === policyReceipt.request_key
+      && row.receipt.body_sha256 === policyReceipt.body_sha256 && row.receipt.received_at === policyReceipt.received_at)
+      .sort((left, right) => right.period_end.localeCompare(left.period_end))[0]
+    : undefined
   const extra = (['real_gdp_acceleration_pp', 'policy_rate_change_bp', 'industrial_production_yoy', 'pmi_manufacturing', 'pmi_services'] as const)
     .map(metric => metric === 'real_gdp_acceleration_pp'
       ? view.macro.find(row => row.area_id === id && row.metric === metric && row.period_start === view.common_quarter)
@@ -216,10 +225,10 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
     .filter(metric => knownValue(growthObservation(view, id, metric)) === null)
     .map(metric => latest(view, id, metric))
     .filter((row): row is Observation => !!row && row.period_start !== view.common_quarter)
-  const reports = [qoq, yoy, cpi, policy, ...extra, ...otherGrowth].filter((row): row is Observation => !!row)
+  const reports = [qoq, yoy, cpi, policy, previousPolicy, ...extra, ...otherGrowth].filter((row): row is Observation => !!row)
   return <>
     <SectionCard title={area.name + 'の経済'} hint={<div className="grid gap-2">
-      <p>世界地図と実質GDPは同じ比較期です。物価・政策金利は各指標の最新期間。最新値の欠測を過去の値で補いません。政策金利の適用制度は各出典の定義を確認してください。</p>
+      <p>世界地図と実質GDPは同じ比較期です。物価・政策金利は各指標の最新期間。最新値の欠測を過去の値で補いません。最後の実測値はその観測日とともに表示します。政策金利の適用制度は各出典の定義を確認してください。</p>
       {area.kind === 'aggregate' && <p>ユーロ圏は掲載各国を足した値ではなく、出典の集計値です。</p>}
     </div>} padded>
       <div className="grid min-w-0 gap-4">
@@ -227,7 +236,7 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
           <MetricValue row={qoq} metric="real_gdp_qoq" period={quarterLabel(view.common_quarter)} />
           <MetricValue row={yoy} metric="real_gdp_yoy" period={quarterLabel(view.common_quarter)} />
           <MetricValue row={cpi} metric="headline_cpi_yoy" />
-          <MetricValue row={policy} metric="policy_rate" />
+          <MetricValue row={policy} metric="policy_rate" previous={previousPolicy} />
         </dl>
         {otherGrowth.length > 0 && <div className="grid gap-2 border-t pt-3"><p className="type-meta text-muted-foreground">別の観測期（地図の比較対象外）</p>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{otherGrowth.map(row => <MetricValue key={row.metric} row={row} metric={row.metric} />)}</dl>
