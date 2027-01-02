@@ -30,9 +30,10 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
 )
 from baibai_engine.machine_analysis.observations.world_economy.fx import read_fx_frames
 from baibai_engine.opportunities.model import OpportunityAssessment
+from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.world_economy.projection import build_world_view, read_world_documents
-from baibai_engine.world_economy.view import world_view_bytes
+from baibai_engine.world_economy.view import WORLD_VIEW_MAX_BYTES, world_view_bytes
 from baibai_jobs.publication.lease import acquire
 from baibai_jobs.publication.world import WORLD_VIEW_KEY, publish_current, read_current
 
@@ -217,6 +218,57 @@ def test_independent_world_publish_and_noop_keep_exact_previous_receipts(stores,
     direct = read_current(serving, clock=lambda: later)
     assert direct.serving == changed.serving
     assert direct.receipt.checked_canonical is None
+
+
+def test_world_view_over_small_object_limit_stays_readable_and_bound(stores, tmp_path, capsys):
+    _, serving, _, _ = stores
+    before = publish(stores, tmp_path)
+
+    def large_project(path, **kwargs):
+        small = project(path, **kwargs)
+        # Synthetic padding changes content size only; no fabricated source records.
+        macro = tuple(
+            row.model_copy(update={"definition": row.definition + " test padding" * 14000})
+            for row in small.macro
+        )
+        return build_world_view(
+            **kwargs,
+            macro=macro,
+            capital=small.capital,
+            policies=small.policies,
+            market_observation=small.market_observation,
+        )
+
+    large = publish(stores, tmp_path, large_project)
+    assert MAX_PRIVATE_OBJECT_BYTES < len(large.serving.payload) <= WORLD_VIEW_MAX_BYTES
+    assert large.receipt.generation != before.receipt.generation
+    assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]
+    assert read_current(serving, clock=lambda: KNOWN).serving == large.serving
+    assert publish(stores, tmp_path, large_project).serving == large.serving
+    assert serving.put_keys == [WORLD_VIEW_KEY, WORLD_VIEW_KEY]
+
+    view_path, receipt_path = tmp_path / "large-world.json", tmp_path / "large-receipt.json"
+    view_path.write_bytes(large.serving.payload)
+    receipt_path.write_text(large.receipt.model_dump_json())
+    args = [
+        "world-input",
+        "--view",
+        str(view_path),
+        "--receipt",
+        str(receipt_path),
+        "--asof",
+        AS_OF.isoformat(),
+        "--known-at",
+        KNOWN.isoformat(),
+    ]
+    assert assessment_cli(args) == 0
+    assert json.loads(capsys.readouterr().out)["series_ids"] == [SOURCE]
+
+    view_path.write_bytes(b"x" * (WORLD_VIEW_MAX_BYTES + 1))
+    assert assessment_cli(args) == 1
+    result = capsys.readouterr()
+    assert "invalid fixed world evidence size" in result.err
+    assert not result.out
 
 
 def test_trade_extension_is_one_existing_view_publication_and_real_assessment_source(
