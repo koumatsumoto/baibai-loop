@@ -10,6 +10,7 @@ import {
   formatUnitPriceYen,
   formatComparisonFraction,
   formatHoldingPnlPct,
+  formatSignedChange,
   formatYen,
 } from '../src/lib/format'
 
@@ -103,6 +104,16 @@ describe('formatHoldingPnlPct', () => {
     [0.05, '+0.1%'], [-0.05, '-0.1%'],
   ])('keeps the direction without increasing the precision (%s)', (value, expected) => {
     expect(formatHoldingPnlPct(value)).toBe(expected)
+  })
+})
+
+describe('formatSignedChange', () => {
+  it.each([
+    [-0.036191577999999947, 'pp', '0.0 pp未満'], [0.036, 'pp', '0.0 pp超'], [0, 'pp', '0.0 pp'],
+    [-0.028519924, '%', '0.0%未満'], [0.009304184, '%', '0.0%超'], [-0, '%', '0.0%'],
+    [-1.25, 'bp', '-1.3 bp'], [0.01, 'bp', '0.0 bp超'], [1_000.5, 'bp', '+1,000.5 bp'],
+  ] as const)('preserves a real signed change at one decimal (%s %s)', (value, unit, expected) => {
+    expect(formatSignedChange(value, unit)).toBe(expected)
   })
 })
 

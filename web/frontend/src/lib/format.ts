@@ -8,7 +8,7 @@ export const EMPTY = '—'
 
 // Shared by HTML numeric values and SVG chart labels. Only one formatted value
 // qualifies: not report prose, dates, identifiers or a range.
-const formattedDecimal = /^((?:約)?[-+−]?[￥¥$]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.)([0-9]+)((?: (?:JPY|USD)|(?:億)?円|[%％])?(?:(?:超|未満)(?:の(?:利益|損失))?)?)$/
+const formattedDecimal = /^((?:約)?[-+−]?[￥¥$]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\.)([0-9]+)((?: (?:JPY|USD|pp|bp)|(?:億)?円|[%％])?(?:(?:超|未満)(?:の(?:利益|損失))?)?)$/
 export function formattedDecimalParts(text: string) {
   return formattedDecimal.exec(text)
 }
@@ -148,11 +148,12 @@ const plainPercent = new Intl.NumberFormat('ja-JP', { ...percentPrecision, useGr
 const signedPercent = new Intl.NumberFormat('ja-JP', {
   ...percentPrecision, useGrouping: false, signDisplay: 'exceptZero',
 })
+const signedPoints = new Intl.NumberFormat('ja-JP', { ...percentPrecision, signDisplay: 'exceptZero' })
 const ZERO_PERCENT = '0.0%'
 
-function keepDirectionAtZero(formatted: string, sign: number): string {
-  if (formatted !== ZERO_PERCENT && formatted !== `-${ZERO_PERCENT}`) return formatted
-  return sign > 0 ? `${ZERO_PERCENT}超` : sign < 0 ? `${ZERO_PERCENT}未満` : ZERO_PERCENT
+function keepDirectionAtZero(formatted: string, sign: number, zero = ZERO_PERCENT): string {
+  if (formatted !== zero && formatted !== `-${zero}`) return formatted
+  return sign > 0 ? `${zero}超` : sign < 0 ? `${zero}未満` : zero
 }
 
 /** Saved decimal fractions go straight to Intl so conversion to Number cannot change a rounding tie. */
@@ -174,7 +175,13 @@ export function formatPct(value: number, { sign = false }: { sign?: boolean } = 
   return `${(sign ? signedPercent : plainPercent).format(value === 0 ? 0 : value)}%`
 }
 
-/** 実測の保有損益は、表示桁に満たない増減も横ばいと区別する。 */
+/** 実測の増減は、表示桁に満たない変化も横ばいと区別する。 */
+export function formatSignedChange(value: number, unit: '%' | 'pp' | 'bp' = '%'): string {
+  const suffix = unit === '%' ? '%' : ` ${unit}`
+  const formatted = unit === '%' ? formatPct(value, { sign: true }) : signedPoints.format(value === 0 ? 0 : value) + suffix
+  return keepDirectionAtZero(formatted, value, `0.0${suffix}`)
+}
+
 export function formatHoldingPnlPct(value: number): string {
-  return keepDirectionAtZero(formatPct(value, { sign: true }), value)
+  return formatSignedChange(value)
 }

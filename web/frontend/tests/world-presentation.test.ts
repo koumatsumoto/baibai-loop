@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { WorldView } from '../src/api/types'
-import { WorldCapitalCard, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { growthBand, growthObservation } from '../src/lib/world-presentation'
+import { WorldCapitalCard, WorldCountryDetail, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
+import { growthBand, growthObservation, growthRateLabel } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -101,6 +101,48 @@ describe('world observation presentation', () => {
     expect(yoy).toMatch(/data-area="CN"[^>]*class="[^"]*world-band-high/)
     expect(yoy).toContain('取下げ')
     expect(yoy).toContain('前年同期比')
+  })
+  it.each([
+    ['real_gdp_qoq', -.193623871, '-0.2%超'], ['real_gdp_qoq', -.98, '-1.0%超'],
+    ['real_gdp_qoq', .19, '+0.2%未満'], ['real_gdp_qoq', .98, '+1.0%未満'],
+    ['real_gdp_yoy', -1.98, '-2.0%超'], ['real_gdp_yoy', -.49, '-0.5%超'],
+    ['real_gdp_yoy', .49, '+0.5%未満'], ['real_gdp_yoy', 1.98, '+2.0%未満'],
+    ['real_gdp_qoq', -.2, '-0.2%'], ['real_gdp_qoq', -.21, '-0.2%'],
+    ['real_gdp_yoy', .5, '+0.5%'], ['real_gdp_yoy', 2.01, '+2.0%'],
+    ['real_gdp_qoq', -.028519924, '0.0%未満'], ['real_gdp_yoy', .014312768, '0.0%超'],
+    ['real_gdp_qoq', 0, '0.0%'],
+  ] as const)('keeps displayed direction and the original band for %s (%s)', (metric, value, label) => {
+    expect(growthRateLabel(value, metric)).toBe(label)
+  })
+  it('uses the same raw-boundary label in the map, selected detail and same-receipt trend', () => {
+    // Regression values from actual observations, with synthetic dates and receipts.
+    const macro = view.macro.map(row => row.area_id === 'JP' && row.metric === 'real_gdp_qoq'
+      ? { ...row, value: -.193623871 } : row)
+    const witness = { ...view, macro: [...macro,
+      observation('JP', 'real_gdp_qoq', -.028519924, '2030-04-01', '2030-06-30'),
+      observation('JP', 'real_gdp_qoq', .009304184, '2030-01-01', '2030-03-31'),
+      observation('JP', 'real_gdp_qoq', 0, '2029-10-01', '2029-12-31'),
+    ] }
+    const map = rendered(createElement(WorldMapCard, { view: witness, area: jp, metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
+    const japan = map.match(/data-area="JP"[^>]*class="([^"]*)"[^>]*><title>([^<]*)<\/title>/)
+    expect(japan?.[1]).toContain('world-band-neutral')
+    expect(japan?.[2]).toBe('日本：-0.2%超')
+    expect(map.includes('-0.<span class="numeric-fraction">2</span>%超')).toBe(true)
+    const detail = rendered(createElement(WorldCountryDetail, { view: witness, area: jp }))
+    expect(detail).toContain('-0.<span class="numeric-fraction">2</span>%超')
+    expect(detail).toContain('-0.<tspan class="numeric-fraction">2</tspan>%超')
+    expect(detail).toContain('0.<tspan class="numeric-fraction">0</tspan>%未満')
+    expect(detail).toContain('0.<tspan class="numeric-fraction">0</tspan>%超')
+    expect(detail).toContain('<title>0.0%</title>')
+  })
+  it('keeps actual deceleration distinct from precisely zero in the selected economy', () => {
+    const nl = areas.find(item => item.area_id === 'NL')!
+    const acceleration = { ...observation('NL', 'real_gdp_acceleration_pp', -.036191577999999947), unit: 'percentage_point' as const }
+    const detail = (value: number) => rendered(createElement(WorldCountryDetail, { area: nl, view: { ...view, macro: [...view.macro, { ...acceleration, value }] } }))
+    expect(detail(acceleration.value!)).toContain('0.<span class="numeric-fraction">0</span> pp未満')
+    const flat = detail(0)
+    expect(flat).toContain('0.<span class="numeric-fraction">0</span> pp</span>')
+    expect(flat).not.toContain('pp未満')
   })
   it('keeps the selected-country overview first, then actual detailed evidence and common-period capital', () => {
     const html = rendered(createElement(WorldContent, { view, area: 'JP', metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore }))
