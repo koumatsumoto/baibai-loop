@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 import sqlite3
 import tempfile
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -28,6 +30,7 @@ from baibai_engine.data_collection.providers.edinet.fields import (
 from baibai_engine.data_collection.providers.edinet.list_native import (
     FixedEdinetLists,
     NativeListReceipt,
+    canonical_list_head_bytes,
 )
 from baibai_engine.data_collection.providers.edinet.list_projection import project_document_list
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
@@ -702,9 +705,9 @@ def _retain(store: ObjectStore, kind: str, value: dict[str, Any]) -> str:
 
 
 def _validate_receipt_clocks(
-    lists: FixedEdinetLists, archives: FixedEdinetArchives, selected_at: datetime
+    list_receipts: Sequence[dict[str, str]], archives: FixedEdinetArchives, selected_at: datetime
 ) -> None:
-    for receipt in lists.value()["receipts"]:
+    for receipt in list_receipts:
         if datetime.fromisoformat(receipt["received_at_utc"]) > selected_at:
             raise ValueError("EDINET list receipt is later than its selection")
     for doc_id, source_type in archives.archive_keys:
@@ -727,7 +730,7 @@ def retain_edinet_input(
     if selected_at.utcoffset() is None:
         raise ValueError("EDINET selection clock requires a timezone")
     selected_at = selected_at.astimezone(UTC)
-    _validate_receipt_clocks(lists, archives, selected_at)
+    _validate_receipt_clocks(lists.value()["receipts"], archives, selected_at)
     selection = _Selection(
         list_sha256=_retain(store, "lists", lists.value()),
         archive_sha256=_retain(store, "archives", archives.value()),
@@ -742,31 +745,78 @@ def retain_edinet_input(
     )
 
 
-def _read_selection(store: ObjectStore, saved: InputSnapshot) -> _Selection:
+def _read_selection(saved: InputSnapshot, read: Callable[[str, str], bytes]) -> _Selection:
     saved = InputSnapshot.model_validate(vars(saved))
     if saved.kind != "native_l1" or saved.reference != "edinet-" + saved.sha256:
         raise ValueError("a digest-verified native EDINET input is required")
     descriptor = _Descriptor.model_validate(saved.descriptor)
-    return _Selection.model_validate_json(_read(store, "selections", descriptor.selection_sha256))
+    return _Selection.model_validate_json(read("selections", descriptor.selection_sha256))
 
 
 def same_edinet_membership(
     store: ObjectStore, previous: InputSnapshot, current: EdinetModelInput
 ) -> bool:
     """Selection clocks differ on every freeze; the two native heads determine membership."""
-    selection = _read_selection(store, previous)
+    selection = _read_selection(previous, partial(_read, store))
     return (
         selection.list_sha256 == current.lists.identity
         and selection.archive_sha256 == current.archives.identity
     )
 
 
+def _validate_fixed_heads(
+    selection: _Selection, list_body: bytes, archives: FixedEdinetArchives
+) -> None:
+    if (
+        hashlib.sha256(list_body).hexdigest() != selection.list_sha256
+        or archives.identity != selection.archive_sha256
+    ):
+        raise ValueError("fixed EDINET heads are not canonical")
+    _validate_receipt_clocks(json.loads(list_body)["receipts"], archives, selection.selected_at)
+
+
 def read_edinet_input(store: ObjectStore, saved: InputSnapshot) -> EdinetModelInput:
     """現行head・L2・提供元の再取得に頼らず、保持済みobjectから組と時計を復元する。"""
-    selection = _read_selection(store, saved)
+    selection = _read_selection(saved, partial(_read, store))
     lists = FixedEdinetLists(store, _read(store, "lists", selection.list_sha256))
     archives = FixedEdinetArchives(store, _read(store, "archives", selection.archive_sha256))
-    if lists.identity != selection.list_sha256 or archives.identity != selection.archive_sha256:
-        raise ValueError("fixed EDINET heads are not canonical")
-    _validate_receipt_clocks(lists, archives, selection.selected_at)
+    _validate_fixed_heads(selection, lists.body(), archives)
     return EdinetModelInput(saved, lists, archives, selection.selected_at)
+
+
+@dataclass(frozen=True, slots=True)
+class LocalEdinetResearchInput:
+    """The fixed archive index and clock used by cash/source-field research."""
+
+    archives: FixedEdinetArchives
+    selected_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class _LocalEdinetBytes:
+    root: Path
+
+    def get_bytes(self, key: str) -> bytes:
+        # Keys are built by the fixed descriptor and archive owners from validated digests.
+        path = (self.root / key).resolve()
+        if not path.is_relative_to(self.root):
+            raise LakePublishError("local EDINET object escapes the mirror")
+        return path.read_bytes()
+
+    def read_fixed(self, kind: str, digest: str) -> bytes:
+        payload = self.get_bytes(_key(kind, digest))
+        if hashlib.sha256(payload).hexdigest() != digest:
+            raise LakePublishError("fixed EDINET input failed integrity")
+        return payload
+
+
+def read_local_edinet_research_input(
+    mirror: Path, saved: InputSnapshot
+) -> LocalEdinetResearchInput:
+    """Read fixed retained bytes only, never a mutable local or remote head."""
+    source = _LocalEdinetBytes(mirror.resolve())
+    selection = _read_selection(saved, source.read_fixed)
+    list_body = canonical_list_head_bytes(source.read_fixed("lists", selection.list_sha256))
+    archives = FixedEdinetArchives(source, source.read_fixed("archives", selection.archive_sha256))
+    _validate_fixed_heads(selection, list_body, archives)
+    return LocalEdinetResearchInput(archives, selection.selected_at)

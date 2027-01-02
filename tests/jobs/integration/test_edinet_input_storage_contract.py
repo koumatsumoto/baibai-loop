@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.edinet_inputs import (
     read_edinet_input,
+    read_local_edinet_research_input,
     retain_edinet_input,
 )
 from baibai_engine.storage.objects.r2 import LakePublishError, R2Error
@@ -133,6 +134,34 @@ def test_roundtrip_retains_exact_pair_scope_and_clocks_without_source_body_io(tm
         if key.startswith(PREFIX)
     )
     assert_metadata_only(store)
+
+
+def test_local_research_reads_exact_heads_and_archive_bytes_without_live_metadata(tmp_path):
+    store, _, _, lists, archives = source_fixture(tmp_path)
+    saved = save(store, lists, archives)
+    mirror = tmp_path / "mirror"
+    for key, value in store.values.items():
+        if key.startswith(PREFIX) or key.endswith(".zip"):
+            path = mirror / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value.body)
+    clear_trace(store)
+    local = read_local_edinet_research_input(mirror, saved)
+    assert local.selected_at == SELECTED
+    assert local.archives.value() == archives.value()
+    assert local.archives.read_csv_zip("S100NEW") == b"fixture-edinet-current-zip"
+    assert local.archives.metadata("S100OLD", 1).received_at_utc is None
+    assert not store.get_keys
+    assert not store.head_keys
+    assert not store.put_keys
+    assert not (mirror / LIST_HEAD).exists()
+    assert not (mirror / ARCHIVE_HEAD).exists()
+
+    selection = saved.descriptor["selection_sha256"]
+    selection_file = mirror / f"{PREFIX}selections/{selection}.json"
+    selection_file.write_bytes(b"wrong")
+    with pytest.raises(LakePublishError, match="failed integrity"):
+        read_local_edinet_research_input(mirror, saved)
 
 
 def test_identical_save_is_idempotent_and_only_changed_side_gets_new_metadata(tmp_path):

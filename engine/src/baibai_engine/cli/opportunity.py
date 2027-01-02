@@ -20,7 +20,10 @@ if TYPE_CHECKING:
         GeneratedModel,
         GenerationMetadata,
     )
-    from baibai_engine.machine_analysis.generation.edinet_inputs import EdinetModelInput
+    from baibai_engine.machine_analysis.generation.edinet_inputs import (
+        EdinetModelInput,
+        LocalEdinetResearchInput,
+    )
     from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
         SourceFieldRequest,
         SourceLabelRequest,
@@ -63,7 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
     evidence.add_argument(
         "--edinet-cash-flow",
         action="store_true",
-        help="also resolve retained Japanese cash-flow sources; optional R2 read",
+        help="also resolve retained Japanese cash-flow sources; optional retained source read",
+    )
+    evidence.add_argument(
+        "--edinet-mirror",
+        type=Path,
+        help="read the fixed EDINET sources from this private mirror only, without R2",
     )
     evidence.add_argument(
         "--edinet-source-field",
@@ -502,15 +510,19 @@ def _selected_annual_cash_source(financial: object) -> tuple[str, str, str | Non
 class _EdinetResearchInput:
     """Resolve the generation's fixed metadata once, only for eligible subjects."""
 
-    def __init__(self, scope: GenerationMetadata, stack: ExitStack) -> None:
+    def __init__(self, scope: GenerationMetadata, stack: ExitStack, mirror: Path | None) -> None:
         self.scope = scope
         self.stack = stack
-        self.fixed: EdinetModelInput | None = None
+        self.mirror = mirror
+        self.fixed: EdinetModelInput | LocalEdinetResearchInput | None = None
         self.failure: BaseException | None = None
 
-    def read(self) -> EdinetModelInput:
+    def read(self) -> EdinetModelInput | LocalEdinetResearchInput:
         from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
-        from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
+        from baibai_engine.machine_analysis.generation.edinet_inputs import (
+            read_edinet_input,
+            read_local_edinet_research_input,
+        )
         from baibai_engine.storage.objects.r2 import (
             Boto3R2Store,
             LakePublishError,
@@ -521,12 +533,18 @@ class _EdinetResearchInput:
             raise self.failure
         if self.fixed is None:
             try:
-                store = self.stack.enter_context(
-                    closing(
-                        Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
+                saved = self.scope.inputs["edinet"]
+                if self.mirror is not None:
+                    self.fixed = read_local_edinet_research_input(self.mirror, saved)
+                else:
+                    store = self.stack.enter_context(
+                        closing(
+                            Boto3R2Store(
+                                bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
+                            )
+                        )
                     )
-                )
-                self.fixed = read_edinet_input(store, self.scope.inputs["edinet"])
+                    self.fixed = read_edinet_input(store, saved)
             except (
                 EDINETProviderError,
                 LakePublishError,
@@ -547,6 +565,7 @@ def _edinet_research_evidence(
     requests: tuple[SourceFieldRequest, ...],
     labels: tuple[SourceLabelRequest, ...],
     include_prior_annual: bool = False,
+    mirror: Path | None = None,
     shared_input: _EdinetResearchInput | None = None,
 ) -> dict[str, object]:
     from baibai_engine.data_collection.providers.edinet.fields import filing_submitted_at
@@ -605,7 +624,7 @@ def _edinet_research_evidence(
             if cash_eligible:
                 reason = "incomparable_or_unproven_periods"
             with ExitStack() as stack:
-                fixed = (shared_input or _EdinetResearchInput(scope, stack)).read()
+                fixed = (shared_input or _EdinetResearchInput(scope, stack, mirror)).read()
                 if fixed.selected_at <= scope.evaluation_time:
                     selected_source = selected or interim
                     reader = SelectedEdinetResearchReader(
@@ -737,7 +756,7 @@ def _edinet_research_evidence(
             R2OperationStopped,
             ValueError,
         ) as exc:
-            # Stop the optional R2 read, retaining the issuer and its locally read context.
+            # Stop the optional source read, retaining the issuer and its locally read context.
             if shared_input is not None and (
                 isinstance(exc, R2OperationStopped)
                 or (isinstance(exc, R2Error) and exc.http_status in (403, 429))
@@ -828,6 +847,8 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             "and an exact source field or label"
         )
     edinet_options = args.edinet_cash_flow or bool(requests or labels)
+    if args.edinet_mirror is not None and not edinet_options:
+        raise ValueError("--edinet-mirror requires an EDINET source read")
     subjects = tuple(args.subject)
     requested_models = tuple(args.model)
     multiple_subjects = len(subjects) > 1
@@ -917,6 +938,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                     requests=requests,
                     labels=labels,
                     include_prior_annual=args.edinet_source_prior_annual,
+                    mirror=args.edinet_mirror,
                 )
                 if edinet_options
                 else {}
@@ -956,7 +978,9 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             raise ValueError("generation not found for the requested market")
         metadata, rows = saved
         shared_input = (
-            _EdinetResearchInput(metadata, stack) if multiple_subjects and edinet_options else None
+            _EdinetResearchInput(metadata, stack, args.edinet_mirror)
+            if multiple_subjects and edinet_options
+            else None
         )
         for subject in subjects:
             metadata.require_stock_target(subject)
@@ -987,6 +1011,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                             requests=requests,
                             labels=labels,
                             include_prior_annual=args.edinet_source_prior_annual,
+                            mirror=args.edinet_mirror,
                             shared_input=shared_input,
                         )
                         if edinet_options
