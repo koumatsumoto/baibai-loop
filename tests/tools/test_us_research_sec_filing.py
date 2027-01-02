@@ -65,6 +65,89 @@ def _args(output, target, **changes):
     return ["sec-filing", *(arg for pair in values.items() for arg in pair)]
 
 
+def _local_mirror(store, mirror, monkeypatch):
+    # Export the actual native fixture objects, not reconstructed receipts or heads.
+    for key, value in store.values.items():
+        if key == SEC_INTAKE_CURRENT_KEY or key.startswith(SEC_ORIGINAL_OBJECT_PREFIX):
+            path = mirror / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value.body)
+    digest = store.values[SEC_INTAKE_CURRENT_KEY].metadata["sha256"]
+    assert sha256((mirror / SEC_INTAKE_CURRENT_KEY).read_bytes()).hexdigest() == digest
+
+    def no_r2(*_args, **_kwargs):
+        pytest.fail("local SEC research constructed R2")
+
+    monkeypatch.setattr(cli, "Boto3R2Store", no_r2)
+    return ["--sec-mirror", str(mirror), digest]
+
+
+def test_local_mirror_returns_identical_original_packet_without_storage_calls(
+    monkeypatch, target, tmp_path, capsys
+):
+    store, wire, _, _ = _pending(monkeypatch, target, 503)
+    remote = tmp_path / "remote.json"
+    assert cli.main(_args(remote, target), now=target.price_close_at) == 0
+
+    args = _local_mirror(store, tmp_path / "mirror", monkeypatch)
+    operations = (store.get_keys[:], store.head_keys[:], store.put_keys[:], wire.starts[:])
+    local = tmp_path / "local.json"
+    assert cli.main(_args(local, target) + args, now=target.price_close_at) == 0
+    assert local.read_bytes() == remote.read_bytes()
+    assert stat.S_IMODE(local.stat().st_mode) == 0o600
+    assert operations == (store.get_keys, store.head_keys, store.put_keys, wire.starts)
+    assert tuple(capsys.readouterr()) == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        ("checkpoint_missing", "checkpoint_unverified"),
+        ("checkpoint_changed", "checkpoint_unverified"),
+        ("checkpoint_trailing", "checkpoint_unverified"),
+        ("original_missing", "original_unverified"),
+        ("original_changed", "original_unverified"),
+        ("original_outside", "original_unverified"),
+        ("period", "filing_mismatch"),
+        ("cutoff", "filing_after_cutoff"),
+    ],
+)
+def test_local_mirror_never_substitutes_sources_or_receipt_clocks(
+    damage, reason, monkeypatch, target, tmp_path, capsys
+):
+    store, _, issuer, _ = _pending(monkeypatch, target, 503)
+    mirror = tmp_path / "mirror"
+    args = _local_mirror(store, mirror, monkeypatch)
+    checkpoint = mirror / SEC_INTAKE_CURRENT_KEY
+    cover = issuer.filings[sec._ACC_A].cover
+    original = mirror / (SEC_ORIGINAL_OBJECT_PREFIX + cover.body_sha256)
+    changes = {}
+    if damage == "checkpoint_missing":
+        checkpoint.unlink()
+    elif damage == "checkpoint_changed":
+        checkpoint.write_bytes(checkpoint.read_bytes() + b"x")
+    elif damage == "checkpoint_trailing":
+        payload = checkpoint.read_bytes() + b"x"
+        checkpoint.write_bytes(payload)
+        args[-1] = sha256(payload).hexdigest()
+    elif damage == "original_missing":
+        original.unlink()
+    elif damage == "original_changed":
+        original.write_bytes(b"x" * cover.size)
+    elif damage == "original_outside":
+        outside = tmp_path / "outside"
+        original.rename(outside)
+        original.symlink_to(outside)
+    elif damage == "period":
+        changes["--period-end"] = "2025-09-30"
+    else:
+        changes["--cutoff"] = (cover.received_at - timedelta(microseconds=1)).isoformat()
+    output = tmp_path / "local.json"
+    assert cli.main(_args(output, target, **changes) + args, now=target.price_close_at) == 2
+    assert not output.exists()
+    assert tuple(capsys.readouterr()) == ("", f"FAIL retained SEC filing: {reason}\n")
+
+
 @pytest.mark.parametrize("status", [503, 200], ids=["transport_failure", "wrong_period_in_facts"])
 def test_reads_the_complete_primary_filing_while_companyfacts_is_still_pending(
     status, monkeypatch, target, tmp_path, capsys
@@ -182,6 +265,15 @@ def test_retained_original_bytes_require_the_matching_checkpoint_binding(
     assert wire.starts == requests
     assert store.put_keys == writes
     assert not store.delete_keys
+
+    local = tmp_path / "local.json"
+    args = _local_mirror(store, tmp_path / "mirror", monkeypatch)
+    assert cli.main(_args(local, target) + args, now=boundary) == 2
+    assert tuple(capsys.readouterr()) == (
+        "",
+        "FAIL retained SEC filing: checkpoint_binding_missing\n",
+    )
+    assert not local.exists()
 
 
 @pytest.mark.parametrize(
@@ -324,3 +416,13 @@ def test_retained_filing_respects_submissions_refresh_time(
     )
     assert wire.starts == requests
     assert store.put_keys == writes
+
+    local = tmp_path / "local.json"
+    args = _local_mirror(store, tmp_path / "mirror", monkeypatch)
+    assert cli.main(_args(local, target) + args, now=cutoff) == expected
+    assert capsys.readouterr().err == (
+        "FAIL retained SEC filing: filing_mismatch\n" if expected else ""
+    )
+    assert local.is_file() == (expected == 0)
+    if expected == 0:
+        assert local.read_bytes() == out.read_bytes()
