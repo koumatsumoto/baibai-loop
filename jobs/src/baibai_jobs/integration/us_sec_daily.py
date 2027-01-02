@@ -19,7 +19,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     CurrentListingMarket,
 )
 
-
 INCOMPLETE_SEC_REPLAY = ":incomplete:"
 
 
