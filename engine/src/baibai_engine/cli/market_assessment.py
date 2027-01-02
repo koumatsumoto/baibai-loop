@@ -71,6 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument("--credit", action="append", nargs=2, default=[], metavar=("SERIES", "DATE"))
     world.add_argument("--orders", action="append", nargs=2, default=[], metavar=("SERIES", "DATE"))
     world.add_argument("--wage", action="append", nargs=2, default=[], metavar=("BASIS", "DATE"))
+    world.add_argument(
+        "--personal-amount", action="append", nargs=2, default=[], metavar=("BASIS", "DATE")
+    )
     return parser
 
 
@@ -130,6 +133,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 or args.credit
                 or args.orders
                 or args.wage
+                or args.personal_amount
             ):
                 result = world_research_input(
                     body,
@@ -154,6 +158,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     credit=tuple((series, observed) for series, observed in args.credit),
                     orders=tuple((series, observed) for series, observed in args.orders),
                     wage=tuple((basis, observed) for basis, observed in args.wage),
+                    personal_amount=tuple(
+                        (basis, observed) for basis, observed in args.personal_amount
+                    ),
                 )
             else:
                 result = world_assessment_input(

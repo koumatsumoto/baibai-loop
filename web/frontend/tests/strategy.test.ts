@@ -1297,6 +1297,58 @@ describe('world country observation cards, separate from the stress hypothesis',
     expect(render(createElement(WorldObservationExample,{view:gapView}))).not.toContain('前3か月比')
   })
 
+  it('shows US real disposable personal income alongside consumption only with separate complete source receipts and month labels', () => {
+    // Source-shaped synthetic BEA/FRED monthly values, not a reconstructed historical or live figure.
+    const actual = (observed_at:string,value:number,received_at='2029-12-31T04:00:00Z')=>({observed_at,value,received_at})
+    const us_real_consumption = { unit:'real_billions_2017_usd_saar',latest:actual('2029-11-01',103.5),previous_year:actual('2028-11-01',100),
+      year_on_year_pct:100*(103.5/100-1),collection_checked_at:'2029-12-31T05:00:00Z',collection_sha256:'a'.repeat(64) }
+    const us_real_disposable_income = { unit:'real_billions_2017_usd_saar',latest:actual('2029-11-01',101.5,'2029-12-31T06:00:00Z'),
+      previous_year:actual('2028-11-01',100),year_on_year_pct:100*(101.5/100-1),collection_checked_at:'2029-12-31T07:00:00Z',collection_sha256:'b'.repeat(64) }
+    const witness={...market,us_real_consumption,us_real_disposable_income}
+    const view=parseStrategyView({...synthetic,market_observation:witness})
+    const info=vi.spyOn(infoHint,'InfoHint')
+    try {
+      const html=render(createElement(WorldObservationExample,{view}))
+      expect(html).toContain('実質消費・所得')
+      expect(html).toContain('同じ観測月')
+      expect(html).toContain('実質個人消費')
+      expect(html).toContain('実質可処分個人所得')
+      expect(html).toContain('+3.<span class="numeric-fraction">5</span>%')
+      expect(html).toContain('+1.<span class="numeric-fraction">5</span>%')
+      expect(html).toContain('2029/11')
+      const hints=info.mock.calls.filter(([props])=>props.label==='米国景気・資金調達の観測').map(([props])=>render(createElement('div',null,props.children))).join('')
+      expect(hints).toContain('https://fred.stlouisfed.org/series/PCEC96')
+      expect(hints).toContain('https://fred.stlouisfed.org/series/DSPIC96')
+      expect(hints).toContain('2029-12-31T05:00:00Z')
+      expect(hints).toContain('2029-12-31T07:00:00Z')
+      expect(hints).toContain('所得と消費の伸びの差から借入や貯蓄を推定しません')
+      const mismatch={...us_real_disposable_income,latest:actual('2029-10-01',101.5),previous_year:actual('2028-10-01',100)}
+      const diff=render(createElement(WorldObservationExample,{view:parseStrategyView({...synthetic,market_observation:{...witness,us_real_disposable_income:mismatch}})}))
+      expect(diff).toContain('観測月が異なる')
+      expect(diff).not.toContain('同じ観測月</span>')
+      const only=render(createElement(WorldObservationExample,{view:parseStrategyView({...synthetic,market_observation:{...witness,us_real_consumption:null,us_real_disposable_income:{...us_real_disposable_income,previous_year:null,year_on_year_pct:null}}})}))
+      expect(only).toContain('実質可処分個人所得')
+      expect(only).toContain('101.<span class="numeric-fraction">5</span>')
+      expect(only).toContain('十億ドル・年率')
+      expect(only).not.toContain('同じ観測月</span>')
+      const old=render(createElement(WorldObservationExample,{view:parseStrategyView({...synthetic,market_observation:{...witness,us_real_disposable_income:undefined}})}))
+      expect(old).toContain('実質個人消費')
+      expect(old).not.toContain('実質可処分個人所得')
+      expect(render(createElement(StrategyMap,{view}))).not.toContain('実質可処分個人所得')
+      expect(render(createElement(StrategyLab,{view}))).toBe(render(createElement(StrategyLab,{view:synthetic})))
+      for (const invalid of [
+        {...us_real_disposable_income,unit:'usd-million'},
+        {...us_real_disposable_income,collection_sha256:'invalid'},
+        {...us_real_disposable_income,collection_checked_at:'2029-12-31T23:30:00Z'},
+        {...us_real_disposable_income,collection_checked_at:'2029-12-31T05:30:00Z'},
+        {...us_real_disposable_income,latest:actual('2029-12-01',101.5)},
+        {...us_real_disposable_income,previous_year:actual('2028-10-01',100)},
+        {...us_real_disposable_income,previous_year:null},
+        {...us_real_disposable_income,year_on_year_pct:2},
+      ]) expect(()=>parseStrategyView({...synthetic,market_observation:{...witness,us_real_disposable_income:invalid}})).toThrow('Invalid strategy view')
+    } finally { info.mockRestore() }
+  })
+
   it('does not invent missing observations and refuses mismatched series units', () => {
     const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null, residential_price: null, new_long_term_loan_rate: null }
     const emptyHtml = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))

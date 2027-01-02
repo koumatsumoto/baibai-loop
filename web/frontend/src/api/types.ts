@@ -493,6 +493,7 @@ export interface MarketObservation {
   residential_price: ResidentialPriceComparison | null
   new_long_term_loan_rate: NewLongTermLoanRateComparison | null
   us_real_consumption: UsRealConsumptionComparison | null
+  us_real_disposable_income?: UsRealDisposableIncomeComparison | null
   renovation_orders?: RenovationOrdersComparison | null
   us_bank_delinquency?: UsBankDelinquencyObservation | null
   credit_conditions?: CreditConditions | null
@@ -868,6 +869,18 @@ export type UsBankDelinquencySeriesId = 'fred-drblacbs' | 'fred-drcclacbs'
  * BEA real personal consumption, monthly chained 2017 dollar annual rate.
  */
 export interface UsRealConsumptionComparison {
+  unit: 'real_billions_2017_usd_saar'
+  collection_checked_at: string
+  collection_sha256: string
+  latest: MarketPoint
+  previous_year: MarketPoint | null
+  year_on_year_pct: number | null
+}
+
+/**
+ * BEA real disposable personal income, not median or nominal household income.
+ */
+export interface UsRealDisposableIncomeComparison {
   unit: 'real_billions_2017_usd_saar'
   collection_checked_at: string
   collection_sha256: string

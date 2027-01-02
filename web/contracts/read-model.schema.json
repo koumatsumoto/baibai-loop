@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 45,
+  "schemaVersion": 46,
   "roots": {
     "opportunities/etf.json": "#/$defs/FundView",
     "opportunities/jp.json": "#/$defs/OpportunityView",
@@ -2626,6 +2626,17 @@
             }
           ]
         },
+        "us_real_disposable_income": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsRealDisposableIncomeComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "renovation_orders": {
           "anyOf": [
             {
@@ -4551,6 +4562,61 @@
         "year_on_year_pct"
       ],
       "title": "UsRealConsumptionComparison",
+      "type": "object"
+    },
+    "UsRealDisposableIncomeComparison": {
+      "additionalProperties": false,
+      "description": "BEA real disposable personal income, not median or nominal household income.",
+      "properties": {
+        "unit": {
+          "const": "real_billions_2017_usd_saar",
+          "title": "Unit",
+          "type": "string"
+        },
+        "collection_checked_at": {
+          "format": "date-time",
+          "title": "Collection Checked At",
+          "type": "string"
+        },
+        "collection_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Collection Sha256",
+          "type": "string"
+        },
+        "latest": {
+          "$ref": "#/$defs/MarketPoint"
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "year_on_year_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pct"
+        }
+      },
+      "required": [
+        "unit",
+        "collection_checked_at",
+        "collection_sha256",
+        "latest",
+        "previous_year",
+        "year_on_year_pct"
+      ],
+      "title": "UsRealDisposableIncomeComparison",
       "type": "object"
     },
     "WagePurchasingPower": {

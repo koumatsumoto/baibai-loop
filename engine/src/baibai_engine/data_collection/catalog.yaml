@@ -490,6 +490,12 @@ sources:
     provider: fred_csv
     provider_series_id: DRTSCILM
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DRTSCILM
+  fred-dspic96:
+    frequency: monthly
+    provider: fred_csv
+    provider_series_id: DSPIC96
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=DSPIC96
+    acquisition: on_demand
   fred-dtctlvenanm:
     frequency: monthly
     provider: fred_csv
