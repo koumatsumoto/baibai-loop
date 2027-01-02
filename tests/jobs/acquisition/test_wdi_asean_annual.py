@@ -26,6 +26,7 @@ from baibai_engine.data_collection.providers.world_wdi_asean_annual_document imp
 from baibai_engine.data_collection.receipts.native_sources.documents import store_document
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
+from baibai_jobs.acquisition import economic_cli
 from baibai_jobs.acquisition.economic_cli import main
 
 _RECEIVED = datetime(2027, 1, 2, 14, 44, tzinfo=UTC)
@@ -219,3 +220,83 @@ def test_wdi_named_on_demand_and_retained_latest_revision(tmp_path, monkeypatch,
     assert current_row["value_status"] == "missing"
     assert path.read_bytes() == before
     assert fetched.call_count == 1
+
+
+def test_offline_wdi_intake_is_exact_source_only_and_exclusive(tmp_path, monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("offline intake attempted acquisition or environment load")
+
+    monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
+    monkeypatch.setattr(world_wdi_asean_annual, "fetch_bytes", unexpected)
+    raw = tmp_path / "original.json"
+    original = _body()
+    raw.write_bytes(original)
+    digest = sha256(original).hexdigest()
+    clock = "2027-01-02T14:44:00.123456789Z"
+    packet = tmp_path / "new-packet"
+
+    def accept(*, sha=digest, url=SOURCE_URL, received=clock, output=packet):
+        return main(
+            [
+                "accept-wdi-annual",
+                "--raw",
+                str(raw),
+                "--raw-sha256",
+                sha,
+                "--source-url",
+                url,
+                "--received-at",
+                received,
+                "--output-dir",
+                str(output),
+            ]
+        )
+
+    for overrides, message in (
+        ({"sha": "0" * 64}, "SHA-256"),
+        ({"url": SOURCE_URL.replace("2017:2025", "2020:2025")}, "URL differs"),
+        ({"received": "2027-01-02T14:44:00"}, "timezone aware"),
+        ({"received": "2999-01-01T00:00:00Z"}, "not in the future"),
+    ):
+        assert accept(**overrides) == 1
+        assert message in capsys.readouterr().err
+        assert not packet.exists()
+    already = tmp_path / "existing"
+    already.mkdir()
+    sentinel = already / "sentinel"
+    sentinel.write_bytes(b"unchanged")
+    assert accept(output=already) == 1
+    assert sorted(already.iterdir()) == [sentinel]
+    assert sentinel.read_bytes() == b"unchanged"
+    capsys.readouterr()
+
+    assert accept() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == json.loads((packet / "result.json").read_text())
+    assert result["scope"] == "source_only_wdi_annual_receipt"
+    assert result["body_sha256"] == digest
+    assert result["original_received_at"] == clock
+    assert result["native_fetched_at"] == "2027-01-02T14:44:00.123456+00:00"
+    db = packet / "receipts.sqlite"
+    previous = db.read_bytes()
+    assert result["receipt_db_sha256"] == sha256(previous).hexdigest()
+    assert [
+        result[name]
+        for name in (
+            "documents",
+            "records",
+            "runs",
+            "record_confirmations",
+            "collection_confirmations",
+        )
+    ] == [1, 0, 0, 0, 0]
+    assert {item.name for item in packet.iterdir()} == {"receipts.sqlite", "result.json"}
+    assert raw.read_bytes() == original
+    assert accept() == 1
+    assert db.read_bytes() == previous
+    capsys.readouterr()
+    assert main(["read", SOURCE_ID, "--db", str(db), "--latest-retained", "--cutoff", clock]) == 0
+    retained = json.loads(capsys.readouterr().out)
+    assert retained["body_sha256"] == digest
+    assert len(retained["rows"]) == 54
+    assert db.read_bytes() == previous

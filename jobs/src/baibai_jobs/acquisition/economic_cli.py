@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -12,6 +13,7 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
+from stat import S_ISREG
 
 from baibai_engine.cli.environment import load_project_env
 from baibai_engine.data_collection.acquisition.policy import (
@@ -64,8 +66,17 @@ from baibai_engine.data_collection.providers.world_nbs_property_document import 
 from baibai_engine.data_collection.providers.world_nbs_property_document import (
     read_property_document,
 )
+from baibai_engine.data_collection.providers.world_wdi_asean_annual import (
+    accepted_document as accept_wdi_annual_document,
+)
+from baibai_engine.data_collection.providers.world_wdi_asean_annual_document import (
+    MAX_BYTES as WDI_MAX_BYTES,
+)
 from baibai_engine.data_collection.providers.world_wdi_asean_annual_document import (
     SOURCE_ID as WDI_ASEAN_ANNUAL,
+)
+from baibai_engine.data_collection.providers.world_wdi_asean_annual_document import (
+    SOURCE_URL as WDI_SOURCE_URL,
 )
 from baibai_engine.data_collection.providers.world_wdi_asean_annual_document import (
     read_annual_document,
@@ -76,6 +87,7 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
     latest_retained_document_date,
     read_documents,
     read_retained_document_receipts,
+    store_document,
 )
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_rechecks
 from baibai_engine.data_collection.receipts.native_sources.records import (
@@ -87,11 +99,13 @@ from baibai_engine.data_collection.receipts.native_sources.records import (
 from baibai_engine.data_collection.receipts.native_sources.store import (
     DEFAULT_DB_PATH,
     EconomicSchemaError,
+    initialize_database,
     open_read_only_connection,
     validate_current_schema,
 )
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
 from baibai_engine.primitives.time import JST
+from baibai_engine.storage.filesystem import write_private_bytes_new
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -141,6 +155,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="omit retained days without raw records (explicit null records remain)",
     )
     reading.add_argument("--db", required=True, type=Path)
+    accepting = commands.add_parser(
+        "accept-wdi-annual",
+        help="accept one already verified WDI original into a new private packet",
+    )
+    accepting.add_argument("--raw", required=True, type=Path)
+    accepting.add_argument("--raw-sha256", required=True)
+    accepting.add_argument("--source-url", required=True)
+    accepting.add_argument("--received-at", required=True)
+    accepting.add_argument("--output-dir", required=True, type=Path)
     refresh = commands.add_parser("refresh", help="acquire and save selected source records")
     refresh.add_argument("source_ids", nargs="*")
     refresh.add_argument("--group", choices=acquisition_groups())
@@ -388,6 +411,99 @@ def _read_bis_history(args: argparse.Namespace) -> dict[str, object]:
             for row in rows
         ],
     }
+
+
+def _accept_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
+    """Native offline intake only; the operator supplies the verified original receipt."""
+    if args.source_url != WDI_SOURCE_URL:
+        raise ValueError("WDI annual original URL differs")
+    received_at = datetime.fromisoformat(args.received_at)
+    if received_at.utcoffset() is None or received_at > datetime.now(UTC):
+        raise ValueError("WDI original receipt must be timezone aware and not in the future")
+
+    raw = args.raw
+    state = raw.lstat()
+    if not S_ISREG(state.st_mode) or not 0 < state.st_size <= WDI_MAX_BYTES:
+        raise ValueError("WDI original must be a bounded regular file")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    with os.fdopen(os.open(raw, flags), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino, opened.st_size) != (
+            state.st_dev,
+            state.st_ino,
+            state.st_size,
+        ):
+            raise ValueError("WDI original file identity changed")
+        body = stream.read(WDI_MAX_BYTES + 1)
+    body_sha256 = sha256(body).hexdigest()
+    if len(body) != state.st_size or body_sha256 != args.raw_sha256:
+        raise ValueError("WDI original SHA-256 or size differs")
+    document = accept_wdi_annual_document(body, received_at=received_at)
+
+    # This command cannot update an existing store or stage anything. Only a
+    # new private directory with a verified closed result is an accepted packet.
+    directory = args.output_dir
+    directory.mkdir(mode=0o700)
+    receipt_path = directory / "receipts.sqlite"
+    write_private_bytes_new(receipt_path, b"")
+    with closing(initialize_database(receipt_path)) as connection, connection:
+        if not store_document(connection, document):
+            raise ValueError("new WDI receipt was not stored")
+    with closing(open_read_only_connection(receipt_path)) as connection:
+        validate_current_schema(connection)
+        connection.execute("BEGIN")
+        receipts = tuple(
+            read_documents(
+                connection, document.source_id, request_key=document.request_key, cutoff=received_at
+            )
+        )
+        if receipts != (document,):
+            raise ValueError("WDI original receipt readback differs")
+        counts = tuple(
+            connection.execute(
+                "SELECT (SELECT COUNT(*) FROM economic_source_records), "
+                "(SELECT COUNT(*) FROM economic_source_documents), "
+                "(SELECT COUNT(*) FROM economic_source_runs), "
+                "(SELECT COUNT(*) FROM economic_source_record_confirmations), "
+                "(SELECT COUNT(*) FROM economic_source_collection_confirmations)"
+            ).fetchone()
+        )
+        if counts != (0, 1, 0, 0, 0):
+            raise ValueError("WDI receipt packet is not source-only")
+    if any(
+        receipt_path.with_name(receipt_path.name + suffix).exists()
+        for suffix in ("-wal", "-shm", "-journal")
+    ):
+        raise ValueError("WDI receipt packet is not a closed SQLite file")
+    result = {
+        "scope": "source_only_wdi_annual_receipt",
+        "source_id": document.source_id,
+        "request_key": document.request_key,
+        "source_url": document.source_url,
+        "body_sha256": body_sha256,
+        "body_bytes": len(body),
+        # The original clock text can record greater precision than the native
+        # SQLite receipt; this is the capture supplied by the operator.
+        "original_received_at": args.received_at,
+        "native_fetched_at": document.fetched_at.astimezone(UTC).isoformat(timespec="microseconds"),
+        "metadata": dict(document.metadata),
+        "receipt_db_sha256": sha256(receipt_path.read_bytes()).hexdigest(),
+        "documents": 1,
+        "records": 0,
+        "runs": 0,
+        "record_confirmations": 0,
+        "collection_confirmations": 0,
+    }
+    write_private_bytes_new(
+        directory / "result.json",
+        (json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n").encode(),
+    )
+    return result
 
 
 def _read_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
@@ -687,6 +803,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "read":
             print(json.dumps(_read_retained(args), ensure_ascii=False, allow_nan=False))
+            return 0
+        if args.command == "accept-wdi-annual":
+            print(json.dumps(_accept_wdi_annual(args), ensure_ascii=False, allow_nan=False))
             return 0
         load_project_env()
         source_ids = args.source_ids
