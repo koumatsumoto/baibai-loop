@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 44,
+  "schemaVersion": 45,
   "roots": {
     "opportunities/etf.json": "#/$defs/FundView",
     "opportunities/jp.json": "#/$defs/OpportunityView",
@@ -33,6 +33,152 @@
       ],
       "title": "AssessmentClaim",
       "type": "object"
+    },
+    "CapitalGoodsOrderPoint": {
+      "additionalProperties": false,
+      "description": "The currently adopted native-record gzip row, not original HTTP bytes.",
+      "properties": {
+        "observed_at": {
+          "format": "date",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "received_at": {
+          "format": "date-time",
+          "title": "Received At",
+          "type": "string"
+        },
+        "adopted_payload_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Adopted Payload Sha256",
+          "type": "string"
+        },
+        "checked_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Checked At"
+        }
+      },
+      "required": [
+        "observed_at",
+        "value",
+        "received_at",
+        "adopted_payload_sha256",
+        "checked_at"
+      ],
+      "title": "CapitalGoodsOrderPoint",
+      "type": "object"
+    },
+    "CapitalGoodsOrderSeries": {
+      "additionalProperties": false,
+      "description": "Nominal seasonally adjusted orders; each geography has a distinct scope/unit.",
+      "properties": {
+        "series_id": {
+          "$ref": "#/$defs/CapitalGoodsOrderSeriesId"
+        },
+        "source_id": {
+          "$ref": "#/$defs/CapitalGoodsOrderSourceId"
+        },
+        "unit": {
+          "$ref": "#/$defs/CapitalGoodsOrderUnit"
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CapitalGoodsOrderPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_month": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CapitalGoodsOrderPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CapitalGoodsOrderPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "month_on_month_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Month On Month Pct"
+        },
+        "year_on_year_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Year On Year Pct"
+        }
+      },
+      "required": [
+        "series_id",
+        "source_id",
+        "unit",
+        "latest",
+        "previous_month",
+        "previous_year",
+        "month_on_month_pct",
+        "year_on_year_pct"
+      ],
+      "title": "CapitalGoodsOrderSeries",
+      "type": "object"
+    },
+    "CapitalGoodsOrderSeriesId": {
+      "enum": [
+        "jp.machinery_orders",
+        "us.core_capex_orders"
+      ],
+      "type": "string"
+    },
+    "CapitalGoodsOrderSourceId": {
+      "enum": [
+        "estat-machinery-orders-core",
+        "fred-neworder"
+      ],
+      "type": "string"
+    },
+    "CapitalGoodsOrderUnit": {
+      "enum": [
+        "jpy-million",
+        "usd-million"
+      ],
+      "type": "string"
     },
     "Cohort": {
       "enum": [
@@ -2512,6 +2658,25 @@
             }
           ],
           "default": null
+        },
+        "capital_goods_orders": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CapitalGoodsOrderSeries"
+          },
+          "title": "Capital Goods Orders",
+          "type": "array"
+        },
+        "wage_purchasing_power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WagePurchasingPower"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -3223,6 +3388,33 @@
         "converted"
       ],
       "title": "PurchaseLotView",
+      "type": "object"
+    },
+    "RealWageWindowChange": {
+      "additionalProperties": false,
+      "description": "Change between adjacent three-month means of the official real wage index.",
+      "properties": {
+        "period_start": {
+          "format": "date",
+          "title": "Period Start",
+          "type": "string"
+        },
+        "period_end": {
+          "format": "date",
+          "title": "Period End",
+          "type": "string"
+        },
+        "change_pct": {
+          "title": "Change Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "period_start",
+        "period_end",
+        "change_pct"
+      ],
+      "title": "RealWageWindowChange",
       "type": "object"
     },
     "ReferenceCounts": {
@@ -4361,6 +4553,87 @@
       "title": "UsRealConsumptionComparison",
       "type": "object"
     },
+    "WagePurchasingPower": {
+      "additionalProperties": false,
+      "description": "Japan's same-month official nominal and real cash earnings, not disposable income.",
+      "properties": {
+        "period_month": {
+          "format": "date",
+          "title": "Period Month",
+          "type": "string"
+        },
+        "nominal_latest": {
+          "$ref": "#/$defs/MarketPoint"
+        },
+        "nominal_previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nominal_yoy_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Nominal Yoy Pct"
+        },
+        "real_latest": {
+          "$ref": "#/$defs/MarketPoint"
+        },
+        "real_previous_year": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarketPoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "real_yoy_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Real Yoy Pct"
+        },
+        "recent_real_change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RealWageWindowChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "period_month",
+        "nominal_latest",
+        "nominal_previous_year",
+        "nominal_yoy_pct",
+        "real_latest",
+        "real_previous_year",
+        "real_yoy_pct",
+        "recent_real_change"
+      ],
+      "title": "WagePurchasingPower",
+      "type": "object"
+    },
     "WarningView": {
       "properties": {
         "code": {
@@ -4694,6 +4967,10 @@
             "real_gdp_qoq",
             "real_gdp_yoy",
             "real_gdp_acceleration_pp",
+            "real_exports_qoq",
+            "real_exports_yoy",
+            "real_imports_qoq",
+            "real_imports_yoy",
             "headline_cpi_yoy",
             "policy_rate",
             "policy_rate_change_bp",

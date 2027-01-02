@@ -20,6 +20,10 @@ Metric = Literal[
     "real_gdp_qoq",
     "real_gdp_yoy",
     "real_gdp_acceleration_pp",
+    "real_exports_qoq",
+    "real_exports_yoy",
+    "real_imports_qoq",
+    "real_imports_yoy",
     "headline_cpi_yoy",
     "policy_rate",
     "policy_rate_change_bp",
@@ -143,6 +147,10 @@ class WorldObservation(_Record):
             in (
                 "real_gdp_qoq",
                 "real_gdp_yoy",
+                "real_exports_qoq",
+                "real_exports_yoy",
+                "real_imports_qoq",
+                "real_imports_yoy",
                 "headline_cpi_yoy",
                 "industrial_production_yoy",
                 "manufacturing_production_yoy",
@@ -164,6 +172,11 @@ class WorldObservation(_Record):
             raise ValueError("volume change requires a calendar month")
         if self.metric.startswith("real_gdp_") and self.frequency != "quarterly":
             raise ValueError("GDP comparison requires a common calendar quarter")
+        if (
+            self.metric.startswith(("real_exports_", "real_imports_"))
+            and self.frequency != "quarterly"
+        ):
+            raise ValueError("real trade comparison requires a common calendar quarter")
         if self.metric == "real_gdp_acceleration_pp" and self.unit != "percentage_point":
             raise ValueError("GDP acceleration is a percentage-point difference")
         if self.metric == "policy_rate_change_bp" and self.unit != "basis_point":

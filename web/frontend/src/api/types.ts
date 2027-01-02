@@ -7,6 +7,37 @@ export interface AssessmentClaim {
   source_ids?: string[]
 }
 
+/**
+ * The currently adopted native-record gzip row, not original HTTP bytes.
+ */
+export interface CapitalGoodsOrderPoint {
+  observed_at: string
+  value: number
+  received_at: string
+  adopted_payload_sha256: string
+  checked_at: string | null
+}
+
+/**
+ * Nominal seasonally adjusted orders; each geography has a distinct scope/unit.
+ */
+export interface CapitalGoodsOrderSeries {
+  series_id: CapitalGoodsOrderSeriesId
+  source_id: CapitalGoodsOrderSourceId
+  unit: CapitalGoodsOrderUnit
+  latest: CapitalGoodsOrderPoint | null
+  previous_month: CapitalGoodsOrderPoint | null
+  previous_year: CapitalGoodsOrderPoint | null
+  month_on_month_pct: number | null
+  year_on_year_pct: number | null
+}
+
+export type CapitalGoodsOrderSeriesId = 'jp.machinery_orders' | 'us.core_capex_orders'
+
+export type CapitalGoodsOrderSourceId = 'estat-machinery-orders-core' | 'fred-neworder'
+
+export type CapitalGoodsOrderUnit = 'jpy-million' | 'usd-million'
+
 export type Cohort = 'both' | 'baseline_only' | 'proposal_only' | 'neither' | 'unknown'
 
 /**
@@ -465,6 +496,8 @@ export interface MarketObservation {
   renovation_orders?: RenovationOrdersComparison | null
   us_bank_delinquency?: UsBankDelinquencyObservation | null
   credit_conditions?: CreditConditions | null
+  capital_goods_orders?: CapitalGoodsOrderSeries[]
+  wage_purchasing_power?: WagePurchasingPower | null
 }
 
 /**
@@ -588,6 +621,15 @@ export interface PurchaseLotView {
   quantity: string
   cost_yen: number
   converted: boolean
+}
+
+/**
+ * Change between adjacent three-month means of the official real wage index.
+ */
+export interface RealWageWindowChange {
+  period_start: string
+  period_end: string
+  change_pct: number
 }
 
 export interface ReferenceCounts {
@@ -834,6 +876,20 @@ export interface UsRealConsumptionComparison {
   year_on_year_pct: number | null
 }
 
+/**
+ * Japan's same-month official nominal and real cash earnings, not disposable income.
+ */
+export interface WagePurchasingPower {
+  period_month: string
+  nominal_latest: MarketPoint
+  nominal_previous_year: MarketPoint | null
+  nominal_yoy_pct: number | null
+  real_latest: MarketPoint
+  real_previous_year: MarketPoint | null
+  real_yoy_pct: number | null
+  recent_real_change: RealWageWindowChange | null
+}
+
 export interface WarningView {
   code: string
   scope: string
@@ -894,7 +950,7 @@ export interface WorldFxQuote {
  */
 export interface WorldObservation {
   area_id: string
-  metric: 'real_gdp_qoq' | 'real_gdp_yoy' | 'real_gdp_acceleration_pp' | 'headline_cpi_yoy' | 'policy_rate' | 'policy_rate_change_bp' | 'industrial_production_yoy' | 'manufacturing_production_yoy' | 'retail_trade_volume_yoy' | 'pmi_manufacturing' | 'pmi_services'
+  metric: 'real_gdp_qoq' | 'real_gdp_yoy' | 'real_gdp_acceleration_pp' | 'real_exports_qoq' | 'real_exports_yoy' | 'real_imports_qoq' | 'real_imports_yoy' | 'headline_cpi_yoy' | 'policy_rate' | 'policy_rate_change_bp' | 'industrial_production_yoy' | 'manufacturing_production_yoy' | 'retail_trade_volume_yoy' | 'pmi_manufacturing' | 'pmi_services'
   period_start: string
   period_end: string
   frequency: 'quarterly' | 'monthly' | 'daily'

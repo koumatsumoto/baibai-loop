@@ -106,6 +106,14 @@ function usBankDelinquency(value: unknown): boolean {
   return valid && quarters.length > 0 && Math.max(...quarters) - Math.min(...quarters) <= 21
 }
 
+type MonthlyPoint = Record<string, unknown> & { observed_at: string, received_at: string, value: number }
+const observationMonth = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
+
+function monthlyPoint(raw: unknown, asOf: string): raw is MonthlyPoint {
+  return record(raw) && marketPoint(raw) && typeof raw.observed_at === 'string' && raw.observed_at.endsWith('-01')
+    && raw.observed_at <= asOf && formatJstDateTime(raw.received_at as string).slice(0, 10) <= asOf
+}
+
 const CREDIT_CONDITIONS = [
   'boj-stock-short-loan-rate', 'boj-stock-long-loan-rate', 'boj-tankan-sme-funding-position',
   'boj-tankan-sme-lending-attitude', 'fred-drtscilm',
@@ -113,10 +121,7 @@ const CREDIT_CONDITIONS = [
 
 function creditConditions(value: unknown, asOf: string, newLoan: unknown): boolean {
   if (!record(value) || !Array.isArray(value.series) || value.series.length !== CREDIT_CONDITIONS.length) return false
-  const month = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
-  const point = (raw: unknown): raw is { observed_at: string, received_at: string, value: number } =>
-    record(raw) && marketPoint(raw) && typeof raw.observed_at === 'string' && raw.observed_at.endsWith('-01')
-    && raw.observed_at <= asOf && formatJstDateTime(raw.received_at as string).slice(0, 10) <= asOf
+  const point = (raw: unknown): raw is MonthlyPoint => monthlyPoint(raw, asOf)
   const samePoint = (a: unknown, b: unknown) => point(a) && point(b) && a.observed_at === b.observed_at
     && a.value === b.value && Date.parse(a.received_at) === Date.parse(b.received_at)
   const valid = value.series.every((row, index) => {
@@ -137,7 +142,7 @@ function creditConditions(value: unknown, asOf: string, newLoan: unknown): boole
     if (!nullable(row.latest, periodPoint) || !nullable(row.comparison, periodPoint)) return false
     if (!point(row.latest)) return row.comparison === null && row.change_pp === null
     if (!point(row.comparison)) return row.comparison === null && row.change_pp === null
-    return month(row.latest.observed_at) - month(row.comparison.observed_at) === offset
+    return observationMonth(row.latest.observed_at) - observationMonth(row.comparison.observed_at) === offset
       && (!isSloos || checked !== null || Date.parse(row.latest.received_at) === Date.parse(row.comparison.received_at))
       && row.change_pp === row.latest.value - row.comparison.value
   })
@@ -154,6 +159,56 @@ function creditConditions(value: unknown, asOf: string, newLoan: unknown): boole
   return record(newLoan) && retained(common.new_long_term, newLoan.latest)
     && record(value.series[1]) && retained(common.stock_long_term, value.series[1].latest)
     && (common.stock_short_term === null || record(value.series[0]) && retained(common.stock_short_term, value.series[0].latest))
+}
+
+const ORDER_SERIES = [
+  ['jp.machinery_orders', 'estat-machinery-orders-core', 'jpy-million'],
+  ['us.core_capex_orders', 'fred-neworder', 'usd-million'],
+] as const
+
+function capitalGoodsOrders(value: unknown, asOf: string): boolean {
+  if (!Array.isArray(value)) return false
+  if (value.length === 0) return true
+  if (value.length !== ORDER_SERIES.length) return false
+  const point = (raw: unknown): raw is MonthlyPoint =>
+    record(raw) && monthlyPoint(raw, asOf) && observationMonth(raw.observed_at) < observationMonth(asOf) && raw.value > 0
+    && digest(raw.adopted_payload_sha256) && nullable(raw.checked_at, checked => isZonedTimestamp(checked)
+      && Date.parse(checked) >= Date.parse(raw.received_at) && formatJstDateTime(checked).slice(0, 10) <= asOf)
+  return value.every((row, index) => {
+    const identity = ORDER_SERIES[index]!
+    if (!record(row) || row.series_id !== identity[0] || row.source_id !== identity[1] || row.unit !== identity[2]
+      || !nullable(row.latest, point) || !nullable(row.previous_month, point) || !nullable(row.previous_year, point)) return false
+    const compare = (prior: unknown, change: unknown, offset: number) =>
+      prior === null ? change === null : point(row.latest) && point(prior)
+      && observationMonth(row.latest.observed_at) - observationMonth(prior.observed_at) === offset
+      && change === 100 * (row.latest.value / prior.value - 1)
+    return compare(row.previous_month, row.month_on_month_pct, 1) && compare(row.previous_year, row.year_on_year_pct, 12)
+  }) && value.some(row => record(row) && point(row.latest))
+}
+
+function wagePurchasingPower(value: unknown, asOf: string, realSeries: unknown): boolean {
+  if (!record(value) || !record(realSeries) || !Array.isArray(realSeries.points)
+    || !isCalendarDay(value.period_month) || !value.period_month.endsWith('-01')
+    || observationMonth(value.period_month) >= observationMonth(asOf)) return false
+  const point = (raw: unknown): raw is MonthlyPoint => monthlyPoint(raw, asOf) && raw.value > 0
+  const period = value.period_month
+  const pair = (latest: unknown, prior: unknown, change: unknown) => point(latest) && latest.observed_at === period
+    && (prior === null ? change === null : point(prior) && observationMonth(period) - observationMonth(prior.observed_at) === 12
+      && change === 100 * (latest.value / prior.value - 1))
+  if (!pair(value.nominal_latest, value.nominal_previous_year, value.nominal_yoy_pct)
+    || !pair(value.real_latest, value.real_previous_year, value.real_yoy_pct) || !point(value.real_latest)) return false
+  const real = value.real_latest
+  const actual = realSeries.points.filter(point)
+  if (!actual.some(row => row.observed_at === real.observed_at && row.value === real.value
+    && Date.parse(row.received_at) === Date.parse(real.received_at))) return false
+  const last = observationMonth(period)
+  const sixMonths = Array.from({ length: 6 }, (_, offset) => actual.find(row => observationMonth(row.observed_at) === last - 5 + offset))
+  if (sixMonths.some(row => row === undefined)) return value.recent_real_change === null
+  const recent = value.recent_real_change
+  // The producer owns the six-month arithmetic; validate its exact available window.
+  return record(recent) && isCalendarDay(recent.period_start) && recent.period_start.endsWith('-01')
+    && observationMonth(recent.period_start) === last - 2 && recent.period_end === period
+    && typeof recent.change_pct === 'number' && Number.isFinite(recent.change_pct)
 }
 
 export function marketObservation(value: unknown): boolean {
@@ -177,5 +232,7 @@ export function marketObservation(value: unknown): boolean {
     && (value.renovation_orders === undefined || nullable(value.renovation_orders, renovationOrders))
     && (value.us_bank_delinquency === undefined || nullable(value.us_bank_delinquency, usBankDelinquency))
     && (value.credit_conditions === undefined || nullable(value.credit_conditions, item => creditConditions(item, value.as_of as string, value.new_long_term_loan_rate)))
+    && (value.capital_goods_orders === undefined || capitalGoodsOrders(value.capital_goods_orders, value.as_of as string))
+    && (value.wage_purchasing_power === undefined || nullable(value.wage_purchasing_power, item => wagePurchasingPower(item, value.as_of as string, series[4])))
 }
 

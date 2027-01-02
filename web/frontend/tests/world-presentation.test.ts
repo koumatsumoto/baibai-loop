@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { WorldFxFrame, WorldTicObservation, WorldView } from '../src/api/types'
 import { WorldFxPanel } from '../src/components/WorldFxPanel'
 import { WorldCapitalCard, WorldCountryDetail, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, ticComparison } from '../src/lib/world-presentation'
+import { growthBand, growthObservation, growthRateLabel, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -334,6 +334,46 @@ describe('world observation presentation', () => {
     expect(detail('JP', insufficient)).toContain('+7.<span class="numeric-fraction">3</span>%')
     expect(detail('ID', insufficient)).toContain('この経済圏は未観測')
     expect(detail('JP', insufficient)).not.toContain('経済圏別の小売数量・同月比較')
+  })
+  it('compares actual real goods/services trade only in the fixed GDP quarter and retains partial and older observations separately', () => {
+    // Source-shaped synthetic P6/P7 rows with an exact prior-quarter non-substitution witness.
+    const volumeReceipt = { ...receipt, source_id: 'world_oecd_g20_trade_volume' }
+    const tradeRow = (areaId: string, metric: typeof REAL_TRADE_METRICS[number][number], value: number | null,
+      period = '2030-07-01', end = '2030-09-30', provisional = false): Observation => ({
+      ...observation(areaId, metric, value, period, end),
+      receipt: volumeReceipt, definition: '合成 real goods/services chained volume; source observation status ' + (provisional ? 'P' : 'A'),
+    })
+    const macro = [
+      ...['JP','US','DE','EA'].flatMap(areaId => REAL_TRADE_METRICS.flat().map((metric, index) =>
+        tradeRow(areaId, metric, index === 0 ? -1.3 : index === 1 ? 4.4 : index === 2 ? 3.5 : -2.1, undefined, undefined, areaId === 'DE'))),
+      tradeRow('ID','real_exports_qoq',1.9), tradeRow('ID','real_imports_qoq',null),
+      tradeRow('CN','real_exports_qoq',9.9,'2030-04-01','2030-06-30'),
+    ]
+    const witness = { ...view, macro: [...view.macro, ...macro] }
+    const common = realTradeComparison(witness,'JP')!
+    expect(common.quarter).toBe('2030-07-01')
+    expect(common.count).toBe(4)
+    expect(common.extent).toEqual([5,4])
+    expect(common.selected.real_exports_qoq?.value).toBe(-1.3)
+    expect(common.selected.real_imports_yoy?.value).toBe(-2.1)
+    expect(realTradeComparison(witness,'CN')?.selected.real_exports_qoq).toBeUndefined()
+    const detail = (id: string, source=witness) => rendered(createElement(WorldCountryDetail, { view: source, area: areas.find(row=>row.area_id===id)! }))
+    const jp = detail('JP')
+    expect(jp).toContain('国民経済計算 · 2030年 Q3 · 4指標実測 4/28圏')
+    expect(jp).toContain('-1.<span class="numeric-fraction">3</span>%')
+    expect(jp).toContain('+4.<span class="numeric-fraction">4</span>%')
+    expect(jp).toContain('+3.<span class="numeric-fraction">5</span>%')
+    expect(jp).toContain('-2.<span class="numeric-fraction">1</span>%')
+    expect(jp).toContain('財・サービス輸出')
+    expect(jp).toContain('財・サービス輸入')
+    expect(detail('EA')).toContain('ユーロ圏21か国（EA21）')
+    expect(detail('DE')).toContain('暫定値を含む')
+    expect(detail('CN')).not.toContain('9.<span class="numeric-fraction">9</span>%')
+    expect(detail('ID')).toContain('未確認')
+    const absent = { ...view, macro: [...view.macro, tradeRow('JP','real_exports_qoq',7.7,'2030-04-01','2030-06-30')] }
+    expect(detail('JP',absent)).toContain('GDPと同じ四半期は未観測です。')
+    expect(detail('JP',absent)).not.toContain('7.<span class="numeric-fraction">7</span>%')
+    expect(detail('JP',view)).not.toContain('実質輸出・輸入')
   })
   it('plots same-receipt quarters without filling a gap or combining a different source vintage', () => {
     const earlier = observation('JP', 'real_gdp_qoq', 0, '2030-01-01', '2030-03-31')
