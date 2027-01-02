@@ -13,6 +13,7 @@ from tests.engine.data_collection.providers.test_cao_consumer_confidence import 
     SOURCE,
     workbook,
 )
+from tests.helpers.native_handoff import publish_fixture_input
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.acquisition import policy
@@ -28,7 +29,7 @@ from baibai_engine.data_collection.receipts.native_sources.planning_inputs impor
     validate_planning_input,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
-from baibai_jobs.acquisition.source_inputs import load_input, publish_input
+from baibai_jobs.acquisition.source_inputs import load_input
 from baibai_jobs.integration.economic_handoff import acquire, selected_sources
 
 OLD = "estat-consumer-confidence-ci"
@@ -93,7 +94,7 @@ def test_next_common_republishes_both_scoped_inputs_without_reacquiring(tmp_path
     remote = MemoryR2Store()
     inputs = {}
     for group in ("economic-estat", GROUP):
-        publish_input(
+        publish_fixture_input(
             remote,
             economic=canonical,
             identity="direct-cci",

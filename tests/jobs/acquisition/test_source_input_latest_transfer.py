@@ -7,7 +7,7 @@ import json
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from tests.helpers.r2_store import MemoryR2Store
@@ -82,6 +82,19 @@ def physical(manifest: dict[str, object]) -> str:
     return str(manifest.get("planning_key") or manifest["receipt_key"])
 
 
+def select_legacy_alias(remote, previous, stage, *, group=GROUP, etag):
+    """A retained same-body selection issued before the single-owner reuse contract."""
+    manifest = stage_data(remote, previous)
+    generations = {"economic_etag": etag}
+    manifest["result"]["canonical_generations"] = generations
+    remote.store_object(manifest_key(stage), json.dumps(manifest).encode())
+    remote.store_object(
+        input_key(group),
+        json.dumps({"stage_id": stage, "canonical_generations": generations}).encode(),
+    )
+    return stage
+
+
 def insert_day(path: Path, day: date) -> None:
     with closing(sqlite_store.open_connection(path)) as conn, conn:
         store_snapshot(
@@ -102,15 +115,15 @@ def subject(tmp_path):
     insert_day(source, DAY)
     remote.store_object(RAW, b"raw-original")
 
-    def publish(identity, *, group=GROUP, asof=DAY, etag="v1", retire=False, guard=lambda: None):
+    def publish(identity, *, group=GROUP, asof=DAY, etag="v1", guard=lambda: None):
         return publish_input(
-            GuardedInputStore(remote, guard) if retire else remote,
+            GuardedInputStore(remote, guard),
             economic=source,
             group=group,
             asof=asof,
             identity=identity,
             generations={"economic_etag": etag},
-            economic_readback=tmp_path / ("publication-" + identity) if retire else None,
+            economic_readback=tmp_path / ("publication-" + group + "-" + identity),
         )
 
     return remote, source, publish
@@ -130,7 +143,7 @@ def inspect_bound(tmp_path, remote, location, stage, *, asof, etag, expected_day
 
 
 @pytest.mark.parametrize("binding", ["asof_only", "etag_only"])
-def test_same_projection_does_not_justify_suppressing_new_binding(subject, tmp_path, binding):
+def test_same_projection_keeps_original_planning_binding(subject, tmp_path, binding):
     remote, _, publish = subject
     a = publish("a")
     before = list(remote.put_keys)
@@ -138,16 +151,14 @@ def test_same_projection_does_not_justify_suppressing_new_binding(subject, tmp_p
     assert remote.put_keys == before
     asof = DAY + timedelta(days=1) if binding == "asof_only" else DAY
     etag = "v2" if binding == "etag_only" else "v1"
-    b = publish("b", asof=asof, etag=etag)
-    assert b != a
-    assert remote.put_keys[len(before) :] == [manifest_key(b), input_key(GROUP)]
-    data_a, data_b = stage_data(remote, a), stage_data(remote, b)
-    assert physical(data_a) == physical(data_b)
-    assert data_b["receipt_format"] == "jquants-acquisition-input-v1"
-    assert "planning_key" in data_b
-    assert "receipt_key" not in data_b
-    assert data_b["result"]["created_at"] >= data_a["result"]["created_at"]
-    inspect_bound(tmp_path, remote, "b", b, asof=asof, etag=etag, expected_days=[DAY])
+    original = stage_data(remote, a)
+    assert publish("b", asof=asof, etag=etag) == a
+    assert remote.put_keys == before
+    assert stage_data(remote, a) == original
+    assert original["receipt_format"] == "jquants-acquisition-input-v1"
+    assert "planning_key" in original
+    assert "receipt_key" not in original
+    inspect_bound(tmp_path, remote, "b", a, asof=DAY, etag="v1", expected_days=[DAY])
 
 
 @pytest.mark.parametrize("expected_stage", [False, True])
@@ -161,9 +172,9 @@ def test_a_body_borrowed_by_b_remains_live_until_c_then_retry_exact_latest_set(
     remote, source, publish = subject
     a = publish("a")
     a_body = physical(stage_data(remote, a))
-    b = publish("b", etag="v2")
+    b = select_legacy_alias(remote, a, GROUP + "-b", etag="v2")
     assert physical(stage_data(remote, b)) == a_body
-    # Completion of A→B retires A's manifest, but not the exact cross-stage object.
+    # A was already detached by the historical writer, but its body remains selected.
     del remote.values[manifest_key(a)]
     assert a_body in remote.values
     inspect_bound(tmp_path, remote, "before", b, asof=DAY, etag="v2", expected_days=[DAY])
@@ -193,8 +204,8 @@ def test_a_body_borrowed_by_b_remains_live_until_c_then_retry_exact_latest_set(
             expected_days=[DAY, next_day],
         )
         # B→C retires exactly B's manifest and B's now unreachable body under A.
-        del remote.values[manifest_key(b)]
-        del remote.values[a_body]
+        assert not {manifest_key(b), a_body}.intersection(remote.values)
+        assert remote.delete_keys == [a_body, manifest_key(b)]
 
     remote.interrupt = advance
     if expected_stage:
@@ -225,7 +236,7 @@ def test_receipt_key_missing_manifest_not_confused_with_fred_raw_wire_format(sub
     def advance(phase, requested):
         if (phase, requested) == ("manifest_get", manifest_key(a)):
             remote.interrupt = None
-            b = publish("b-fred", group=FRED, etag="v2")
+            b = select_legacy_alias(remote, a, FRED + "-b-fred", group=FRED, etag="v2")
             manifest = stage_data(remote, b)
             assert manifest["receipt_key"] == body
             assert "planning_key" not in manifest
@@ -254,7 +265,12 @@ def test_advancing_pointer_does_not_hide_old_corruption_or_transport_errors(
             return
         remote.interrupt = None
         insert_day(source, DAY + timedelta(days=1))
-        publish("next", etag="v2")
+        # The successor is confirmed, while the detached old body is still present.
+        with (
+            patch.object(remote, "delete_object", side_effect=R2Error("cleanup unconfirmed")),
+            pytest.raises(R2Error, match="cleanup unconfirmed"),
+        ):
+            publish("next", etag="v2")
         if failure in {"unknown_status", "403"}:
             raise R2Error(
                 "read operation failed", http_status=None if failure == "unknown_status" else 403
@@ -291,6 +307,7 @@ def test_current_missing_body_fails_even_if_only_pointer_metadata_was_rewritten(
                 remote.store_object(key, json.dumps(pointer).encode())
             del remote.values[a_body]
 
+    remote.get_keys.clear()
     remote.interrupt = remove
     with pytest.raises(LakePublishError):
         load_input(remote, GROUP, tmp_path / "missing.sqlite", tmp_path / "missing")
@@ -306,7 +323,7 @@ def test_retry_is_bounded_when_two_new_stages_overtake_reader(subject, tmp_path)
 
     def shift_from(stage, next_stage, etag, next_hook):
         remote.interrupt = None
-        publish(next_stage, etag=etag)
+        select_legacy_alias(remote, stage, GROUP + "-" + next_stage, etag=etag)
         del remote.values[manifest_key(stage)]
         writer()
         remote.interrupt = next_hook
@@ -338,7 +355,7 @@ def test_intact_bound_read_is_not_a_final_head_fence(subject, tmp_path, strict):
         if (phase, key) == ("body_get", a_body):
             remote.interrupt = None
             # B reuses A: the acquired input is still a correct snapshot, but not current.
-            publish("b", etag="v2")
+            select_legacy_alias(remote, a, GROUP + "-b", etag="v2")
 
     remote.interrupt = advance
     inspect_bound(
@@ -362,7 +379,20 @@ def test_advancing_pointer_does_not_hide_invalid_old_binding_or_format(subject, 
             return
         remote.interrupt = None
         insert_day(source, DAY + timedelta(days=1))
-        publish("b", etag="v2")
+        original_delete = remote.delete_object
+
+        def detach_body_only(key):
+            if key == manifest_key(a):
+                raise R2Error("manifest cleanup unconfirmed")
+            original_delete(key)
+
+        # The successor is confirmed and old body absent, but its manifest remains.
+        with (
+            patch.object(remote, "delete_object", detach_body_only),
+            pytest.raises(R2Error, match="manifest cleanup unconfirmed"),
+        ):
+            publish("b", etag="v2")
+        assert a_body not in remote.values
         record = stage_data(remote, a)
         if invalid == "generations":
             record["result"]["canonical_generations"] = {"economic_etag": "inconsistent"}
@@ -373,7 +403,6 @@ def test_advancing_pointer_does_not_hide_invalid_old_binding_or_format(subject, 
         else:
             record["receipt_bytes"] = 0 if invalid == "zero_size" else -1
         remote.store_object(manifest_key(a), json.dumps(record).encode())
-        del remote.values[a_body]
 
     remote.interrupt = corrupt
     if invalid == "format":
@@ -387,50 +416,18 @@ def test_advancing_pointer_does_not_hide_invalid_old_binding_or_format(subject, 
     assert not (tmp_path / "bad.sqlite").exists()
 
 
-def test_lost_ack_noncurrent_uuid_can_still_supply_current_input(subject, tmp_path, monkeypatch):
-    remote, source, publish = subject
-    a = publish("a")
-    a_body = physical(stage_data(remote, a))
-    next_day = DAY + timedelta(days=1)
-    insert_day(source, next_day)
-    actual = remote.put_file
-    ptr = input_key(GROUP)
-
-    def lose_ack(key, *args, **kwargs):
-        result = actual(key, *args, **kwargs)
-        if key == ptr:
-            monkeypatch.setattr(remote, "put_file", actual)
-            publish("c", etag="v3")  # Commits C using B before B sees the response.
-            raise R2Error("test: B committed, but response was lost")
-        return result
-
-    monkeypatch.setattr(remote, "put_file", lose_ack)
-    with pytest.raises(R2Error, match="response was lost"):
-        publish("b", etag="v2")
-    b = GROUP + "-b"
-    c = GROUP + "-c"
-    b_body = physical(stage_data(remote, b))
-    assert b_body != a_body
-    assert physical(stage_data(remote, c)) == b_body
-    assert json.loads(remote.values[ptr].body)["stage_id"] == c
-    # A stage being noncurrent does not imply owning no live data.
-    del remote.values[manifest_key(b)]
-    inspect_bound(tmp_path, remote, "safe", c, asof=DAY, etag="v3", expected_days=[DAY, next_day])
-    del remote.values[b_body]  # A naive cleanup of the lost ACK's UUID is destructive.
-    with pytest.raises(LakePublishError, match="body is missing"):
-        load_input(remote, GROUP, None, tmp_path / "broken", expected_stage=c)
-
-
 def test_same_asof_etag_still_compares_real_projection_bytes(subject, tmp_path):
     remote, source, publish = subject
     a = publish("a")
+    body_a = physical(stage_data(remote, a))
     before = list(remote.put_keys)
     next_day = DAY + timedelta(days=1)
     insert_day(source, next_day)
     b = publish("b")
     assert b != a
     body_b = physical(stage_data(remote, b))
-    assert physical(stage_data(remote, a)) != body_b
+    assert body_a != body_b
+    assert remote.delete_keys == [body_a, manifest_key(a)]
     assert remote.put_keys[len(before) :] == [body_b, manifest_key(b), input_key(GROUP)]
     inspect_bound(
         tmp_path,
@@ -446,7 +443,7 @@ def test_same_asof_etag_still_compares_real_projection_bytes(subject, tmp_path):
 @pytest.mark.parametrize("fault", ["missing-date", "invalid-date", "creation-clock", "extra"])
 def test_identical_body_does_not_reuse_malformed_issued_metadata(subject, fault):
     remote, _, publish = subject
-    a = publish("a", retire=True)
+    a = publish("a")
     original = stage_data(remote, a)
     body_a = physical(original)
     result = original["result"]
@@ -460,7 +457,7 @@ def test_identical_body_does_not_reuse_malformed_issued_metadata(subject, fault)
         result["unexpected"] = True
     remote.store_object(manifest_key(a), json.dumps(original).encode())
 
-    b = publish("b", retire=True, etag="v2")
+    b = publish("b", etag="v2")
     assert b != a
     assert physical(stage_data(remote, b)) == body_a
     assert remote.delete_keys == [manifest_key(a)]
@@ -468,12 +465,12 @@ def test_identical_body_does_not_reuse_malformed_issued_metadata(subject, fault)
 
 def test_economic_retirement_preserves_a_body_shared_by_the_selected_stage(subject):
     remote, source, publish = subject
-    a = publish("a", retire=True)
+    a = publish("a")
     body_a = physical(stage_data(remote, a))
     unrelated = publish("unrelated", group=FRED)
     fred = manifest_key(unrelated)
     # A previous writer could advance a pointer on ETag changes alone.
-    b = publish("b", etag="v2")
+    b = select_legacy_alias(remote, a, GROUP + "-b", etag="v2")
     assert physical(stage_data(remote, b)) == body_a
     pointer = input_key(GROUP)
     selection = json.loads(remote.values[pointer].body)
@@ -483,11 +480,11 @@ def test_economic_retirement_preserves_a_body_shared_by_the_selected_stage(subje
     }
     remote.store_object(pointer, json.dumps(selection).encode())
     before = list(remote.put_keys)
-    assert publish("same", retire=True, etag="v3") == b
+    assert publish("same", etag="v3") == b
     assert remote.put_keys == before
     assert remote.delete_keys == [manifest_key(a)]
     insert_day(source, DAY + timedelta(days=1))
-    c = publish("c", retire=True, etag="v3")
+    c = publish("c", etag="v3")
     assert physical(stage_data(remote, c)) != body_a
     assert remote.delete_keys == [manifest_key(a), body_a, manifest_key(b)]
     assert set(remote.values) == {
@@ -504,7 +501,7 @@ def test_economic_retirement_preserves_a_body_shared_by_the_selected_stage(subje
 @pytest.mark.parametrize("outcome", ["known-conflict", "committed-timeout", "readback"])
 def test_retirement_waits_for_pointer_cas_and_full_body_readback(subject, monkeypatch, outcome):
     remote, source, publish = subject
-    a = publish("a", retire=True)
+    a = publish("a")
     old_body = physical(stage_data(remote, a))
     insert_day(source, DAY + timedelta(days=1))
     before = set(remote.values)
@@ -528,7 +525,7 @@ def test_retirement_waits_for_pointer_cas_and_full_body_readback(subject, monkey
 
         remote.interrupt = interrupted
     with pytest.raises(LakePublishError):
-        publish("b", retire=True, etag="v2")
+        publish("b", etag="v2")
     assert not remote.delete_keys
     assert before <= set(remote.values)
     if outcome == "known-conflict":
@@ -540,7 +537,7 @@ def test_retirement_waits_for_pointer_cas_and_full_body_readback(subject, monkey
     remote.interrupt = None
     monkeypatch.setattr(remote, "put_file", original_put)
     before_puts = list(remote.put_keys)
-    assert publish("recover-b", retire=True, etag="v3") == f"{GROUP}-b"
+    assert publish("recover-b", etag="v3") == f"{GROUP}-b"
     assert remote.put_keys == before_puts
     assert remote.delete_keys == [old_body, manifest_key(a)]
     assert physical(stage_data(remote, f"{GROUP}-b")) in remote.values
@@ -551,7 +548,7 @@ def test_old_body_payment_is_confirmed_before_losing_old_manifest(
     subject, tmp_path, monkeypatch, deletion_effect
 ):
     remote, source, publish = subject
-    a = publish("a", retire=True)
+    a = publish("a")
     body_a = physical(stage_data(remote, a))
     next_day = DAY + timedelta(days=1)
     insert_day(source, next_day)
@@ -566,7 +563,7 @@ def test_old_body_payment_is_confirmed_before_losing_old_manifest(
 
     monkeypatch.setattr(remote, "delete_object", fault)
     with pytest.raises(LakePublishError):
-        publish("b", retire=True, etag="v2")
+        publish("b", etag="v2")
     b = f"{GROUP}-b"
     assert manifest_key(a) in remote.values
     inspect_bound(
@@ -575,10 +572,10 @@ def test_old_body_payment_is_confirmed_before_losing_old_manifest(
     if deletion_effect != "absent_ack_lost":
         before = list(remote.put_keys)
         with pytest.raises(LakePublishError):
-            publish("blocked", retire=True, etag="v3")
+            publish("blocked", etag="v3")
         assert remote.put_keys == before
     monkeypatch.setattr(remote, "delete_object", original_delete)
-    assert publish("recover-b", retire=True, etag="v3") == b
+    assert publish("recover-b", etag="v3") == b
     assert body_a not in remote.values
     assert manifest_key(a) not in remote.values
     assert physical(stage_data(remote, b)) in remote.values
@@ -588,7 +585,7 @@ def test_old_body_payment_is_confirmed_before_losing_old_manifest(
 @pytest.mark.parametrize("strict", [False, True])
 def test_paused_reader_repin_is_limited_to_latest_consumer(subject, tmp_path, strict):
     remote, source, publish = subject
-    a = publish("a", retire=True)
+    a = publish("a")
     old_body = physical(stage_data(remote, a))
     day = DAY + timedelta(days=1)
 
@@ -597,7 +594,7 @@ def test_paused_reader_repin_is_limited_to_latest_consumer(subject, tmp_path, st
             return
         remote.interrupt = None
         insert_day(source, day)
-        publish("b", retire=True, etag="v2")
+        publish("b", etag="v2")
 
     remote.interrupt = advance
     if strict:
@@ -612,21 +609,18 @@ def test_paused_reader_repin_is_limited_to_latest_consumer(subject, tmp_path, st
 
 def test_missing_selected_manifest_cannot_pay_an_outstanding_older_debt(subject, monkeypatch):
     remote, source, publish = subject
-    a = publish("a", retire=True)
+    a = publish("a")
     old_body = physical(stage_data(remote, a))
     insert_day(source, DAY + timedelta(days=1))
     force_failure = Mock(side_effect=R2Error("delete outcome unconfirmed"))
     monkeypatch.setattr(remote, "delete_object", force_failure)
     with pytest.raises(R2Error):
-        publish("b", retire=True, etag="v2")
+        publish("b", etag="v2")
     force_failure.assert_called_once_with(old_body)
-    with pytest.raises(LakePublishError):
-        # Even current code outside the economic owner may not erase the obligation.
-        publish("no-owner", etag="v2")
     del remote.values[manifest_key(f"{GROUP}-b")]
     before = list(remote.put_keys)
     with pytest.raises(LakePublishError):
-        publish("c", retire=True, etag="v3")
+        publish("c", etag="v3")
     assert remote.put_keys == before
     assert manifest_key(a) in remote.values
     force_failure.assert_called_once()
@@ -634,7 +628,7 @@ def test_missing_selected_manifest_cannot_pay_an_outstanding_older_debt(subject,
 
 def test_lease_lost_during_confirmed_publication_does_not_retire_old_input(subject):
     remote, source, publish = subject
-    a = publish("a", retire=True)
+    a = publish("a")
     insert_day(source, DAY + timedelta(days=1))
     key = input_key(GROUP)
 
@@ -643,7 +637,7 @@ def test_lease_lost_during_confirmed_publication_does_not_retire_old_input(subje
             raise LakeCASConflict("lease changed after successful readback")
 
     with pytest.raises(LakeCASConflict):
-        publish("b", retire=True, etag="v2", guard=fence)
+        publish("b", etag="v2", guard=fence)
     active = json.loads(remote.values[key].body)
     assert active["stage_id"] == f"{GROUP}-b"
     assert active["retired"]["stage_id"] == a

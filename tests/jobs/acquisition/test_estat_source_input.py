@@ -13,6 +13,7 @@ from tests.helpers.native_handoff import (
     accept_and_merge,
     integrate_economic,
     prepare_acquisition_input,
+    publish_fixture_input,
     receipt_state,
     recovery_plans,
 )
@@ -389,7 +390,7 @@ def test_unknown_estat_planning_format_cannot_become_a_receipt_handoff(tmp_path)
     canonical = tmp_path / "canonical.sqlite"
     _seed(canonical)
     remote = MemoryR2Store()
-    stage = inputs.publish_input(
+    stage = publish_fixture_input(
         remote,
         economic=canonical,
         identity="unknown-wire",
