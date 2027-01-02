@@ -251,13 +251,17 @@ def _fetch_missing(store: Boto3R2Store, targets: list[_Target], totals: dict[str
         raise
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs mirror-native-inputs")
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--plan-sha256", required=True)
     parser.add_argument("--mirror", type=Path, required=True)
     parser.add_argument("--bucket", required=True)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     totals = {"fetched_objects": 0, "fetched_bytes": 0, "reused_objects": 0, "reused_bytes": 0}
     try:
         entries = _read_plan(args.plan, args.plan_sha256)
