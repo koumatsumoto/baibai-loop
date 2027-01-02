@@ -1,31 +1,36 @@
-"""Use one pinned world readback as optional market-assessment evidence."""
+"""Read a pinned world observation for market or individual issuer research."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
+from urllib.parse import urlsplit
+
+from pydantic import ValidationError
 
 from baibai_engine.investment_judgment.market_assessment.models import (
     AssessmentInput,
     require_aware,
 )
+from baibai_engine.machine_analysis.observations.world_economy.contracts import WorldReceipt
+from baibai_engine.opportunities.model import Evidence
 from baibai_engine.world_economy.publication_receipt import WorldViewReceipt
-from baibai_engine.world_economy.view import require_world_publication_ready
+from baibai_engine.world_economy.view import WorldView, require_world_publication_ready
 
 
-def world_assessment_input(
+def _bound_view(
     body: bytes, receipt: WorldViewReceipt, *, as_of: date, known_at: datetime
-) -> AssessmentInput:
-    """Do not infer early availability, rerun a strategy, or write an assessment."""
+) -> WorldView:
     require_aware(known_at)
     view = receipt.bind(body)
     require_world_publication_ready(view)
     if view.as_of > as_of or receipt.verified_at > known_at:
         raise ValueError("fixed world observation was unavailable at the assessment cutoff")
-    sources = (
-        {row.receipt.source_id for row in view.macro if row.status == "observed" and row.receipt}
-        | {row.receipt.source_id for row in view.capital if row.net_inflow is not None}
-        | {event.receipt.source_id for event in view.policies}
-    )
+    return view
+
+
+def _assessment_input(
+    view: WorldView, receipt: WorldViewReceipt, sources: set[str]
+) -> AssessmentInput:
     return AssessmentInput(
         input_id=f"world-{view.generation[:16]}",
         reference=(
@@ -38,3 +43,142 @@ def world_assessment_input(
         series_ids=tuple(sorted(sources)),
         method_revision="world-view-v1",
     )
+
+
+def world_assessment_input(
+    body: bytes, receipt: WorldViewReceipt, *, as_of: date, known_at: datetime
+) -> AssessmentInput:
+    """Do not infer early availability, rerun a strategy, or write an assessment."""
+    view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
+    sources = (
+        {row.receipt.source_id for row in view.macro if row.status == "observed" and row.receipt}
+        | {row.receipt.source_id for row in view.capital if row.net_inflow is not None}
+        | {event.receipt.source_id for event in view.policies}
+    )
+    return _assessment_input(view, receipt, sources)
+
+
+_MACRO_LABELS = {
+    "real_gdp_qoq": "実質GDP前期比（非年率）",
+    "real_gdp_yoy": "実質GDP前年同期比",
+    "real_gdp_acceleration_pp": "実質GDP前期比の変化幅",
+    "headline_cpi_yoy": "消費者物価前年比",
+    "policy_rate": "政策金利",
+    "policy_rate_change_bp": "政策金利の変化幅",
+    "industrial_production_yoy": "鉱工業生産前年比",
+    "pmi_manufacturing": "製造業PMI",
+    "pmi_services": "サービス業PMI",
+}
+_CAPITAL_LABELS = {"direct": "直接投資", "portfolio": "証券投資", "other": "その他投資"}
+
+
+def _evidence(label: str, original: WorldReceipt) -> dict[str, object]:
+    # Keep the official original citation in the draft when valid. The
+    # existing public view alone decides whether it may appear as a link.
+    label = f"{urlsplit(original.source_url).hostname}：{label}"
+    try:
+        evidence = Evidence(label=label, public_url=original.source_url)
+    except ValidationError:
+        # Query-bearing data downloads, for example, remain in the selected
+        # original receipt rather than an invalid authored public permalink.
+        evidence = Evidence(label=label)
+    return evidence.model_dump(mode="json")
+
+
+def _period(label: str, start: date, end: date) -> str:
+    return f"{label}（{start}）" if start == end else f"{label}（{start}〜{end}）"
+
+
+def world_research_input(
+    body: bytes,
+    receipt: WorldViewReceipt,
+    *,
+    as_of: date,
+    known_at: datetime,
+    macro: tuple[tuple[str, str, str], ...] = (),
+    capital: tuple[tuple[str, str, str], ...] = (),
+    policy: tuple[tuple[str, str], ...] = (),
+) -> dict[str, object]:
+    """Select exact observations; no inferred company exposure or valuation.
+
+    The selected originals and the existing Evidence labels travel together to
+    author/reviewer. A missing observation and a later period cannot substitute
+    for the explicitly requested fact.
+    """
+    view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
+    if not (macro or capital or policy):
+        raise ValueError("world research input requires an explicit observation or policy fact")
+    if any(len(keys) != len(set(keys)) for keys in (macro, capital, policy)):
+        raise ValueError("duplicate world research selection")
+    areas = {area.area_id: area.name for area in view.areas}
+    sources: set[str] = set()
+    selections: list[dict[str, object]] = []
+    for key in macro:
+        rows = [
+            row
+            for row in view.macro
+            if (row.area_id, row.metric, row.period_start.isoformat()) == key
+        ]
+        if len(rows) != 1 or rows[0].status != "observed" or rows[0].receipt is None:
+            raise ValueError(f"world macro observation is unavailable: {key}")
+        row = rows[0]
+        original = row.receipt
+        assert original is not None
+        sources.add(original.source_id)
+        label = _period(
+            f"{areas[row.area_id]} {_MACRO_LABELS[row.metric]}", row.period_start, row.period_end
+        )
+        selections.append(
+            {
+                "kind": "macro",
+                "observation": row.model_dump(mode="json"),
+                "evidence": _evidence(label, original),
+            }
+        )
+    for key in capital:
+        flows = [
+            flow
+            for flow in view.capital
+            if (flow.area_id, flow.category, flow.period_start.isoformat()) == key
+        ]
+        if len(flows) != 1 or flows[0].net_inflow is None:
+            raise ValueError(f"world capital observation is unavailable: {key}")
+        flow = flows[0]
+        sources.add(flow.receipt.source_id)
+        label = _period(
+            f"{areas[flow.area_id]} 国際収支・{_CAPITAL_LABELS[flow.category]}純流入",
+            flow.period_start,
+            flow.period_end,
+        )
+        selections.append(
+            {
+                "kind": "capital",
+                "observation": flow.model_dump(mode="json"),
+                "evidence": _evidence(label, flow.receipt),
+            }
+        )
+    for event_id, fact_label in policy:
+        events = [event for event in view.policies if event.event_id == event_id]
+        if len(events) != 1:
+            raise ValueError(f"world policy event is unavailable: {event_id}")
+        event = events[0]
+        facts = [fact for fact in event.facts if fact.label == fact_label]
+        if len(facts) != 1:
+            raise ValueError(
+                f"world policy fact is unavailable or ambiguous: {event_id} {fact_label}"
+            )
+        sources.add(event.receipt.source_id)
+        selections.append(
+            {
+                "kind": "policy",
+                "event": event.model_dump(mode="json", exclude={"facts"}),
+                "fact": facts[0].model_dump(mode="json"),
+                "evidence": _evidence(
+                    f"{event.title}・{fact_label}（{event.published_on}公表）", event.receipt
+                ),
+            }
+        )
+    return {
+        "input": _assessment_input(view, receipt, sources).model_dump(mode="json"),
+        "selections": selections,
+    }

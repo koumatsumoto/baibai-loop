@@ -43,6 +43,15 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument("--receipt", type=Path, required=True)
     world.add_argument("--asof", type=date.fromisoformat, required=True)
     world.add_argument("--known-at", type=datetime.fromisoformat, required=True)
+    world.add_argument(
+        "--macro", action="append", nargs=3, default=[], metavar=("AREA", "METRIC", "START")
+    )
+    world.add_argument(
+        "--capital", action="append", nargs=3, default=[], metavar=("AREA", "CATEGORY", "START")
+    )
+    world.add_argument(
+        "--policy", action="append", nargs=2, default=[], metavar=("EVENT_ID", "FACT_LABEL")
+    )
     return parser
 
 
@@ -73,6 +82,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         elif args.command == "world-input":
             from baibai_engine.investment_judgment.market_assessment.world_input import (
                 world_assessment_input,
+                world_research_input,
             )
             from baibai_engine.primitives.json import unique_json_object
             from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
@@ -88,9 +98,23 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             receipt = WorldViewReceipt.model_validate(
                 json.loads(fixed_body(args.receipt), object_pairs_hook=unique_json_object)
             )
-            result = world_assessment_input(
-                fixed_body(args.view), receipt, as_of=args.asof, known_at=args.known_at
-            ).model_dump(mode="json")
+            body = fixed_body(args.view)
+            if args.macro or args.capital or args.policy:
+                result = world_research_input(
+                    body,
+                    receipt,
+                    as_of=args.asof,
+                    known_at=args.known_at,
+                    macro=tuple((area, metric, start) for area, metric, start in args.macro),
+                    capital=tuple(
+                        (area, category, start) for area, category, start in args.capital
+                    ),
+                    policy=tuple((event_id, label) for event_id, label in args.policy),
+                )
+            else:
+                result = world_assessment_input(
+                    body, receipt, as_of=args.asof, known_at=args.known_at
+                ).model_dump(mode="json")
         else:
             known_at = args.known_at or now or datetime.now(JST)
             record = latest_assessment(args.db, as_of=args.asof, known_at=known_at)
