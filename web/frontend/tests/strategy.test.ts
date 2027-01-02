@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, UnpublishedViewError } from '../src/api/client'
 import { parseStrategyView, strategyReadFailure, type StrategyRow } from '../src/api/strategy'
-import type { DiscoveryMethodComparison, HistoricalPriceObservation, StrategyView, TrialReview } from '../src/api/types'
+import type { DiscoveryMethodComparison, HistoricalPriceObservation, StrategyView, TrialReview, YenCashComparison } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { StrategyScatter } from '../src/components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../src/components/StrategyDiscoveryCard'
@@ -1129,5 +1129,60 @@ describe('domestic observations, separate from the stress hypothesis', () => {
   it('refuses the retired v2 wire instead of manufacturing an observation', () => {
     const { market_observation: _, ...old } = { ...synthetic, schema_version: 2 }
     expect(() => parseStrategyView(old)).toThrow('Invalid strategy view')
+  })
+})
+
+describe('fixed USD shares versus yen cash', () => {
+  const row = {
+    assessment_id: 'b1'.repeat(32), ticker: 'TESTUSA', company_name: '米国検証会社A', share_class: 'common',
+    quote_price: '100', usual_label: '通常例', recession_label: '弱気例', usual_usd_return: '0.09',
+    usual_neutral_yen_return: '0.08', usual_stressed_yen_return: '-0.03',
+    recession_neutral_yen_return: '-0.13', recession_stressed_yen_return: '-0.22', recession_unavailable_reason: null,
+    neutral_cash_meets: true, stressed_cash_meets: false,
+    neutral_entry_bound: { status: 'bounded', maximum_price: '107.00' },
+    stressed_entry_bound: { status: 'bounded', maximum_price: '96.00' },
+  } as const
+  const fx = {
+    source: { market: 'US', as_of: '2030-01-01', quote_date: '2029-12-28', horizon_end: '2030-12-31', collection_sha256: 'e'.repeat(64), report_count: 2 },
+    receipt: { ...synthetic.source_receipt, market: 'US', public_report_count: 3, selected_report_count: 2 },
+    input_seed_sha256: 'b2'.repeat(32),
+    assumptions: { cost: { buy_fraction: '0.005', sell_fraction: '0.005' }, cash_annual_return: '0.006', reference_jpy_per_usd: '100', fx_cost_jpy_per_usd: '0.5', yen_strengthening_fraction: '0.1' },
+    period_days: 364, cash_period_return: '0.00598', neutral_fx_ratio: '0.99', stressed_fx_ratio: '0.89',
+    neutral_cash_meets: 2, stressed_cash_meets: 1,
+    rows: [row, { ...row, assessment_id: 'b3'.repeat(32), ticker: 'TESTUSB', company_name: null,
+      usual_neutral_yen_return: '0.2', usual_stressed_yen_return: '0.07', stressed_cash_meets: true,
+      recession_label: null, recession_neutral_yen_return: null, recession_stressed_yen_return: null, recession_unavailable_reason: '弱気の条件は未確認',
+    }],
+  } satisfies YenCashComparison
+  const review = {
+    comparison_sha256: 'b4'.repeat(32), conclusion: '円現金との比較は為替に左右される。',
+    reason: 'これは固定した中心想定を比較する検証。買付の支持を示さない。', next_action: '事業の反証は別途確認する。',
+  } satisfies TrialReview
+  const withFx = { ...synthetic, yen_cash_comparison: fx, reviews: { ...synthetic.reviews, yen_cash: review } }
+
+  it('shows only the additional fixed comparison and retains the original policy card', () => {
+    const original = render(createElement(StrategyLab, { view: parseStrategyView(synthetic) }))
+    expect(original).not.toContain('米国株と円現金の比較')
+    const html = render(createElement(StrategyLab, { view: parseStrategyView(withFx) }))
+    expect(html).toContain('買付条件の比較')
+    expect(html).toContain('米国株と円現金の比較')
+    expect(html).toContain('円現金に並ぶか上回る中心想定：2件から1件')
+    expect(html).toContain('弱気の条件は未確認')
+    expect(html).toContain('/opportunities/us?ticker=TESTUSA')
+    const map = render(createElement(StrategyMap, { view: parseStrategyView(withFx) }))
+    expect(map).toContain('米国株と円現金')
+    const only = parseStrategyView({ ...withFx, experiment: null, source_receipt: null, input_seed_sha256: null,
+      reviews: { ...withFx.reviews, policy: null } })
+    expect(render(createElement(StrategyLab, { view: only }))).not.toContain('改善案はまだ公開されていません')
+  })
+
+  it('rejects a result without its independent review or fixed scope', () => {
+    for (const invalid of [
+      { ...withFx, reviews: synthetic.reviews },
+      { ...synthetic, reviews: withFx.reviews },
+      { ...withFx, yen_cash_comparison: { ...fx, source: { ...fx.source, market: 'JP' } } },
+      { ...withFx, yen_cash_comparison: { ...fx, rows: [row] } },
+      { ...withFx, yen_cash_comparison: { ...fx, rows: [{ ...row, recession_label: null }, fx.rows[1]] } },
+    ]) expect(() => parseStrategyView(invalid)).toThrow('Invalid strategy view')
   })
 })

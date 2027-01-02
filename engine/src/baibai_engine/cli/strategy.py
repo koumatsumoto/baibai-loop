@@ -66,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--price-observation-input", type=Path, help="fixed private HistoricalPriceInput JSON"
     )
+    build.add_argument("--yen-cash-input", type=Path, help="fixed private YenCashInput JSON")
     build.add_argument(
         "--market-observation", type=Path, help="fixed private MarketObservation JSON"
     )
@@ -116,6 +117,7 @@ def _build(args: argparse.Namespace) -> None:
     from baibai_engine.strategy_lab.historical_price import read_historical_price_input
     from baibai_engine.strategy_lab.market_observation import read_market_observation_input
     from baibai_engine.strategy_lab.source import read_strategy_input
+    from baibai_engine.strategy_lab.yen_cash import YenCashInput
 
     reviews: StrategyReviews | None
     retained_market = None
@@ -126,6 +128,7 @@ def _build(args: argparse.Namespace) -> None:
                 args.proposal,
                 args.discovery_input,
                 args.price_observation_input,
+                args.yen_cash_input,
                 args.reviews,
             )
         ):
@@ -133,6 +136,7 @@ def _build(args: argparse.Namespace) -> None:
         base = decode_artifact(args.base_artifact.read_bytes())
         retained_market = base.market_observation
         fixed, result = base.source_input, base.experiment
+        yen_cash = base.yen_cash_input
         discovery, observation, reviews = (
             base.discovery_input,
             base.price_observation_input,
@@ -160,6 +164,13 @@ def _build(args: argparse.Namespace) -> None:
             if args.price_observation_input is not None
             else None
         )
+        yen_cash = (
+            YenCashInput.model_validate(
+                json.loads(args.yen_cash_input.read_bytes(), object_pairs_hook=unique_json_object)
+            )
+            if args.yen_cash_input is not None
+            else None
+        )
         reviews = (
             StrategyReviews.model_validate(
                 json.loads(args.reviews.read_bytes(), object_pairs_hook=unique_json_object)
@@ -173,6 +184,7 @@ def _build(args: argparse.Namespace) -> None:
         fixed,
         discovery_input=discovery,
         price_observation_input=observation,
+        yen_cash_input=yen_cash,
         reviews=reviews,
         market_observation=read_market_observation_input(args.market_observation)
         if args.market_observation is not None

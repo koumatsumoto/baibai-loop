@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 34,
+  "schemaVersion": 35,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -2728,6 +2728,17 @@
               "type": "null"
             }
           ]
+        },
+        "yen_cash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrialReview"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2974,6 +2985,17 @@
               "type": "null"
             }
           ]
+        },
+        "yen_cash_comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/YenCashComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "reviews": {
           "$ref": "#/$defs/StrategyReviews"
@@ -3234,6 +3256,256 @@
         "overridden"
       ],
       "title": "WarningView",
+      "type": "object"
+    },
+    "YenCashAssumptions": {
+      "additionalProperties": false,
+      "description": "Illustrative rates, not a forecast, observed execution or account return.",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/StrategyCost"
+        },
+        "cash_annual_return": {
+          "ge": 0,
+          "title": "Cash Annual Return",
+          "type": "string"
+        },
+        "reference_jpy_per_usd": {
+          "gt": 0,
+          "title": "Reference Jpy Per Usd",
+          "type": "string"
+        },
+        "fx_cost_jpy_per_usd": {
+          "ge": 0,
+          "title": "Fx Cost Jpy Per Usd",
+          "type": "string"
+        },
+        "yen_strengthening_fraction": {
+          "ge": 0,
+          "lt": 1,
+          "title": "Yen Strengthening Fraction",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cost",
+        "cash_annual_return",
+        "reference_jpy_per_usd",
+        "fx_cost_jpy_per_usd",
+        "yen_strengthening_fraction"
+      ],
+      "title": "YenCashAssumptions",
+      "type": "object"
+    },
+    "YenCashComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/StrategyScope"
+        },
+        "receipt": {
+          "$ref": "#/$defs/StrategySourceReceipt"
+        },
+        "input_seed_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Input Seed Sha256",
+          "type": "string"
+        },
+        "assumptions": {
+          "$ref": "#/$defs/YenCashAssumptions"
+        },
+        "period_days": {
+          "minimum": 0,
+          "title": "Period Days",
+          "type": "integer"
+        },
+        "cash_period_return": {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "title": "Cash Period Return",
+          "type": "string"
+        },
+        "neutral_fx_ratio": {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "title": "Neutral Fx Ratio",
+          "type": "string"
+        },
+        "stressed_fx_ratio": {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "title": "Stressed Fx Ratio",
+          "type": "string"
+        },
+        "neutral_cash_meets": {
+          "minimum": 0,
+          "title": "Neutral Cash Meets",
+          "type": "integer"
+        },
+        "stressed_cash_meets": {
+          "minimum": 0,
+          "title": "Stressed Cash Meets",
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/YenCashRow"
+          },
+          "title": "Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source",
+        "receipt",
+        "input_seed_sha256",
+        "assumptions",
+        "period_days",
+        "cash_period_return",
+        "neutral_fx_ratio",
+        "stressed_fx_ratio",
+        "neutral_cash_meets",
+        "stressed_cash_meets",
+        "rows"
+      ],
+      "title": "YenCashComparison",
+      "type": "object"
+    },
+    "YenCashRow": {
+      "additionalProperties": false,
+      "properties": {
+        "assessment_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Assessment Id",
+          "type": "string"
+        },
+        "ticker": {
+          "minLength": 1,
+          "title": "Ticker",
+          "type": "string"
+        },
+        "company_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Company Name"
+        },
+        "share_class": {
+          "minLength": 1,
+          "title": "Share Class",
+          "type": "string"
+        },
+        "quote_price": {
+          "gt": 0,
+          "title": "Quote Price",
+          "type": "string"
+        },
+        "usual_label": {
+          "minLength": 1,
+          "title": "Usual Label",
+          "type": "string"
+        },
+        "recession_label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Label"
+        },
+        "usual_usd_return": {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "title": "Usual Usd Return",
+          "type": "string"
+        },
+        "usual_neutral_yen_return": {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "title": "Usual Neutral Yen Return",
+          "type": "string"
+        },
+        "usual_stressed_yen_return": {
+          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          "title": "Usual Stressed Yen Return",
+          "type": "string"
+        },
+        "recession_neutral_yen_return": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Neutral Yen Return"
+        },
+        "recession_stressed_yen_return": {
+          "anyOf": [
+            {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Stressed Yen Return"
+        },
+        "recession_unavailable_reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recession Unavailable Reason"
+        },
+        "neutral_cash_meets": {
+          "title": "Neutral Cash Meets",
+          "type": "boolean"
+        },
+        "stressed_cash_meets": {
+          "title": "Stressed Cash Meets",
+          "type": "boolean"
+        },
+        "neutral_entry_bound": {
+          "$ref": "#/$defs/ProposalEntryBound"
+        },
+        "stressed_entry_bound": {
+          "$ref": "#/$defs/ProposalEntryBound"
+        }
+      },
+      "required": [
+        "assessment_id",
+        "ticker",
+        "company_name",
+        "share_class",
+        "quote_price",
+        "usual_label",
+        "recession_label",
+        "usual_usd_return",
+        "usual_neutral_yen_return",
+        "usual_stressed_yen_return",
+        "recession_neutral_yen_return",
+        "recession_stressed_yen_return",
+        "recession_unavailable_reason",
+        "neutral_cash_meets",
+        "stressed_cash_meets",
+        "neutral_entry_bound",
+        "stressed_entry_bound"
+      ],
+      "title": "YenCashRow",
       "type": "object"
     }
   }

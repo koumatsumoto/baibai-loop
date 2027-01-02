@@ -522,6 +522,7 @@ export interface StrategyReviews {
   policy: TrialReview | null
   discovery: TrialReview | null
   price_observation: TrialReview | null
+  yen_cash?: TrialReview | null
 }
 
 /**
@@ -579,6 +580,7 @@ export interface StrategyView {
   experiment: StrategyComparison | null
   discovery_comparison: DiscoveryMethodComparison | null
   price_observation: HistoricalPriceObservation | null
+  yen_cash_comparison?: YenCashComparison | null
   reviews: StrategyReviews
   market_observation: MarketObservation | null
   generation: string
@@ -635,4 +637,49 @@ export interface WarningView {
   actual_pct: number
   warning_pct: number
   overridden: boolean
+}
+
+/**
+ * Illustrative rates, not a forecast, observed execution or account return.
+ */
+export interface YenCashAssumptions {
+  cost: StrategyCost
+  cash_annual_return: string
+  reference_jpy_per_usd: string
+  fx_cost_jpy_per_usd: string
+  yen_strengthening_fraction: string
+}
+
+export interface YenCashComparison {
+  source: StrategyScope
+  receipt: StrategySourceReceipt
+  input_seed_sha256: string
+  assumptions: YenCashAssumptions
+  period_days: number
+  cash_period_return: string
+  neutral_fx_ratio: string
+  stressed_fx_ratio: string
+  neutral_cash_meets: number
+  stressed_cash_meets: number
+  rows: YenCashRow[]
+}
+
+export interface YenCashRow {
+  assessment_id: string
+  ticker: string
+  company_name: string | null
+  share_class: string
+  quote_price: string
+  usual_label: string
+  recession_label: string | null
+  usual_usd_return: string
+  usual_neutral_yen_return: string
+  usual_stressed_yen_return: string
+  recession_neutral_yen_return: string | null
+  recession_stressed_yen_return: string | null
+  recession_unavailable_reason: string | null
+  neutral_cash_meets: boolean
+  stressed_cash_meets: boolean
+  neutral_entry_bound: ProposalEntryBound
+  stressed_entry_bound: ProposalEntryBound
 }

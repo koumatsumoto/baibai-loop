@@ -14,6 +14,7 @@ import { SectionCard } from '../components/SectionCard'
 import { StrategyScatter } from '../components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../components/StrategyDiscoveryCard'
 import { StrategyPriceObservationCard } from '../components/StrategyPriceObservationCard'
+import { StrategyYenCashCard } from '../components/StrategyYenCashCard'
 import { StrategyMarketObservationCard, StrategyUsBankDelinquencyCard, StrategyUsFundingCard } from '../components/StrategyMarketObservationCard'
 import { TrialReviewSummary } from '../components/StrategyTrialReview'
 import { Button } from '../components/ui/button'
@@ -79,6 +80,7 @@ export function StrategyMap({ view }: { view: StrategyView }) {
     ...(view.discovery_comparison !== null ? ['発掘方法'] : []),
     ...(view.price_observation !== null ? ['過去の値動き'] : []),
     ...(view.experiment !== null ? ['買付条件'] : []),
+    ...(view.yen_cash_comparison ? ['米国株と円現金'] : []),
   ]
   return <>
   <div className="flex items-start gap-2.5 border-l-2 border-primary-action pl-3">
@@ -264,7 +266,8 @@ export function StrategyLab({ view }: { view: StrategyView }) {
   const experiment = view.experiment
   const discovery = view.discovery_comparison
   const observation = view.price_observation
-  if (experiment === null && discovery === null && observation === null) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
+  const yenCash = view.yen_cash_comparison
+  if (experiment === null && discovery === null && observation === null && !yenCash) return <p role="status" className="type-body">改善案はまだ公開されていません。</p>
   return <>
     <p className="type-body text-muted-foreground report-prose">利益につながる候補を見逃さず、下振れに耐える買値を探すための検証。</p>
     {discovery && view.reviews.discovery && <StrategyDiscoveryCard comparison={discovery} review={view.reviews.discovery} />}
@@ -273,6 +276,7 @@ export function StrategyLab({ view }: { view: StrategyView }) {
       <ComparisonSummary view={view} experiment={experiment} review={view.reviews.policy} />
       <ReportComparison experiment={experiment} />
     </>}
+    {yenCash && view.reviews.yen_cash && <StrategyYenCashCard comparison={yenCash} review={view.reviews.yen_cash} />}
   </>
 }
 
