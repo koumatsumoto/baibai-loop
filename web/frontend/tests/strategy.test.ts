@@ -1206,12 +1206,66 @@ describe('fixed USD shares versus yen cash', () => {
     expect(html).toContain('米国株と円現金の比較')
     expect(html).toContain('円現金に並ぶか上回る中心想定：2件から1件')
     expect(html).toContain('弱気の条件は未確認')
+    expect(html.match(/>円現金以上<\/span>/g)).toHaveLength(3)
+    expect(html.match(/>円現金未満<\/span>/g)).toHaveLength(1)
     expect(html).toContain('/opportunities/us?ticker=TESTUSA')
     const map = render(createElement(StrategyMap, { view: parseStrategyView(withFx) }))
     expect(map).toContain('米国株と円現金')
     const only = parseStrategyView({ ...withFx, experiment: null, source_receipt: null, input_seed_sha256: null,
       reviews: { ...withFx.reviews, policy: null } })
     expect(render(createElement(StrategyLab, { view: only }))).not.toContain('改善案はまだ公開されていません')
+  })
+
+  it('marks the recorded cash comparison even when rounded returns and ceilings coincide', () => {
+    // Fixed synthetic inputs: quote 100.005 USD, 371 days, terminal
+    // 102.133092 / 102.133093 straddles cash parity before display rounding.
+    const below = {
+      ...row, quote_price: '100.005',
+      usual_usd_return: '0.0091985097310570129329410064115811059191063509601000',
+      usual_neutral_yen_return: '0.0060986248873076057178871269226648351674196991878918',
+      usual_stressed_yen_return: '-0.094666231843610625214654279744047461886906603319508',
+      recession_neutral_yen_return: '-0.064168454194119350237636230011981235808420727898361',
+      recession_stressed_yen_return: '-0.15789577804168515132580296869583179640988571378367',
+      neutral_cash_meets: false, stressed_cash_meets: false,
+      neutral_entry_bound: { status: 'bounded', maximum_price: '100.00' },
+      stressed_entry_bound: { status: 'bounded', maximum_price: '89.98' },
+    } as const
+    const boundary = {
+      ...fx, source: { ...fx.source, horizon_end: '2031-01-07' },
+      assumptions: { ...fx.assumptions, cost: { buy_fraction: '0.00595', sell_fraction: '0.00595' },
+        reference_jpy_per_usd: '162.53', fx_cost_jpy_per_usd: '0.25' },
+      period_days: 371, cash_period_return: '0.0060986301369863013698630136986301369863013698630137',
+      neutral_fx_ratio: '0.99692836957857230618012040791251996559773928000983',
+      stressed_fx_ratio: '0.89708195109964369087111438751689396731785231600934',
+      neutral_cash_meets: 1, stressed_cash_meets: 0,
+      rows: [below, { ...below, assessment_id: 'b3'.repeat(32), ticker: 'TESTUSB', company_name: '米国検証会社B',
+        usual_usd_return: '0.0091985196122668144638396590533811447506058018834731',
+        usual_neutral_yen_return: '0.0060986347381659826218939665264939929360382696255683',
+        usual_stressed_yen_return: '-0.094666222979355657232392714752499763948293933949884',
+        neutral_cash_meets: true,
+      }],
+    } satisfies YenCashComparison
+    const html = render(createElement(StrategyLab, { view: parseStrategyView({ ...withFx, yen_cash_comparison: boundary }) }))
+    expect(html).toContain('円現金に並ぶか上回る中心想定：1件から0件')
+    expect(html.match(/円現金以上（期間累計との比較）/g)).toHaveLength(1)
+    const rows = html.slice(html.indexOf('銘柄別の円建て収益率')).match(/<li\b[^>]*>[\s\S]*?<\/li>/g) ?? []
+    expect(rows).toHaveLength(2)
+    const mark = 'class="size-2 shrink-0 rounded-full bg-primary-ink"'
+    const space = 'class="size-2 shrink-0"'
+    for (const item of rows) {
+      const visible = item.replace(/<[^>]*>/g, '')
+      expect(visible).toContain('0.6%')
+      expect(visible).toContain('-9.5%')
+      expect(visible).toContain('中心の参考買値上限 100.00 USD → 89.98 USD')
+    }
+    const belowHtml = rows[0]!, aboveHtml = rows[1]!
+    expect(belowHtml).not.toContain(mark)
+    expect(belowHtml.split(space)).toHaveLength(3)
+    expect(belowHtml.match(/>円現金未満<\/span>/g)).toHaveLength(2)
+    expect(aboveHtml.split(mark)).toHaveLength(2)
+    expect(aboveHtml.split(space)).toHaveLength(2)
+    expect(aboveHtml.match(/>円現金以上<\/span>/g)).toHaveLength(1)
+    expect(aboveHtml.match(/>円現金未満<\/span>/g)).toHaveLength(1)
   })
 
   it('rejects a result without its independent review or fixed scope', () => {
