@@ -1011,6 +1011,11 @@ sources:
     provider: world_macro
     acquisition: on_demand
     source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_INDSERV,4.3/AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+USA+ZAF+EA20+CHE+IRL+NLD.M.PRVM.IX.BTE+C.Y._Z._Z.N
+  world_oecd_retail_volume:
+    frequency: monthly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_INDSERV,4.3/AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+USA+ZAF+EA20+CHE+IRL+NLD.M.TOVM.IX.G47.Y._Z._Z.N
   world_us_tic_monthly:
     frequency: monthly
     provider: world_us_tic_monthly

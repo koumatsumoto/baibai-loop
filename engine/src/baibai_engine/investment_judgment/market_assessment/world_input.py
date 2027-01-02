@@ -84,6 +84,7 @@ _MACRO_LABELS = {
     "policy_rate_change_bp": "政策金利の変化幅",
     "industrial_production_yoy": "鉱工業生産（建設除く）前年比",
     "manufacturing_production_yoy": "製造業生産前年比",
+    "retail_trade_volume_yoy": "小売数量（自動車・二輪車除く）前年比",
     "pmi_manufacturing": "製造業PMI",
     "pmi_services": "サービス業PMI",
 }

@@ -21,6 +21,12 @@ from baibai_engine.data_collection.providers.world_macro_document import (
     read_macro_rows,
     request_url,
 )
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    SOURCE_ID as RETAIL_VOLUME,
+)
+from baibai_engine.data_collection.providers.world_retail_volume_document import (
+    accepted_document as accepted_retail_document,
+)
 from baibai_engine.data_collection.receipts.native_sources.documents import SourceDocument
 from baibai_engine.data_collection.transport.context import (
     MAX_CSV_RESPONSE_BYTES,
@@ -82,6 +88,10 @@ def accepted_document(
     """Validate the exact received edition before it can replace an earlier one."""
     if source_id == INDUSTRIAL_PRODUCTION:
         return accepted_industrial_document(
+            body, url=url, received_at=received_at, as_of=completed_through
+        )
+    if source_id == RETAIL_VOLUME:
+        return accepted_retail_document(
             body, url=url, received_at=received_at, as_of=completed_through
         )
     source = SOURCES[source_id]

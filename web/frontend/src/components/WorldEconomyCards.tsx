@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import type { WorldTicObservation, WorldView } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
-import { GROWTH, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, ticComparison, type GrowthMetric } from '../lib/world-presentation'
+import { GROWTH, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, retailObservationNote, retailVolumeComparison, ticComparison, type GrowthMetric } from '../lib/world-presentation'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../lib/world-geography'
 import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -22,6 +22,7 @@ const METRIC_LABEL = {
   policy_rate: '政策金利', policy_rate_change_bp: '政策金利の変化',
   industrial_production_yoy: '鉱工業生産（建設除く）・前年同月比',
   manufacturing_production_yoy: '製造業生産・前年同月比',
+  retail_trade_volume_yoy: '小売販売数量・前年同月比',
   pmi_manufacturing: '製造業PMI', pmi_services: 'サービス業PMI',
 } as const satisfies Record<Observation['metric'], string>
 
@@ -206,11 +207,12 @@ function GrowthTrend({ view, areaId }: { view: WorldView, areaId: string }) {
 const PRODUCTION_LABELS = ['鉱工業生産（建設除く）', '製造業生産'] as const
 type ProductionComparison = NonNullable<ReturnType<typeof industrialProductionComparison>>
 
-function ProductionValue({ row, extent }: { row: Observation | undefined, extent?: number }) {
+function MonthlyQuantityValue({ row, extent }: { row: Observation | undefined, extent?: number }) {
   const value = knownValue(row)
-  if (value === null || !row) return <span className="type-meta text-muted-foreground">{unknownText(row)}</span>
+  const note = value !== null && provisionalProduction(row) ? '暫定値を含む' : retailObservationNote(row)
+  if (value === null || !row) return <span className="type-meta text-muted-foreground">{unknownText(row)}{note && ' · ' + note}</span>
   return <div className="grid min-w-0 gap-1">
-    <span><NumberValue row={row} className="type-body font-medium" />{provisionalProduction(row) && <span className="type-meta text-muted-foreground"> 暫定値を含む</span>}</span>
+    <span><NumberValue row={row} className="type-body font-medium" />{note && <span className="type-meta text-muted-foreground"> {note}</span>}</span>
     {extent !== undefined && <svg aria-hidden="true" className="h-2 w-full" preserveAspectRatio="none" viewBox="0 0 100 12">
       <path className="stroke-border" d="M0 6h100" strokeWidth="1.5" />
       {value !== 0 && <line x1={50} x2={50 + 50 * value / extent} y1={6} y2={6} stroke={value > 0 ? 'var(--chart-1)' : 'var(--loss)'} strokeWidth={6} />}
@@ -236,7 +238,7 @@ function ProductionComparison({ comparison, area }: { comparison: ProductionComp
     {month && <>
       <dl className="grid min-w-0 grid-cols-2 gap-3">{PRODUCTION_METRICS.map((metric, index) => <div className="grid min-w-0 gap-1" key={metric}>
         <dt className="type-meta text-muted-foreground">{PRODUCTION_LABELS[index]} · {counts[index]}/{rows.length}圏</dt>
-        <dd><ProductionValue row={selected[metric]} extent={extent} /></dd>
+        <dd><MonthlyQuantityValue row={selected[metric]} extent={extent} /></dd>
       </div>)}</dl>
       <details className="type-body">
         <CardDisclosureSummary>経済圏別の同月比較</CardDisclosureSummary>
@@ -245,7 +247,7 @@ function ProductionComparison({ comparison, area }: { comparison: ProductionComp
           <thead><tr className="text-muted-foreground"><th scope="col" className="w-1/3 py-1 font-medium">経済圏</th>{PRODUCTION_LABELS.map(label => <th key={label} scope="col" className="px-1 py-1 font-medium">{label}</th>)}</tr></thead>
           <tbody>{rows.map(({ area: item, pair }) => <tr key={item.area_id} className={cn('border-t', item.area_id === area.area_id && 'bg-surface-subtle')}>
             <th scope="row" className="py-2 pr-1 font-medium wrap-anywhere">{areaName(item)}</th>
-            {PRODUCTION_METRICS.map(metric => <td key={metric} className="p-1 align-top"><ProductionValue row={pair[metric]} extent={extent} /></td>)}
+            {PRODUCTION_METRICS.map(metric => <td key={metric} className="p-1 align-top"><MonthlyQuantityValue row={pair[metric]} extent={extent} /></td>)}
           </tr>)}</tbody>
         </table>
         {receipts.length > 0 && <div className="mt-2 grid gap-1">{receipts.map(([key, receipt]) => <SourceReference receipt={receipt} key={key} />)}</div>}
@@ -255,10 +257,49 @@ function ProductionComparison({ comparison, area }: { comparison: ProductionComp
       <p className="type-meta text-muted-foreground">別の観測期（同月比較の対象外）</p>
       <dl className="grid grid-cols-2 gap-3">{newer.map(row => <div key={row.metric} className="grid min-w-0 gap-1">
         <dt className="type-meta text-muted-foreground">{METRIC_LABEL[row.metric]}</dt>
-        <dd><ProductionValue row={row} /></dd><dd className="type-meta text-muted-foreground">{periodLabel(row)}</dd>
+        <dd><MonthlyQuantityValue row={row} /></dd><dd className="type-meta text-muted-foreground">{periodLabel(row)}</dd>
       </div>)}</dl>
     </div>}
     {!month && newer.length === 0 && <p className="type-meta text-muted-foreground">この経済圏は未観測</p>}
+  </section>
+}
+
+type RetailComparison = NonNullable<ReturnType<typeof retailVolumeComparison>>
+
+function RetailComparison({ comparison, area }: { comparison: RetailComparison, area: Area }) {
+  const { month, rows, selected, count, extent, other, last } = comparison
+  const areaName = (item: Area) => item.area_id === 'EA' ? 'ユーロ圏20か国（EA20）' : item.name
+  const receipts = [...new Map(rows.flatMap(({ row }) => {
+    const receipt = row?.receipt
+    return receipt ? [[[receipt.source_id, receipt.request_key, receipt.body_sha256, receipt.received_at].join(':'), receipt] as const] : []
+  })).entries()]
+  return <section aria-label="小売販売数量の前年同月比" className="grid min-w-0 gap-3 border-t pt-3">
+    <div>
+      <p className="type-heading">小売販売数量・前年同月比</p>
+      <p className="type-meta text-muted-foreground">自動車・二輪車を除く{month && ' · ' + month.slice(0, 7).replace('-', '/') + ' · ' + count + '/' + rows.length + '圏'}</p>
+      {!month && <p className="type-meta text-muted-foreground" role="status">同月比較の観測圏が不足</p>}
+      {area.area_id === 'EA' && <p className="type-meta text-muted-foreground">{areaName(area)}</p>}
+    </div>
+    {month && <>
+      <MonthlyQuantityValue row={selected} extent={extent} />
+      <details className="type-body">
+        <CardDisclosureSummary>経済圏別の小売数量・同月比較</CardDisclosureSummary>
+        <p className="mt-2 type-meta text-muted-foreground">0中心・共通目盛り ±<NumericText text={formatPct(extent)} /></p>
+        <table className="mt-2 w-full table-fixed text-left type-meta">
+          <thead><tr className="text-muted-foreground"><th scope="col" className="w-1/3 py-1 font-medium">経済圏</th><th scope="col" className="px-1 py-1 font-medium">前年同月比</th></tr></thead>
+          <tbody>{rows.map(({ area: item, row }) => <tr key={item.area_id} className={cn('border-t', item.area_id === area.area_id && 'bg-surface-subtle')}>
+            <th scope="row" className="py-2 pr-1 font-medium wrap-anywhere">{areaName(item)}</th>
+            <td className="p-1 align-top"><MonthlyQuantityValue row={row} extent={extent} /></td>
+          </tr>)}</tbody>
+        </table>
+        {receipts.length > 0 && <div className="mt-2 grid gap-1">{receipts.map(([key, receipt]) => <SourceReference receipt={receipt} key={key} />)}</div>}
+      </details>
+    </>}
+    {(other || last) && <dl className="grid gap-2 type-meta text-muted-foreground">
+      {other && <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"><dt>別の観測期（{periodLabel(other)}）</dt><dd><MonthlyQuantityValue row={other} /></dd></div>}
+      {last && <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"><dt>最後の比較可能値（{periodLabel(last)}）</dt><dd><MonthlyQuantityValue row={last} /></dd></div>}
+    </dl>}
+    {!month && !other && !last && <p className="type-meta text-muted-foreground">この経済圏は未観測</p>}
   </section>
 }
 
@@ -276,6 +317,7 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
       && row.receipt.body_sha256 === policyReceipt.body_sha256 && row.receipt.received_at === policyReceipt.received_at)
       .sort((left, right) => right.period_end.localeCompare(left.period_end))[0]
     : undefined
+  const retail = retailVolumeComparison(view, id)
   const production = industrialProductionComparison(view, id)
   const extra = (['real_gdp_acceleration_pp', 'policy_rate_change_bp', 'pmi_manufacturing', 'pmi_services'] as const)
     .map(metric => metric === 'real_gdp_acceleration_pp'
@@ -287,11 +329,12 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
     .map(metric => latest(view, id, metric))
     .filter((row): row is Observation => !!row && row.period_start !== view.common_quarter)
   const productionRows = production ? [...PRODUCTION_METRICS.map(metric => production.selected[metric]), ...production.latest] : []
-  const reports = [qoq, yoy, cpi, policy, previousPolicy, ...extra, ...otherGrowth, ...productionRows].filter((row): row is Observation => !!row)
+  const reports = [qoq, yoy, cpi, policy, previousPolicy, ...extra, ...otherGrowth, retail?.selected, retail?.other, retail?.last, ...productionRows].filter((row): row is Observation => !!row)
   return <>
     <SectionCard title={area.name + 'の経済'} hint={<div className="grid gap-2">
       <p>世界地図と実質GDPは同じ比較期です。物価・政策金利は各指標の最新期間。最新値の欠測を過去の値で補いません。最後の実測値はその観測日とともに表示します。政策金利の適用制度は各出典の定義を確認してください。</p>
       {area.kind === 'aggregate' && <p>ユーロ圏は掲載各国を足した値ではなく、出典の集計値です。</p>}
+      {retail && <p>小売数量はOECDの季節・暦調整済み指数（自動車・二輪車を除く、2015年=100）から同一受領版で計算した前年同月比です。実測4圏以上の最新月だけ横比較します。家計消費全体や企業売上とは異なり、推計値・欠測は比較に使いません。ユーロ圏はEA20です。</p>}
       {production && <p>生産数量はOECDの季節・暦調整済み指数から同一受領版で計算した前年同月比です。両指標の実測が4圏以上ある最新月を横比較します。これは表示条件であり、観測や投資の判定条件ではありません。欠測に別月の数値を入れません。生産数量のユーロ圏はEA20で、GDPとは集計範囲が異なります。</p>}
     </div>} padded>
       <div className="grid min-w-0 gap-4">
@@ -305,6 +348,7 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{otherGrowth.map(row => <MetricValue key={row.metric} row={row} metric={row.metric} />)}</dl>
         </div>}
         {extra.length > 0 && <dl className="grid grid-cols-2 gap-3 border-t pt-3 sm:grid-cols-4">{extra.map(row => <MetricValue key={row.metric} row={row} metric={row.metric} />)}</dl>}
+        {retail && <RetailComparison comparison={retail} area={area} />}
         {production && <ProductionComparison comparison={production} area={area} />}
         <GrowthTrend view={view} areaId={id} />
         {reports.length > 0 && <details className="type-body"><CardDisclosureSummary>指標の出典・定義</CardDisclosureSummary>
