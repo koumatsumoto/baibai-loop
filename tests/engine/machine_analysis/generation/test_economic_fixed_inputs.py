@@ -522,6 +522,36 @@ def test_same_rule_stem_different_bytes_is_not_same_recipe(tmp_path):
         rebuild_economic_input(store, path, saved, rules_path=rules)
 
 
+def test_world_publication_change_preserves_fixed_economic_recipe(tmp_path, monkeypatch):
+    path = tmp_path / "economic.sqlite"
+    seed(path)
+    store = MemoryR2Store()
+    package = tmp_path / "baibai_engine"
+    world = package / "world_economy/projection.py"
+    shared = [
+        package / "data_collection/catalog.yaml",
+        package / "data_collection/providers/world_macro.py",
+        package / "machine_analysis/observations/world_economy/macro.py",
+        package / "machine_analysis/models/market_context/us_industry.py",
+    ]
+    for source in (world, *shared):
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("initial")
+    monkeypatch.setattr(
+        economic_inputs, "__file__", str(package / "machine_analysis/generation/economic_inputs.py")
+    )
+    saved = freeze(store, path)
+    world.write_text("World display changed")
+    assert freeze(store, path) == saved
+    assert rebuild_economic_input(store, path, saved).context == current(path)
+    for source in shared:
+        before = economic_inputs._recipe(DEFAULT_RULES_PATH)
+        source.write_text("shared source or observation changed")
+        assert economic_inputs._recipe(DEFAULT_RULES_PATH) != before
+    with pytest.raises(ValueError, match="recipe differs"):
+        rebuild_economic_input(store, path, saved)
+
+
 def test_hash_only_legacy_or_tampered_descriptor_is_not_upgraded(tmp_path):
     path = tmp_path / "economic.sqlite"
     seed(path)
