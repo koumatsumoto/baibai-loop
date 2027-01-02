@@ -26,6 +26,7 @@ from baibai_engine.portfolio.ledger.broker_facts import (
     find_reported_execution,
     record_broker_fact,
     record_terminal_broker_facts,
+    require_new_reserved_fill_deadlines,
 )
 from baibai_engine.portfolio.ledger.decision_references import DecisionReferenceBinding
 from baibai_engine.portfolio.ledger.events import (
@@ -651,6 +652,7 @@ def build_sell_execution_draft(
             addition["occurred_on"] = occurred_on.isoformat()
     raw = ledger_event_append_payload(source, additions, occurred_at=occurred_at)
     replacement = PortfolioLedgerDocument.model_validate(raw)
+    require_new_reserved_fill_deadlines(source, replacement)
     replay_events_through(replacement.events, replacement.as_of)
     return LedgerDraft(
         kind="sell-execution",
@@ -895,6 +897,7 @@ def apply_draft(
     if draft.replacement.as_of > draft.source.as_of:
         _validate_report_time(draft.replacement.as_of, now=reported_at, instant_field="as_of")
     active_human_overrides(draft.replacement.overrides, as_of=draft.replacement.as_of)
+    require_new_reserved_fill_deadlines(draft.source, draft.replacement)
     replay_events_through(draft.replacement.events, draft.replacement.as_of)
     return service.apply_document(
         expected_head=draft.expected_head,

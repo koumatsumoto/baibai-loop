@@ -4,6 +4,7 @@ from functools import partial
 
 import pytest
 import yaml
+from tests.helpers.db_seed import seed_ledger
 from tests.helpers.manual_facts import NOW, _binding_count, _service
 
 from baibai_engine.cli.portfolio import main
@@ -22,6 +23,7 @@ from baibai_engine.portfolio.ledger.events import (
     ReservationEvent,
     replay_events_through,
 )
+from baibai_engine.portfolio.ledger.store import LedgerStoreService
 
 
 def unavailable(_reference):
@@ -415,6 +417,132 @@ def test_date_only_expiry_checks_report_clock_not_replay_key(tmp_path):
     draft = build_event_draft(service, contribution, now=just_before)
     apply_draft(service, draft, human_confirmed=True, now=just_before)
     assert tuple(e for e in service.load().events if e.event_id != "late-cash") == stored.events
+
+
+@pytest.mark.parametrize(
+    ("deadline", "occurred_at", "occurred_on", "accepted"),
+    [
+        (NOW + timedelta(hours=5), NOW + timedelta(hours=4), None, True),
+        (NOW + timedelta(hours=5), (NOW + timedelta(hours=5)).astimezone(UTC), None, False),
+        (NOW + timedelta(hours=5), NOW + timedelta(hours=6), None, False),
+        (NOW + timedelta(hours=5), None, NOW.date(), True),
+        (NOW + timedelta(hours=5), None, NOW.date() + timedelta(days=1), False),
+        (NOW + timedelta(hours=14), None, NOW.date(), True),
+        (NOW + timedelta(hours=14), None, NOW.date() + timedelta(days=1), False),
+        (None, NOW + timedelta(days=1), None, True),
+    ],
+)
+def test_new_reserved_buy_uses_reported_occurrence_to_check_deadline(
+    tmp_path, deadline, occurred_at, occurred_on, accepted
+):
+    service, path = _service(tmp_path)
+    reported = NOW + timedelta(days=2)
+    opened, _ = open_direct(service, expires_at=deadline)
+    assert opened is not None
+    apply_draft(service, opened, human_confirmed=True, now=NOW)
+    # An unrelated later fact can move a date-only replay key past the deadline.
+    later_cash = ContributionEvent(
+        type="contribution",
+        event_id="later-cash",
+        occurred_at=NOW + timedelta(hours=6),
+        amount_yen=1,
+    )
+    apply_draft(
+        service,
+        build_event_draft(service, later_cash, now=reported),
+        human_confirmed=True,
+        now=reported,
+    )
+    source, head = service.load_with_head()
+    before = path.read_bytes()
+    report = dict(
+        occurred_at=occurred_at,
+        occurred_on=occurred_on,
+        price_yen=Decimal("900"),
+        now=reported,
+    )
+    if not accepted:
+        with pytest.raises(BrokerFactRecordingError, match="conflicts with saved order deadline"):
+            fill_direct(service, **report)
+        assert service.load_with_head() == (source, head)
+        assert path.read_bytes() == before
+        return
+
+    fill, _ = fill_direct(service, **report)
+    assert fill is not None
+    event = next(event for event in fill.replacement.events if isinstance(event, ExecutionEvent))
+    if occurred_on is not None:
+        assert event.occurred_on == occurred_on
+        assert event.occurred_at == later_cash.occurred_at
+    apply_draft(service, fill, human_confirmed=True, now=reported)
+    state = replay_events_through(service.load().events, reported)
+    assert (state.available_cash_yen, state.reserved_cash_yen) == (110_001, 100_000)
+    assert sum(lot.quantity for lot in state.lots["1234"]) == 100
+    assert fill_direct(service, **report) == (None, ())
+
+
+def test_confirmed_apply_checks_new_fill_deadline_without_rechecking_saved_facts(tmp_path):
+    service, path = _service(tmp_path)
+    expiry = NOW + timedelta(hours=5)
+    reported = expiry + timedelta(hours=1)
+    opened, _ = open_direct(service, expires_at=expiry)
+    assert opened is not None
+    apply_draft(service, opened, human_confirmed=True, now=NOW)
+    draft, _ = fill_direct(service, price_yen=Decimal("900"))
+    assert draft is not None
+    execution = draft.replacement.events[-1]
+    assert isinstance(execution, ExecutionEvent)
+    late = execution.model_copy(update={"occurred_at": expiry})
+    edited = draft.replacement.model_copy(
+        update={"events": (*draft.replacement.events[:-1], late), "as_of": expiry}
+    )
+    before = path.read_bytes()
+    with pytest.raises(BrokerFactRecordingError, match="conflicts with saved order deadline"):
+        apply_draft(
+            service,
+            draft.model_copy(update={"replacement": edited}),
+            human_confirmed=True,
+            now=reported,
+        )
+    assert path.read_bytes() == before
+    assert service.load_with_head() == (draft.source, draft.expected_head)
+
+    # A genuinely independent buy must not consume or silently release the old order.
+    independent, _ = fill_direct(
+        service,
+        order_id=None,
+        execution_id="synthetic-independent-fill",
+        occurred_at=expiry,
+        price_yen=Decimal("900"),
+        now=reported,
+    )
+    assert independent is not None
+    assert independent.replacement.events[-1].reservation_id is None
+    apply_draft(service, independent, human_confirmed=True, now=reported)
+    state = replay_events_through(service.load().events, reported)
+    assert (state.available_cash_yen, state.reserved_cash_yen) == (10_000, 200_000)
+
+    # Simulate a retained, previously confirmed fact. It is not a new fill.
+    legacy_path = tmp_path / "legacy.sqlite"
+    seed_ledger(legacy_path, edited)
+    legacy = LedgerStoreService(legacy_path)
+    assert fill_direct(
+        legacy,
+        occurred_at=expiry,
+        price_yen=Decimal("900"),
+        now=reported,
+    ) == (None, ())
+    cash = ContributionEvent(
+        type="contribution",
+        event_id="new-cash",
+        occurred_at=reported,
+        amount_yen=100,
+    )
+    addition = build_event_draft(legacy, cash, now=reported)
+    apply_draft(legacy, addition, human_confirmed=True, now=reported)
+    assert legacy.load().events == (*edited.events, cash)
+    legacy_state = replay_events_through(legacy.load().events, reported)
+    assert (legacy_state.available_cash_yen, legacy_state.reserved_cash_yen) == (110_100, 100_000)
 
 
 def test_late_exact_partial_fill_can_precede_same_day_date_only_expiry(tmp_path):
