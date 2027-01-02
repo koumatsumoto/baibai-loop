@@ -9,6 +9,7 @@ from hashlib import sha256
 
 import pytest
 from tests.helpers.us_research_admission import write_calendar_capture
+from tools.experiments import us_research_report
 from tools.experiments.us_research_report import main
 
 from baibai_engine.data_collection.providers.alpaca import DailyBarsQuery
@@ -216,7 +217,7 @@ def test_captured_close_never_uses_a_stale_or_unconfirmed_calendar(tmp_path, cap
 
 
 def test_next_open_session_does_not_supersede_latest_close_and_later_calendar_is_separate(
-    tmp_path, capsys
+    tmp_path, capsys, monkeypatch
 ):
     manifest, _ = _input(tmp_path, "BRK.B")
     # The earlier receipt covered the cutoff Saturday, not Monday's check.
@@ -231,6 +232,24 @@ def test_next_open_session_does_not_supersede_latest_close_and_later_calendar_is
     # A later receipt cannot replace the calendar that was available at cutoff.
     assert main(_args(manifest, checked, "BRK.B"), now=now) == 2
     assert capsys.readouterr() == ("", "FAIL US captured daily close\n")
+    # This check begins before Monday's close, but the fixed capture read
+    # completes after it. The previously latest close is no longer current.
+    check_clock = now
     after_close = datetime.fromisoformat("2025-12-01T22:00:00Z")
-    assert main([*args, "--checked-calendar-proof", str(checked)], now=after_close) == 2
+    original_read = us_research_report._daily_close_proof
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return check_clock.astimezone(tz)
+
+    def read_and_cross_close(*args, **kwargs):
+        nonlocal check_clock
+        proof = original_read(*args, **kwargs)
+        check_clock = after_close
+        return proof
+
+    monkeypatch.setattr(us_research_report, "datetime", Clock)
+    monkeypatch.setattr(us_research_report, "_daily_close_proof", read_and_cross_close)
+    assert main([*args, "--checked-calendar-proof", str(checked)]) == 2
     assert capsys.readouterr() == ("", "FAIL US captured daily close\n")

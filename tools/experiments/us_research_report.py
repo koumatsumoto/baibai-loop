@@ -452,14 +452,6 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 if args.checked_calendar_proof is not None
                 else None
             )
-            require_us_price_session(
-                calendar,
-                cutoff=cutoff,
-                checked_at=checked_time(),
-                price_session=args.session,
-                session_close_at=session.close_at,
-                checked_calendar=checked_calendar,
-            )
             capture, committed = _daily_close_proof(
                 args.capture,
                 session_et=args.session,
@@ -468,6 +460,14 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             )
             if args.venue not in {"XNAS", "XNYS"} and not committed:
                 raise ValueError("this US listing venue requires a committed daily handoff")
+            require_us_price_session(
+                calendar,
+                cutoff=cutoff,
+                checked_at=checked_time(),
+                price_session=args.session,
+                session_close_at=session.close_at,
+                checked_calendar=checked_calendar,
+            )
             print(
                 canonical_json(
                     sip_daily_close_fields(
