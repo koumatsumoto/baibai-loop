@@ -76,6 +76,7 @@ def test_provider_owned_capability_matches_catalog_recovery_policy():
         "world_us_tic_monthly",
         "world_nbs_cn_property",
         "world_bis_cn_property_prices",
+        "world_wdi_asean_annual",
     }
     for source in load_sources().values():
         prior = source.provider in full_returned or (

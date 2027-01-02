@@ -35,6 +35,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "meti_plastic_film",
         "world_nbs_cn_property",
         "world_bis_cn_property_prices",
+        "world_wdi_asean_annual",
         *WORLD_DOCUMENT_PROVIDERS,
     }
 )

@@ -1053,6 +1053,12 @@ sources:
     provider_series_id: BIS:WS_SPP(1.0):CN
     acquisition: on_demand
     source_url: https://data.bis.org/static/bulk/WS_SPP_csv_flat.zip
+  world_wdi_asean_annual:
+    frequency: annual
+    provider: world_wdi_asean_annual
+    provider_series_id: WDI:2:ASEAN:annual-real-growth:2017-2025
+    acquisition: on_demand
+    source_url: https://api.worldbank.org/v2/country/THA;PHL;VNM/indicator/NY.GDP.MKTP.KD.ZG;NE.CON.PRVT.KD.ZG?source=2&date=2017:2025&format=json&per_page=100&page=1&footnote=y&scale=n
   world_us_tic_monthly:
     frequency: monthly
     provider: world_us_tic_monthly
