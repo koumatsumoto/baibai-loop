@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 46,
+  "schemaVersion": 47,
   "roots": {
     "opportunities/etf.json": "#/$defs/FundView",
     "opportunities/jp.json": "#/$defs/OpportunityView",
@@ -4872,6 +4872,19 @@
           ],
           "default": null,
           "title": "Reported Net Basis"
+        },
+        "net_reconciliation": {
+          "anyOf": [
+            {
+              "const": "inconsistent_reported_net",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Net Reconciliation"
         },
         "definition": {
           "minLength": 1,

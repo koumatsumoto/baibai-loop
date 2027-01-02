@@ -88,6 +88,9 @@ function capital(value: unknown, areas: Set<string>, asOf: string, knownAt: stri
   if (reported !== (value.reported_net_basis != null)
     || (reported && (!finite(value.reported_net)
       || !oneOf(value.reported_net_basis, ['liabilities_minus_assets', 'assets_minus_liabilities'])))) return false
+  // A source inconsistency deliberately preserves the raw amounts with no usable net.
+  if (value.net_reconciliation != null) return value.net_reconciliation === 'inconsistent_reported_net'
+    && finite(value.assets) && finite(value.liabilities) && reported && value.net_inflow === null
   // The engine owns sign and scale conversion; the browser never derives new net figures.
   return value.net_inflow !== null
     ? (finite(value.assets) && finite(value.liabilities)) || reported
@@ -165,8 +168,10 @@ function policy(value: unknown, areas: Set<string>, asOf: string, knownAt: strin
     && oneOf(item.meaning, ['upper_limit', 'paid', 'approved', 'actual', 'target', 'statutory_rate'])))
 }
 
+const FX_HISTORY_MONTHS = 60
+
 function fxFrames(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {
-  if (!Array.isArray(value) || value.length > 13) return false
+  if (!Array.isArray(value) || value.length > FX_HISTORY_MONTHS + 1) return false
   const positive = (n: unknown): n is number => finite(n) && n > 0
   const months: string[] = []
   for (const frame of value) {
@@ -200,7 +205,7 @@ function fxFrames(value: unknown, areas: Set<string>, asOf: string, knownAt: str
   }
   if (months.some((month, i) => i > 0 && month <= months[i - 1]!)) return false
   const monthNumber = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5))
-  return months.length < 2 || monthNumber(months.at(-1)!) - monthNumber(months[0]!) <= 12
+  return months.length < 2 || monthNumber(months.at(-1)!) - monthNumber(months[0]!) <= FX_HISTORY_MONTHS
 }
 
 export function parseWorldView(value: unknown): WorldView {

@@ -201,6 +201,9 @@ class WorldCapitalFlow(_Record):
     reported_net_basis: Literal["liabilities_minus_assets", "assets_minus_liabilities"] | None = (
         None
     )
+    net_reconciliation: Literal["inconsistent_reported_net"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     definition: Text
     receipt: WorldReceipt
 
@@ -209,6 +212,20 @@ class WorldCapitalFlow(_Record):
         _period(self.period_start, self.period_end, "quarterly")
         if (self.reported_net is None) != (self.reported_net_basis is None):
             raise ValueError("a reported net must retain its original sign convention")
+        if self.net_reconciliation is not None:
+            # Source-specific reported precision determines inconsistency before
+            # native decimal values are converted to this public wire type.
+            if (
+                self.assets is None
+                or self.liabilities is None
+                or self.reported_net is None
+                or self.reported_net_basis is None
+                or self.net_inflow is not None
+            ):
+                raise ValueError(
+                    "inconsistent reported net must retain all raw amounts, no usable inflow"
+                )
+            return self
         expected = None
         if self.assets is not None and self.liabilities is not None:
             expected = self.liabilities - self.assets

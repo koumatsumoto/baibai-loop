@@ -999,7 +999,7 @@ sources:
     frequency: quarterly
     provider: oecd_bop
     acquisition: on_demand
-    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_BOP@DF_BOP,1.1/JPN+USA+CHN+IND+IDN+EA.WXD.FA_D_F+FA_P_F+FA_O_F.A+L+N.T.Q.USD_EXC.N
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_BOP@DF_BOP,1.1/JPN+USA+CHN+IND+IDN+EA+GBR+KOR+AUS+CAN.WXD.FA_D_F+FA_P_F+FA_O_F.A+L+N.T.Q.USD_EXC.N
   world_my_dosm_gdp:
     frequency: quarterly
     provider: world_macro

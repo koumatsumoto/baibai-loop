@@ -22,6 +22,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
 )
 from baibai_engine.primitives.dates import add_months_clamped
 
+FX_HISTORY_MONTHS: Final = 60
 SOURCE_ID: Final = "ecb-fx"
 SOURCE_URL: Final = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip"
 
@@ -119,8 +120,8 @@ def read_fx_frames(
     if (source.provider, source.frequency, source.source_url) != ("ecb_fx", "daily", SOURCE_URL):
         raise ValueError("ECB reference source identity differs")
     # The latest actual month may be the previous month (e.g. a holiday). Keep
-    # its 12 preceding months, without filling unobserved dates or currencies.
-    first = add_months_clamped(as_of.replace(day=1), -13)
+    # its 60 preceding months, without filling unobserved dates or currencies.
+    first = add_months_clamped(as_of.replace(day=1), -(FX_HISTORY_MONTHS + 1))
     monthly: dict[date, tuple[str, str, int, bytes, str | None]] = {}
     for source_id, observed, fetched, count, payload, checked in read_snapshot_rows(
         connection, first, as_of, source_id=SOURCE_ID
@@ -141,7 +142,7 @@ def read_fx_frames(
         monthly[month] = (observed, fetched, count, payload, checked)
     if not monthly:
         return ()
-    earliest = add_months_clamped(max(monthly), -12)
+    earliest = add_months_clamped(max(monthly), -FX_HISTORY_MONTHS)
     frames = []
     for month in sorted(monthly):
         if month < earliest:

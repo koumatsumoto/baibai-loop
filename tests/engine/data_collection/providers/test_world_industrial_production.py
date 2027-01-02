@@ -55,7 +55,7 @@ REPORTED = [
 ]
 
 
-def _body(*, change=None, duplicate=False):
+def _body(*, change=None, duplicate=False, reported=REPORTED):
     rows = [
         FIXED
         | dict(
@@ -63,7 +63,7 @@ def _body(*, change=None, duplicate=False):
                 ("REF_AREA", "ACTIVITY", "TIME_PERIOD", "OBS_VALUE", "OBS_STATUS"), row, strict=True
             )
         )
-        for row in REPORTED
+        for row in reported
     ]
     if change:
         rows[0].update(change)
@@ -89,9 +89,15 @@ def _accept(body):
 def test_production_native_provider_preserves_levels_and_derives_only_same_month_pair(
     tmp_path, monkeypatch
 ):
-    assert requested_window(AS_OF) == (date(2025, 1, 1), date(2026, 12, 31))
-    assert requested_window(date(2027, 2, 1)) == (date(2025, 2, 1), date(2027, 1, 31))
-    body = _body()
+    assert requested_window(AS_OF) == (date(2021, 1, 1), date(2026, 12, 31))
+    assert requested_window(date(2027, 2, 1)) == (date(2021, 2, 1), date(2027, 1, 31))
+    body = _body(
+        reported=[
+            ("JPN", "BTE", "2021-01", "80", "A"),
+            ("JPN", "BTE", "2022-01", "100", "A"),
+            *REPORTED,
+        ]
+    )
     calls = []
 
     def fetch(session, url, **kwargs):
@@ -110,11 +116,13 @@ def test_production_native_provider_preserves_levels_and_derives_only_same_month
         assert store_document(conn, doc)
         [held] = list(read_documents(conn, SOURCE_ID))
     start, levels = document_levels(held)
-    assert start == date(2025, 1, 1)
-    assert len(levels) == 9
+    assert start == date(2021, 1, 1)
+    assert len(levels) == 11
     rows = parse_macro_document(held)
     by_key = {(row.area_id, row.metric, row.period_start): row for row in rows}
-    assert len(rows) == 5
+    assert len(rows) == 10
+    assert not any(row.period_start.year == 2021 for row in rows)
+    assert by_key[("JP", "industrial_production_yoy", date(2022, 1, 1))].value == 25.0
     jp_total = by_key[("JP", "industrial_production_yoy", date(2026, 10, 1))]
     jp_manufacturing = by_key[("JP", "manufacturing_production_yoy", date(2026, 10, 1))]
     ea = by_key[("EA", "manufacturing_production_yoy", date(2026, 10, 1))]
@@ -137,6 +145,34 @@ def test_production_native_provider_preserves_levels_and_derives_only_same_month
     assert held.metadata["point_in_time_guaranteed"] is False
     with pytest.raises(ValueError, match="fixed source edition"):
         parse_macro_document(replace(held, source_url="https://example.org/not-the-source"))
+
+
+def test_prior_24_month_receipt_keeps_exact_window_and_url():
+    doc = _accept(_body())
+    prior = replace(
+        doc,
+        source_url=doc.source_url.replace("startPeriod=2021-01", "startPeriod=2025-01"),
+        metadata={**doc.metadata, "query_start": "2025-01-01"},
+    )
+    assert document_levels(prior)[0] == date(2025, 1, 1)
+    assert len(parse_macro_document(prior)) == 5
+    with pytest.raises(ValueError, match="fixed source edition"):
+        document_levels(replace(prior, source_url=doc.source_url))
+    wrong = replace(
+        prior,
+        source_url=prior.source_url.replace("startPeriod=2025-01", "startPeriod=2024-01"),
+        metadata={**prior.metadata, "query_start": "2024-01-01"},
+    )
+    with pytest.raises(ValueError, match="fixed source edition"):
+        document_levels(wrong)
+    with pytest.raises(ValueError, match="bounded request"):
+        world_macro.accepted_document(
+            SOURCE_ID,
+            prior.payload,
+            url=prior.source_url,
+            received_at=RECEIVED,
+            completed_through=AS_OF,
+        )
 
 
 @pytest.mark.parametrize(

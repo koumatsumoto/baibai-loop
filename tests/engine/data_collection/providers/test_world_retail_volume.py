@@ -41,6 +41,8 @@ FIXED = {
     "BASE_PER": "2015",
 }
 REPORTED = [
+    ("JPN", "2021-01", "80", "A"),
+    ("JPN", "2022-01", "100", "P"),
     ("JPN", "2025-10", "100", "A"),
     ("JPN", "2026-10", "103", "P"),
     ("USA", "2026-10", "101", "A"),
@@ -84,14 +86,20 @@ def test_same_edition_retail_changes_do_not_fill_an_absent_base_or_adopt_sender_
         body, url=retail.request_url(AS_OF), received_at=RECEIVED, as_of=AS_OF
     )
     assert ".M.TOVM.IX.G47.Y._Z._Z.N?" in doc.source_url
-    assert "startPeriod=2025-01&endPeriod=2026-12" in doc.source_url
+    assert "startPeriod=2021-01&endPeriod=2026-12" in doc.source_url
     assert doc.metadata["point_in_time_guaranteed"] is False
     start, raw = retail.document_levels(doc)
-    assert start == date(2025, 1, 1)
+    assert start == date(2021, 1, 1)
     assert len(raw) == len(REPORTED)
     assert sum(row.status == "E" and row.level is not None for row in raw) == 2
     projected = parse_macro_document(doc)
     assert projected == parse_retail_volume_document(doc)
+    assert not any(row.period_start.year == 2021 for row in projected)
+    historical = next(
+        row for row in projected if row.area_id == "JP" and row.period_start == date(2022, 1, 1)
+    )
+    assert historical.value == 25.0
+    assert "provisional reported" in historical.definition
     assert all(
         (row.metric, row.frequency, row.unit) == ("retail_trade_volume_yoy", "monthly", "percent")
         for row in projected
@@ -141,7 +149,7 @@ def test_world_macro_provider_uses_the_bounded_retail_request(monkeypatch):
     assert calls == [retail.request_url(AS_OF)]
     assert doc.source_id == retail.SOURCE_ID
     assert doc.payload == body
-    assert len(parse_macro_document(doc)) == 4
+    assert len(parse_macro_document(doc)) == 8
 
 
 @pytest.mark.parametrize(
