@@ -6,6 +6,7 @@ import calendar
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
+from typing import Literal
 
 from baibai_engine.data_collection.providers.world_jp_customs_index_document import (
     read_trade_index_rows,
@@ -14,8 +15,11 @@ from baibai_engine.data_collection.providers.world_jp_customs_trade_document imp
     INDEX_URL,
     SOURCE_ID,
     TERMS_URL,
+    CountryTradeArea,
     MonthlyRelease,
+    TradeEdition,
     TradeRow,
+    read_country_trade_rows_from_root,
     read_monthly_release_root,
     read_trade_rows_from_root,
 )
@@ -31,8 +35,30 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldReceipt,
     WorldTradeIndex,
     WorldTradeObservation,
+    _Record,
 )
 from baibai_engine.primitives.time import JST
+
+
+class CountryTradeTotal(_Record):
+    """One research-only country total, bound to the exact monthly source."""
+
+    reporter_area_id: Literal["JP"] = "JP"
+    partner_code: CountryTradeArea
+    partner_label: str
+    period_start: date
+    period_end: date
+    published_on: date
+    export_edition_status: TradeEdition
+    import_edition_status: TradeEdition
+    export_value_basis: Literal["FOB"] = "FOB"
+    import_value_basis: Literal["CIF"] = "CIF"
+    export_value_million_jpy: int | None
+    export_value_yoy_percent: float | None
+    import_value_million_jpy: int | None
+    import_value_yoy_percent: float | None
+    definition: str
+    receipt: WorldReceipt
 
 
 def _document_release(document: SourceDocument) -> MonthlyRelease:
@@ -153,10 +179,10 @@ def parse_trade_commodity_document(document: SourceDocument) -> tuple[WorldTrade
     return _trade_observations(rows, release=release, receipt=receipt, historical=True)
 
 
-def read_trade_month(
+def _read_trade_history_document(
     path: Path, *, month: date, edition_code: str, known_at: datetime
-) -> tuple[WorldTradeObservation, ...]:
-    """Read the exact retained month and edition at an explicit receipt cutoff."""
+) -> SourceDocument:
+    """Resolve the exact retained month and edition at an explicit receipt cutoff."""
     if month.day != 1 or known_at.utcoffset() is None:
         raise ValueError("Japan Customs history requires a month start and receipt cutoff")
     request_key = month.replace(day=calendar.monthrange(month.year, month.month)[1]).isoformat()
@@ -174,4 +200,46 @@ def read_trade_month(
         raise ValueError(
             "Japan Customs retained history edition differs from the requested edition"
         )
-    return parse_trade_commodity_document(document)
+    return document
+
+
+def read_trade_month(
+    path: Path, *, month: date, edition_code: str, known_at: datetime
+) -> tuple[WorldTradeObservation, ...]:
+    """Read the exact retained commodity month without index reconstruction."""
+    return parse_trade_commodity_document(
+        _read_trade_history_document(
+            path, month=month, edition_code=edition_code, known_at=known_at
+        )
+    )
+
+
+def read_country_trade_month(
+    path: Path, *, month: date, edition_code: str, known_at: datetime
+) -> tuple[CountryTradeTotal, ...]:
+    """Read the independent country totals table; leave the World wire unchanged."""
+    document = _read_trade_history_document(
+        path, month=month, edition_code=edition_code, known_at=known_at
+    )
+    release = _document_release(document)
+    root = read_monthly_release_root(document.payload, release=release)
+    rows = read_country_trade_rows_from_root(root, release=release)
+    receipt = WorldReceipt.from_document(document, edition=release.edition)
+    return tuple(
+        CountryTradeTotal(
+            partner_code=row.partner_code,
+            partner_label=row.partner_label,
+            period_start=release.period_start,
+            period_end=release.period_end,
+            published_on=release.published_on,
+            export_edition_status=row.export_edition_status,
+            import_edition_status=row.import_edition_status,
+            export_value_million_jpy=row.export_value_million_jpy,
+            export_value_yoy_percent=row.export_value_yoy_percent,
+            import_value_million_jpy=row.import_value_million_jpy,
+            import_value_yoy_percent=row.import_value_yoy_percent,
+            definition=row.definition,
+            receipt=receipt,
+        )
+        for row in rows
+    )

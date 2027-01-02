@@ -44,12 +44,15 @@ def build_parser() -> argparse.ArgumentParser:
     get_parser.add_argument("--end", type=date.fromisoformat)
 
     trade_parser = subparsers.add_parser(
-        "trade-history", help="read one exact retained Japan Customs commodity month"
+        "trade-history", help="read one exact retained Japan Customs month"
     )
     trade_parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
     trade_parser.add_argument("--month", required=True, type=date.fromisoformat)
     trade_parser.add_argument("--edition", required=True)
     trade_parser.add_argument("--known-at", required=True, type=datetime.fromisoformat)
+    trade_parser.add_argument(
+        "--table", choices=("commodities", "country-totals"), default="commodities"
+    )
 
     return parser
 
@@ -77,10 +80,14 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             case "trade-history":
                 from baibai_engine.machine_analysis.observations.world_economy.trade import (
+                    read_country_trade_month,
                     read_trade_month,
                 )
 
-                rows = read_trade_month(
+                reader = (
+                    read_country_trade_month if args.table == "country-totals" else read_trade_month
+                )
+                rows = reader(
                     args.db, month=args.month, edition_code=args.edition, known_at=args.known_at
                 )
                 print(json.dumps([row.model_dump(mode="json") for row in rows], ensure_ascii=False))
