@@ -27,13 +27,42 @@ from baibai_jobs.acquisition import economic_cli
 from baibai_jobs.acquisition.economic_cli import main
 
 _RECEIVED = datetime(2027, 1, 2, 15, 55, tzinfo=UTC)
-_HEADER = (
-    "STRUCTURE,STRUCTURE_ID,STRUCTURE_NAME,ACTION,REF_AREA,Reference area,MEASURE,Measure,"
-    "UNIT_MEASURE,Unit of measure,TRANSFORMATION,Transformation,ADJUSTMENT,Adjustment,"
-    "SEX,Sex,AGE,Age,ACTIVITY,Economic activity,FREQ,Frequency of observation,"
-    "TIME_PERIOD,Time period,OBS_VALUE,Observation value,BASE_PER,Base period,"
-    "OBS_STATUS,Observation status,UNIT_MULT,Unit multiplier,DECIMALS,Decimals"
-).split(",")
+_HEADER = [
+    "STRUCTURE",
+    "STRUCTURE_ID",
+    "STRUCTURE_NAME",
+    "ACTION",
+    "REF_AREA",
+    "Reference area",
+    "MEASURE",
+    "Measure",
+    "UNIT_MEASURE",
+    "Unit of measure",
+    "TRANSFORMATION",
+    "Transformation",
+    "ADJUSTMENT",
+    "Adjustment",
+    "SEX",
+    "Sex",
+    "AGE",
+    "Age",
+    "ACTIVITY",
+    "Economic activity",
+    "FREQ",
+    "Frequency of observation",
+    "TIME_PERIOD",
+    "Time period",
+    "OBS_VALUE",
+    "Observation value",
+    "BASE_PER",
+    "Base period",
+    "OBS_STATUS",
+    "Observation status",
+    "UNIT_MULT",
+    "Unit multiplier",
+    "DECIMALS",
+    "Decimals",
+]
 
 
 def _fixture():
