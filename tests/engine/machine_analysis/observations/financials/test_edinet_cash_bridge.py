@@ -411,6 +411,75 @@ def test_multi_subject_cash_reuses_fixed_metadata_and_preserves_each_issuer(
     assert len(metadata_keys()) == 3
     assert archive_keys() == old_archive_keys
 
+    # The local mirror keeps the same fixed immutable bytes, but no live heads.
+    mirror = tmp_path / "mirror"
+    for key, value in store.values.items():
+        if key.startswith("fixed-inputs/edinet/") or key.endswith(".zip"):
+            destination = mirror / key
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(value.body)
+    local = ["--edinet-mirror", str(mirror)]
+
+    def forbid_r2(**_):
+        raise AssertionError("explicit local evidence must not construct an R2 store")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", forbid_r2)
+        assert main([*batch_args, *local]) == 0
+        assert json.loads(capsys.readouterr().out) == {**batch, "observations": rows}
+        assert main([*args, "--subject", "1234", *local]) == 0
+        assert json.loads(capsys.readouterr().out) == singles["1234"]
+        args_without_model = [a for a in args if a not in ("--model", "company_financials")]
+        assert main([*args_without_model, "--subject", "1234", *local]) == 0
+        full = json.loads(capsys.readouterr().out)
+        assert (
+            full["supplemental_edinet_cash_flow"]
+            == singles["1234"]["supplemental_edinet_cash_flow"]
+        )
+
+        # A missing, then a corrupt issuer body must not discard a different issuer.
+        missing_path = mirror / old_archive_keys[0]
+        retained_body = missing_path.read_bytes()
+        for corrupt in (False, True):
+            if corrupt:
+                missing_path.write_bytes(b"wrong")
+            else:
+                missing_path.unlink()
+            assert main([*batch_args, *local]) == 0
+            unavailable = {
+                row["subject"]: row for row in json.loads(capsys.readouterr().out)["observations"]
+            }
+            assert (
+                unavailable["1234"]["edinet_cash_flow_unavailable"] == "retained_source_read_failed"
+            )
+            assert (
+                unavailable["8150"]["reported_edinet_annual_cash_flow"]
+                == singles["8150"]["reported_edinet_annual_cash_flow"]
+            )
+            assert unavailable["1234"]["observation"] == singles["1234"]["observation"]
+        missing_path.write_bytes(retained_body)
+
+        selection_path = (
+            mirror
+            / f"fixed-inputs/edinet/v1/selections/{snapshot.descriptor['selection_sha256']}.json"
+        )
+        selection_path.unlink()
+        assert main([*batch_args, *local]) == 0
+        failed = json.loads(capsys.readouterr().out)["observations"]
+        assert all(
+            row["edinet_cash_flow_unavailable"] == "retained_source_read_failed"
+            for row in failed
+            if row["subject"] != "3456"
+        )
+        assert all(
+            row["observation"] == singles[row["subject"]]["observation"]
+            for row in failed
+            if row["subject"] != "3456"
+        )
+        no_source = [argument for argument in args if argument != "--edinet-cash-flow"]
+        assert main([*no_source, "--subject", "1234", *local]) == 1
+        assert "--edinet-mirror requires an EDINET source read" in capsys.readouterr().err
+
     # A stop on the preceding annual body retains the already verified
     # current interim and must not attempt the next issuer.
     from baibai_engine.data_collection.providers.edinet.archive_native import _body_key
@@ -3236,6 +3305,23 @@ def test_annual_only_research_reads_selected_retained_type5_original(
     )
     assert no_pair == combined
     assert len(reads) == len(decodes) == 1
+    mirror = tmp_path / "mirror"
+    for key, value in store.values.items():
+        if key.startswith("fixed-inputs/edinet/") or key.endswith(".zip"):
+            destination = mirror / key
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(value.body)
+
+    def forbid_r2(**_):
+        raise AssertionError("explicit local evidence must not construct an R2 store")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("baibai_engine.storage.objects.r2.Boto3R2Store", forbid_r2)
+        assert main([*args, *field_args, "--edinet-cash-flow", "--edinet-mirror", str(mirror)]) == 0
+        assert json.loads(capsys.readouterr().out) == {
+            **combined,
+            "reported_edinet_source_fields": field_result,
+        }
     if ticker == "3439":
         assert annual["period"]["reported_financing_cash_facts"] == [
             _financing_fact(_FINANCE_LEASE, "CurrentYearDuration", -35_976_000)

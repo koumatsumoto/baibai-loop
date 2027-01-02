@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Final, Literal, Self
+from typing import Any, Final, Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -179,8 +179,12 @@ def _read(
     return body, replace(before, metadata=dict(before.metadata))
 
 
+class ArchiveBodyReader(Protocol):
+    def get_bytes(self, key: str) -> bytes: ...
+
+
 class FixedEdinetArchives:
-    def __init__(self, store: ObjectStore, head: dict[str, Any] | bytes | _Head) -> None:
+    def __init__(self, store: ArchiveBodyReader, head: dict[str, Any] | bytes | _Head) -> None:
         self._store = store
         if type(head) is _Head:
             # 公開した索引は全要素が検証済みかつ不変なので、そのまま使える。

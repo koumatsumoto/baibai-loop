@@ -86,7 +86,8 @@ class NativeListReceipt:
         }
 
 
-def _head_bytes(value: dict[str, Any] | bytes) -> bytes:
+def canonical_list_head_bytes(value: dict[str, Any] | bytes) -> bytes:
+    """Validate and preserve the receipt identities and clocks without reading list bodies."""
     if isinstance(value, bytes):
         value = json.loads(value)
     if (
@@ -176,7 +177,7 @@ class FixedEdinetLists:
     ) -> None:
         self._store = store
         self._body_cache = _body_cache if _body_cache is not None else {}
-        self._payload = _head_bytes(head)
+        self._payload = canonical_list_head_bytes(head)
 
     @property
     def identity(self) -> str:
