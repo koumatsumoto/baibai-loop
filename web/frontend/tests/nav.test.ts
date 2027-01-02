@@ -11,7 +11,7 @@ import { ACTIONS_URL, reportFocusTarget, shouldStartAtTop } from '../src/lib/nav
 import { applicationRoutes } from '../src/routes'
 
 describe('shared primary navigation', () => {
-  it('pins only the three main links on mobile and reserves their space below the content', () => {
+  it('pins only the four main links on mobile and reserves their space below the content', () => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(AppShell)))
     const header = html.match(/<header class="([^"]+)"/)?.[1].split(' ') ?? []
     expect(header).toContain('md:sticky')
@@ -95,24 +95,31 @@ describe('shared primary navigation', () => {
     ['/opportunities/us', '割安評価 · 米国株'],
     ['/portfolio', '>資産状況</h1>'],
     ['/portfolio/executions', '>約定履歴</h1>'],
+    ['/world?area=HK&metric=yoy', '>世界経済</h1>'],
     ['/strategy', '>戦略</h1>'],
     ['/strategy?view=lab', '>戦略</h1>'],
     ['/portfolio/not-a-page', 'ページが見つかりません。'],
     ['/proposal', 'ページが見つかりません。'],
     ['/us-proposal', 'ページが見つかりません。'],
   ])('renders the real page at %s independently', async (entry, label) => {
+    // This checks the immediate loading branch, not real CPU/runner scheduling.
+    vi.useFakeTimers({ toFake: ['performance'] })
     const router = createMemoryRouter(applicationRoutes, { initialEntries: [entry] })
-    const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
-    await stream.allReady
-    const html = await new Response(stream).text()
-    expect(html).toContain(label)
-    expect(html).not.toMatch(/href="\/(us-)?proposal"|保存済み提案を見る/)
-    if (entry.startsWith('/opportunities/')) expect(html).not.toMatch(/買付株数|発注指値/)
-    if (entry.startsWith('/opportunities/') || entry === '/portfolio' || entry === '/portfolio/executions' || entry.startsWith('/strategy')) {
-      expect(html.match(/role="status"/g)).toHaveLength(1)
-      expect(html).not.toMatch(/読み込んでいます|animate-spin/)
+    try {
+      const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
+      await stream.allReady
+      const html = await new Response(stream).text()
+      expect(html).toContain(label)
+      expect(html).not.toMatch(/href="\/(us-)?proposal"|保存済み提案を見る/)
+      if (entry.startsWith('/opportunities/')) expect(html).not.toMatch(/買付株数|発注指値/)
+      if (entry.startsWith('/opportunities/') || entry === '/portfolio' || entry === '/portfolio/executions' || entry.startsWith('/strategy') || entry.startsWith('/world')) {
+        expect(html.match(/role="status"/g)).toHaveLength(1)
+        expect(html).not.toMatch(/読み込んでいます|animate-spin/)
+      }
+    } finally {
+      router.dispose()
+      vi.useRealTimers()
     }
-    router.dispose()
   })
 
   it.each(['/strategy', '/strategy?view=lab'])('renders the selected sub-tab at %s without a separate route', async entry => {
@@ -174,16 +181,19 @@ describe('shared primary navigation', () => {
     ['/opportunities/us?assessment=sample', '/opportunities/us'],
     ['/strategy', '/strategy'],
     ['/strategy?view=lab', '/strategy'],
+    ['/world', '/world'],
+    ['/world?area=HK&metric=yoy', '/world'],
+    ['/world/invalid', null],
     ['/strategy/invalid', null],
-  ])('shows assets, strategy and research in the requested order at %s', (entry, activeHref) => {
+  ])('shows assets, world, strategy and analysis in the requested order at %s', (entry, activeHref) => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [entry] }, createElement(AppShell)))
     const nav = html.match(/<nav\b[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? ''
     const links = [...nav.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
 
     const opportunityHref = activeHref === '/opportunities/us' ? activeHref : '/opportunities/jp'
-    expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual(['/portfolio', '/strategy', opportunityHref])
-    expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産', '戦略', '調査'])
-    expect(nav).toContain('grid-cols-3')
+    expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual(['/portfolio', '/world', '/strategy', opportunityHref])
+    expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産', '世界', '戦略', '分析'])
+    expect(nav).toContain('grid-cols-4')
     expect(html).toContain('aria-label="システム情報"')
     expect(html).toContain('lucide-activity')
     expect(html).not.toContain('lucide-settings')
@@ -208,6 +218,7 @@ describe('shared primary navigation', () => {
     ['us', '/portfolio'], ['us', '/portfolio/executions'],
     ['jp', '/portfolio'], ['jp', '/portfolio/executions'],
     ['us', '/strategy'], ['jp', '/strategy'],
+    ['us', '/world'], ['jp', '/world'],
   ] as const)('returns from %s via %s to that market list without replacing report history', async (market, assetRoute) => {
     // SSR mounts a fresh tree for each route snapshot. Preserve just the
     // AppShell state slot between snapshots to model its mounted lifetime.
@@ -241,19 +252,20 @@ describe('shared primary navigation', () => {
       expect(portfolio).toBe('/portfolio')
       const beforeFragment = remembered.length
       await router.navigate(marketRoute + '/?assessment=other#sources')
-      expect(await readNav(router, '調査')).toEqual([marketRoute, true])
+      expect(await readNav(router, '分析')).toEqual([marketRoute, true])
       expect(remembered).toHaveLength(beforeFragment)
       await router.navigate(-1)
-      await router.navigate(assetRoute === '/strategy' ? assetRoute : portfolio!)
-      if (assetRoute !== portfolio && assetRoute !== '/strategy') {
+      const topLevel = assetRoute === '/strategy' || assetRoute === '/world'
+      await router.navigate(topLevel ? assetRoute : portfolio!)
+      if (assetRoute !== portfolio && !topLevel) {
         await readNav(router, '資産')
         await router.navigate(assetRoute)
       }
-      const [target, active] = await readNav(router, '調査')
+      const [target, active] = await readNav(router, '分析')
       expect(target).toBe(marketRoute)
       expect(active).toBe(false)
       await router.navigate(target!)
-      expect(await readNav(router, '調査')).toEqual([marketRoute, true])
+      expect(await readNav(router, '分析')).toEqual([marketRoute, true])
       expect(router.state.location).toMatchObject({ pathname: marketRoute, search: '', hash: '' })
 
       const hops = assetRoute === '/portfolio/executions' ? 3 : 2
@@ -265,14 +277,14 @@ describe('shared primary navigation', () => {
       const beforeInvalid = remembered.length
       // Preserve the old active-link semantics even though a capitalized market is not a report route.
       await router.navigate('/opportunities/JP')
-      expect(await readNav(router, '調査')).toEqual(['/opportunities/jp', true])
+      expect(await readNav(router, '分析')).toEqual(['/opportunities/jp', true])
       await router.navigate('/opportunities/invalid')
-      expect(await readNav(router, '調査')).toEqual(['/opportunities/jp', false])
+      expect(await readNav(router, '分析')).toEqual(['/opportunities/jp', false])
       expect(remembered).toHaveLength(beforeInvalid)
       await router.navigate(assetRoute)
-      expect(await readNav(router, '調査')).toEqual([marketRoute, false])
+      expect(await readNav(router, '分析')).toEqual([marketRoute, false])
       mountedMarket = undefined // Fresh shell, as at a reload or after the auth gate unmounts it.
-      expect(await readNav(router, '調査')).toEqual(['/opportunities/jp', false])
+      expect(await readNav(router, '分析')).toEqual(['/opportunities/jp', false])
     } finally {
       router.dispose()
       vi.doUnmock('react')

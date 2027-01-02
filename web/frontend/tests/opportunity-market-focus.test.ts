@@ -171,7 +171,7 @@ vi.mock('react-router', async original => {
       }]
     },
     Link: (props: ComponentProps<typeof router.Link>) => {
-      const isPrimaryAssessment = Array.isArray(props.children) && props.children.includes('調査')
+      const isPrimaryAssessment = Array.isArray(props.children) && props.children.includes('分析')
       const replace = isPrimaryAssessment && props.to === router.createPath(fixture.router!.state.location) ? true : undefined
       const ordinaryClick = dispatch(props.to, { state: props.state, replace })
       const selection = typeof props.to === 'object' ? new URLSearchParams(props.to.search).get('assessment') : null

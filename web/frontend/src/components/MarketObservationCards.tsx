@@ -232,7 +232,7 @@ const US_BANK_DELINQUENCY_LABELS = {
   'fred-drcclacbs': 'クレジットカード貸出',
 } as const
 
-export function StrategyUsBankDelinquencyCard({ observation }: { observation: UsBankDelinquencyObservation }) {
+export function UsBankDelinquencyCard({ observation }: { observation: UsBankDelinquencyObservation }) {
   return <SectionCard title="米国銀行貸出の延滞" hint={<div className="grid gap-2">
     <p>FRBの全商業銀行の季節調整済み四半期期末値。30日以上延滞して利息計上中の貸出と、利息非計上の貸出が、それぞれの貸出残高に占める割合です。商工業向け貸出（C&amp;I）は不動産貸出などを含む企業向け貸出全体ではなく、クレジットカードと母集団が異なります。</p>
     <p>前年同期差は同じ保存受領または同じ完全応答で確認された原値で計算し、表示時に丸めています。欠測・同じ版と確認できない期間は線をつなぎません。民間貸出全体・個社の信用リスクや将来の景気の予測ではありません。</p>
@@ -261,7 +261,7 @@ export function StrategyUsBankDelinquencyCard({ observation }: { observation: Us
   </SectionCard>
 }
 
-export function StrategyMarketObservationCard({ observation }: { observation: MarketObservation }) {
+export function JapanMarketObservationCard({ observation }: { observation: MarketObservation }) {
   const consumption = seriesFor(observation, 'jp.real_consumption')
   const call = seriesFor(observation, 'jp.policy_rate')
   const jgb = seriesFor(observation, 'jp.10y')
@@ -279,8 +279,8 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
     .flatMap(point => point ? [point.received_at] : [])
     .reduce((latest, receipt) => Date.parse(receipt) > Date.parse(latest) ? receipt : latest)
   if (!housing && !existingVolumeVisible && !property && !loans && !renovation && domesticSeries.every(item => item.points.length === 0)) return null
-  return <SectionCard title="国内景気の観測" description={<span className="type-meta">観測基準日 <time dateTime={observation.as_of}>{observation.as_of}</time> · 2027年の悪化は想定</span>} hint={<div className="grid gap-2">
-    <p>保存原典から作った固定観測です。観測期間・公表時期は系列ごとに異なり、基準日までの実績が揃うことや当時の公表版の再現を意味しません。2027年の景気悪化は本人の想定であり、これらの値は予測や買付判断ではありません。</p>
+  return <SectionCard title="国内景気の観測" description={<span className="type-meta">観測基準日 <time dateTime={observation.as_of}>{observation.as_of}</time></span>} hint={<div className="grid gap-2">
+    <p>保存原典から作った固定観測です。観測期間・公表時期は系列ごとに異なり、基準日までの実績が揃うことや当時の公表版の再現を意味しません。景気悪化などの想定と実績を分け、これらの値は予測や買付判断ではありません。</p>
     <p>実質消費活動指数は旅行収支調整済・季節調整済（2020年＝100）で、家計調査の消費支出とは異なります。住宅着工は全国の新設戸数の確報・原数値を、最後に観測できた月までの連続3か月と前年同期で合計します。欠測は補わず、成約価格や中古住宅の取引量ではありません。</p>
     {existingVolume && <p>国交省の既存住宅販売量指数は、個人の取得登記に基づく既存住宅取引量の季調指数（2010年平均＝100）です。同じ公表版の最新連続3か月平均を前年同期平均と比べます。標本件数・取引価格・前期比ではなく、欠測は補いません。</p>}
     {renovation && <p>国交省・建築物リフォーム・リニューアル調査（e-Stat）の工事種類・発注者別の全国・名目・非季調の受注額です。同じ四半期の原数値（億円）を比較し、公表増減率と丸めにより異なる場合があります。標本調査の受注額で、完成工事高や企業の売上・長期傾向を示すものではありません。</p>}
@@ -322,7 +322,7 @@ export function StrategyMarketObservationCard({ observation }: { observation: Ma
   </SectionCard>
 }
 
-export function StrategyUsFundingCard({ observation }: { observation: MarketObservation }) {
+export function UsFundingObservationCard({ observation }: { observation: MarketObservation }) {
   const lower = seriesFor(observation, 'us.fed_funds.lower')
   const upper = seriesFor(observation, 'us.fed_funds.upper')
   const treasury = seriesFor(observation, 'us.10y')

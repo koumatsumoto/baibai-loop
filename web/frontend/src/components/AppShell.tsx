@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
-import { Activity, ExternalLink, FileText, LayoutDashboard, Workflow } from 'lucide-react'
+import { Activity, ExternalLink, FileText, Globe, LayoutDashboard, Workflow } from 'lucide-react'
 
 import { BrandMark } from './BrandMark'
 import { LoadingIndicator } from './LoadingIndicator'
@@ -29,9 +29,10 @@ function DateRow({ label, value }: { label: string, value?: SystemDate }) {
 }
 
 export function SystemInfo({ dates }: { dates: SystemDates }) {
+  const worldVisible = Object.hasOwn(dates, 'world')
   const strategyVisible = Object.hasOwn(dates, 'strategy')
   const pending = [dates.generated, dates.ledger, dates.valuation, dates.JP, dates.US,
-    ...(strategyVisible ? [dates.strategy] : [])].some(date => date === undefined)
+    ...(worldVisible ? [dates.world] : []), ...(strategyVisible ? [dates.strategy] : [])].some(date => date === undefined)
   return (
     <>
       <div className="flex items-center justify-between">
@@ -44,6 +45,7 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
         <DateRow label={dates.mixedPrices ? '保有株の価格基準（銘柄別・最古）' : '保有株の価格基準'} value={dates.valuation} />
         <DateRow label="一覧公開 · 日本株" value={dates.JP} />
         <DateRow label="一覧公開 · 米国株" value={dates.US} />
+        {worldVisible && <DateRow label="世界公開" value={dates.world} />}
         {strategyVisible && <DateRow label="戦略公開" value={dates.strategy} />}
       </dl>
       <div className="mt-3 border-t pt-2">
@@ -102,8 +104,9 @@ export function AppShell({ displayed }: SystemInfoProps) {
   const { pathname } = useLocation()
   const portfolioHref = NAV_TABS.portfolio.activeHref(pathname)
   const opportunityHref = NAV_TABS.opportunities.activeHref(pathname)
-  // Do not carry the strategy page's clock into another tab before cleanup runs.
-  const menuDisplayed = displayed?.source === 'strategy' && !NAV_TABS.strategy.activeHref(pathname) ? undefined : displayed
+  // Do not carry a page-owned world or strategy clock into another tab before cleanup.
+  const pageOwned = displayed?.source === 'world' || displayed?.source === 'strategy' ? displayed.source : null
+  const menuDisplayed = pageOwned && !NAV_TABS[pageOwned].activeHref(pathname) ? undefined : displayed
   const [lastMarketHref, setLastMarketHref] = useState<string>(NAV_TABS.opportunities.to)
   // Remember only the market while this shell is mounted, not the report or its fragment.
   if (opportunityHref && pathname.replace(/\/+$/, '') === opportunityHref && opportunityHref !== lastMarketHref) {
@@ -117,19 +120,19 @@ export function AppShell({ displayed }: SystemInfoProps) {
           <BrandMark />
           <span className="hidden sm:inline">Baibai Loop</span>
         </Link>
-        <nav className="primary-nav grid min-w-0 grid-cols-3 gap-1 md:w-84 md:flex-none" aria-label="メインナビゲーション">
+        <nav className="primary-nav grid min-w-0 grid-cols-4 gap-1 md:w-96 md:flex-none" aria-label="メインナビゲーション">
           {Object.values(NAV_TABS).map((item) => {
             const isOpportunity = item === NAV_TABS.opportunities
             const activeHref = item.activeHref(pathname)
-            const inactiveHref = isOpportunity && (portfolioHref || NAV_TABS.strategy.activeHref(pathname)) ? lastMarketHref : item.to
-            const Icon = item === NAV_TABS.portfolio ? LayoutDashboard : isOpportunity ? FileText : Workflow
+            const inactiveHref = isOpportunity && (portfolioHref || NAV_TABS.world.activeHref(pathname) || NAV_TABS.strategy.activeHref(pathname)) ? lastMarketHref : item.to
+            const Icon = item === NAV_TABS.portfolio ? LayoutDashboard : isOpportunity ? FileText : item === NAV_TABS.world ? Globe : Workflow
             return (
               <Link
                 aria-current={activeHref ? 'page' : undefined}
                 className="route-choice flex min-h-12 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 type-body font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 md:min-h-10"
                 key={item.to}
                 to={activeHref ?? inactiveHref}
-                state={isOpportunity && activeHref ? { marketListTop: true } : item === NAV_TABS.strategy ? { pageTop: true } : undefined}
+                state={isOpportunity && activeHref ? { marketListTop: true } : item === NAV_TABS.strategy || item === NAV_TABS.world ? { pageTop: true } : undefined}
               >
                 <Icon aria-hidden="true" className="size-4 shrink-0" />
                 {item.label}

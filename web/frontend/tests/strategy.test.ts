@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { createElement, Fragment } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import type { DiscoveryMethodComparison, HistoricalPriceObservation, StrategyVie
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { StrategyScatter } from '../src/components/StrategyScatter'
 import { StrategyDiscoveryCard } from '../src/components/StrategyDiscoveryCard'
+import { WorldMarketObservations } from '../src/components/WorldEconomyCards'
 import { strategyScatterData } from '../src/lib/strategy-presentation'
 import * as infoHint from '../src/components/InfoHint'
 import { StrategyLab, StrategyMap } from '../src/pages/StrategyPage'
@@ -682,7 +683,12 @@ describe('strategy publication display', () => {
   })
 })
 
-describe('domestic observations, separate from the stress hypothesis', () => {
+describe('world country observation cards, separate from the stress hypothesis', () => {
+  function WorldObservationExample({ view }: { view: StrategyView }) {
+    return createElement(Fragment, null,
+      createElement(WorldMarketObservations, { areaId: 'JP', observation: view.market_observation }),
+      createElement(WorldMarketObservations, { areaId: 'US', observation: view.market_observation }))
+  }
   const received = '2029-12-31T23:00:00Z'
   const point = (observed_at: string, value: number) => ({ observed_at, value, received_at: received })
   const market = {
@@ -777,7 +783,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const existing = parseStrategyView({ ...synthetic, market_observation: market })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
-      const html = render(createElement(StrategyMap, { view }))
+      const html = render(createElement(WorldObservationExample, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '米国銀行貸出の延滞')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(html.indexOf('国内景気の観測')).toBeLessThan(html.indexOf('米国銀行貸出の延滞'))
@@ -794,7 +800,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       expect(hints).toContain(cardReceived)
       expect(hints).toContain('https://fred.stlouisfed.org/series/DRBLACBS')
       expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: existing })))
-      expect(render(createElement(StrategyMap, { view: existing }))).not.toContain('米国銀行貸出の延滞')
+      expect(render(createElement(WorldObservationExample, { view: existing }))).not.toContain('米国銀行貸出の延滞')
     } finally { info.mockRestore() }
   })
 
@@ -808,7 +814,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       { ...usCredit.series[1], points: [], year_on_year_pp: null },
     ] }
     const view = parseStrategyView({ ...withUsCredit(credit), market_observation: { ...onlyRenovation, renovation_orders: null, us_bank_delinquency: credit } })
-    const html = render(createElement(StrategyMap, { view }))
+    const html = render(createElement(WorldObservationExample, { view }))
     expect(html).not.toContain('国内景気の観測')
     expect(html).toContain('米国銀行貸出の延滞')
     expect(html).toContain('未観測')
@@ -831,7 +837,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const credit = { ...usCredit, series: [confirmed, { ...second, points: [], year_on_year_pp: null }] }
     const view = parseStrategyView(withUsCredit(credit))
     expect(view.market_observation?.us_bank_delinquency?.series[0].points).toEqual(confirmed.points)
-    const html = render(createElement(StrategyMap, { view }))
+    const html = render(createElement(WorldObservationExample, { view }))
     expect(html).toContain('前年同期差')
     const chart = html.match(/<svg role="img" aria-label="米国銀行貸出の延滞率の四半期推移"[\s\S]*?<\/svg>/)?.[0]
     const path = chart?.match(/<path d="([^"]+)"/)?.[1]
@@ -874,7 +880,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       us_real_consumption: { unit: 'real_billions_2017_usd_saar', collection_checked_at: received, collection_sha256: 'e'.repeat(64), latest: point('2029-11-01', 17037.7), previous_year: point('2028-11-01', 16615.4), year_on_year_pct: 2.541 },
     }
     const view = parseStrategyView({ ...synthetic, market_observation: changed })
-    const html = render(createElement(StrategyMap, { view }))
+    const html = render(createElement(WorldObservationExample, { view }))
     for (const label of ['消費者態度指数', '実質賃金指数', '失業率', '実質個人消費', 'FF目標下限', 'FF目標上限', 'HY全体 OAS', 'CCC以下 OAS', 'USD/JPY', '借換必要額', '受取・支払通貨']) {
       expect(html).toContain(label)
     }
@@ -889,7 +895,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: onlyRenovation })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
-      const html = render(createElement(StrategyMap, { view }))
+      const html = render(createElement(WorldObservationExample, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(html).toContain('リフォーム・修繕受注額')
@@ -904,7 +910,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       expect(hints).toContain(received)
       const existing = parseStrategyView({ ...synthetic, market_observation: market })
       expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: existing })))
-      expect(render(createElement(StrategyMap, { view: existing }))).not.toContain('リフォーム・修繕受注額')
+      expect(render(createElement(WorldObservationExample, { view: existing }))).not.toContain('リフォーム・修繕受注額')
     } finally { info.mockRestore() }
   })
 
@@ -918,7 +924,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       { ...second, previous_year: point('2028-07-01', 0), year_on_year_pct: null },
       ...others,
     ]))
-    const html = render(createElement(StrategyMap, { view }))
+    const html = render(createElement(WorldObservationExample, { view }))
     expect(html).toMatch(/管理組合：改装・改修<\/dt><dd[^>]*>未観測<\/dd>/)
     expect(html).toMatch(/管理組合：維持・修理<\/dt>[\s\S]*?183<\/span>億円[\s\S]*?未確認/)
     for (const change of [
@@ -933,7 +939,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: { ...paired, existing_housing_volume: volume } })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
-      const html = render(createElement(StrategyMap, { view }))
+      const html = render(createElement(WorldObservationExample, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(html.indexOf('住宅着工')).toBeLessThan(html.indexOf('既存住宅取引量'))
@@ -957,26 +963,26 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const changed = (series: unknown[]) => ({ ...volume, series })
     const withVolume = (existing_housing_volume: unknown) => ({ ...synthetic, market_observation: { ...market, existing_housing_volume } })
     const incomplete = changed([{ ...volume.series[0], previous_year: null, year_on_year_pct: null }, ...volume.series.slice(1)])
-    const html = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(incomplete)) }))
+    const html = render(createElement(WorldObservationExample, { view: parseStrategyView(withVolume(incomplete)) }))
     expect(html).toMatch(/全国・全体<\/dt><dd[^>]*><span>未確認<\/span><\/dd>/)
     expect(html).toMatch(/南関東圏・マンション（30㎡以上）<\/dt>[\s\S]*?-6\.<span class="numeric-fraction">4<\/span>%/)
     const missing = changed([{ ...volume.series[0], latest: null, year_on_year_pct: null }, ...volume.series.slice(1)])
-    const regionalOnly = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(missing)) }))
+    const regionalOnly = render(createElement(WorldObservationExample, { view: parseStrategyView(withVolume(missing)) }))
     expect(regionalOnly).toContain('既存住宅取引量')
     expect(regionalOnly).toMatch(/全国・全体<\/dt><dd[^>]*><span>未観測<\/span><\/dd>/)
     expect(regionalOnly).toMatch(/既存住宅取引量<\/h3>[\s\S]*?2029\/07<\/time>〜<time dateTime="2029-09-01">09<\/time>/)
     expect(regionalOnly).toContain('全国・マンション（30㎡以上）')
     expect(regionalOnly).toContain('南関東圏・マンション（30㎡以上）')
     const allMissing = changed(volume.series.map(item => ({ ...item, latest: null, year_on_year_pct: null })))
-    expect(render(createElement(StrategyMap, { view: parseStrategyView(withVolume(allMissing)) }))).not.toContain('既存住宅取引量')
+    expect(render(createElement(WorldObservationExample, { view: parseStrategyView(withVolume(allMissing)) }))).not.toContain('既存住宅取引量')
     const regionalUnknown = changed(volume.series.map((item, index) => index === 2
       ? { ...item, previous_year: null, year_on_year_pct: null } : item))
-    const partialHtml = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(regionalUnknown)) }))
+    const partialHtml = render(createElement(WorldObservationExample, { view: parseStrategyView(withVolume(regionalUnknown)) }))
     expect(partialHtml).toMatch(/南関東圏・マンション（30㎡以上）<\/dt><dd[^>]*><span>未確認<\/span><\/dd>/)
     const mixed = changed(volume.series.map((item, index) => index === 0
       ? { ...item, latest: item.previous_year.map(point => ({ ...point, observed_at: point.observed_at.replace('2028', '2029') })), year_on_year_pct: 0 }
       : index === 1 ? { ...item, latest: volumePoints(2029, [101, 101, 101]), year_on_year_pct: 1 } : item))
-    const mixedHtml = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(mixed)) }))
+    const mixedHtml = render(createElement(WorldObservationExample, { view: parseStrategyView(withVolume(mixed)) }))
     expect(mixedHtml).toMatch(/全国・全体<\/dt>[\s\S]*?>0\.<span class="numeric-fraction">0<\/span>%/)
     expect(mixedHtml).toMatch(/全国・マンション（30㎡以上）<\/dt>[\s\S]*?\+1\.<span class="numeric-fraction">0<\/span>%/)
     // A same-edition revision can retain a real zero change, lose a current
@@ -985,7 +991,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       { ...volume.series[1], latest: null, year_on_year_pct: null },
       { ...volume.series[2], previous_year: volumePoints(2028, [0, 0, 0]), year_on_year_pct: null },
     ])
-    const revisedHtml = render(createElement(StrategyMap, { view: parseStrategyView(withVolume(revised)) }))
+    const revisedHtml = render(createElement(WorldObservationExample, { view: parseStrategyView(withVolume(revised)) }))
     expect(revisedHtml).toMatch(/全国・全体<\/dt>[\s\S]*?>0\.<span class="numeric-fraction">0<\/span>%/)
     expect(revisedHtml).toMatch(/全国・マンション（30㎡以上）<\/dt><dd[^>]*><span>未観測<\/span><\/dd>/)
     expect(revisedHtml).toMatch(/南関東圏・マンション（30㎡以上）<\/dt><dd[^>]*><span>未確認<\/span><\/dd>/)
@@ -1003,7 +1009,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: paired })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
-      const html = render(createElement(StrategyMap, { view }))
+      const html = render(createElement(WorldObservationExample, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
       expect(html).toContain('実質消費の動向')
@@ -1023,7 +1029,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     } finally { info.mockRestore() }
     const missing = { ...paired, household_consumption: { ...paired.household_consumption, household: { ...paired.household_consumption.household,
       points: householdPoints.filter(item => item.observed_at !== '2029-08-01') }, recent_change: null } }
-    const html = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: missing }) }))
+    const html = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: missing }) }))
     const chart = html.match(/<svg[^>]+aria-label="消費活動と世帯消費の共通起点の観測推移"[^>]*>(.*?)<\/svg>/)?.[1] ?? ''
     const path = chart.match(/<path d="([^"]+)" class="stroke-chart-3 fill-none"/)?.[1] ?? ''
     expect(path.match(/M/g)).toHaveLength(2)
@@ -1039,11 +1045,14 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     const view = parseStrategyView({ ...synthetic, market_observation: market })
     const info = vi.spyOn(infoHint, 'InfoHint')
     try {
-      const html = render(createElement(StrategyMap, { view }))
+      const html = render(createElement(WorldObservationExample, { view }))
       const hints = info.mock.calls.filter(([props]) => props.label === '国内景気の観測')
         .map(([props]) => render(createElement('div', null, props.children))).join('')
-      expect(html.indexOf('現行の戦略')).toBeLessThan(html.indexOf('国内景気の観測'))
-      expect(html).toMatch(/観測基準日 <time dateTime="2029-12-31">2029-12-31<\/time> · 2027年の悪化は想定/i)
+      const strategy = render(createElement(StrategyMap, { view }))
+      expect(strategy).toContain('href="/world"')
+      expect(strategy).not.toContain('国内景気の観測')
+      expect(strategy).not.toContain('米国景気・資金調達の観測')
+      expect(html).toMatch(/観測基準日 <time dateTime="2029-12-31">2029-12-31<\/time>/i)
       expect(hints).toContain('観測期間・公表時期は系列ごとに異なり')
       expect(hints).toContain('当時の公表版の再現を意味しません')
       expect(html).toContain('住宅着工')
@@ -1095,7 +1104,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
 
   it('does not invent missing observations and refuses mismatched series units', () => {
     const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null, residential_price: null, new_long_term_loan_rate: null }
-    const emptyHtml = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))
+    const emptyHtml = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))
     expect(emptyHtml).not.toContain('国内景気の観測')
     expect(emptyHtml).not.toContain('観測基準日')
     expect(() => parseStrategyView({ ...synthetic, market_observation: { ...market, series: [...market.series].reverse() } })).toThrow('Invalid strategy view')
@@ -1113,7 +1122,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
       residential_price: { ...market.residential_price, previous_year: null, year_on_year_pct: null },
       new_long_term_loan_rate: { ...market.new_long_term_loan_rate, previous_year: null, year_on_year_pp: null },
     }
-    const html = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: noPrior }) }))
+    const html = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: noPrior }) }))
     expect(html).toContain('住宅価格（全国・名目）')
     expect(html).toMatch(/149\.<span class="numeric-fraction">9<\/span>/)
     expect(html).toContain('国内銀行の新規長期貸出')
@@ -1121,7 +1130,7 @@ describe('domestic observations, separate from the stress hypothesis', () => {
     expect(html).not.toContain('前年同期比')
     expect(html).not.toContain('短期実効金利と10年国債利回りの観測推移')
     const noPriorHousing = { ...empty, housing_starts: { ...market.housing_starts, previous_year: null, year_on_year_pct: null } }
-    const onePeriodHtml = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_observation: noPriorHousing }) }))
+    const onePeriodHtml = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: noPriorHousing }) }))
     expect(onePeriodHtml).toContain('188,955')
     expect(onePeriodHtml).not.toContain('194,965')
     expect(onePeriodHtml).not.toContain('前年同期比')

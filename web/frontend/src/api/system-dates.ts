@@ -3,7 +3,7 @@ import { UnpublishedViewError } from './client'
 import { readableDashboard } from './dashboard'
 import { OPPORTUNITY_MARKETS, parseOpportunityView } from './opportunities'
 import { pageReads } from './page-reads'
-import type { DashboardView, OpportunityView, StrategyView } from './types'
+import type { DashboardView, OpportunityView, StrategyView, WorldView } from './types'
 
 export type SystemDate = { dateTime: string } | 'missing' | 'unpublished' | 'error' | 'partial' | 'unvalued'
 export interface SystemDates {
@@ -13,14 +13,15 @@ export interface SystemDates {
   mixedPrices?: boolean
   JP?: SystemDate
   US?: SystemDate
+  world?: SystemDate
   strategy?: SystemDate
 }
 
-// Only the independent menu feeds are fetched separately. Strategy's clock is page-owned.
+// Only the independent menu feeds are fetched separately. World and strategy clocks are page-owned.
 export type SystemDateFeed = 'dashboard' | OpportunityView['market']
 
 export interface DisplayedDates {
-  source: SystemDateFeed | 'strategy'
+  source: SystemDateFeed | 'world' | 'strategy'
   dates: SystemDates
 }
 
@@ -63,6 +64,10 @@ export function dashboardDateFailure(reason?: unknown): SystemDates {
 
 export function marketDates(market: OpportunityView['market'], view: OpportunityView): SystemDates {
   return { [market]: view.market === market ? date(view.published_at) : 'error' }
+}
+
+export function worldDates(view: WorldView): SystemDates {
+  return { world: date(view.published_at) }
 }
 
 export function strategyDates(view: StrategyView): SystemDates {
