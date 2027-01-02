@@ -15,6 +15,7 @@ from tests.helpers.edinet_metrics import (
     FakeEDINETMetricReader,
     _edinet_csv_zip,
     _edinet_document,
+    read_complete_metric_records,
 )
 
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
@@ -25,7 +26,8 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.servi
     extract_edinet_metrics_command,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-    read_edinet_metrics,
+    EDINETMetricBaselineError,
+    read_edinet_metric_baseline,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -63,7 +65,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                 stdout=buffer,
             )
             self.assertEqual(exit_code, 0)
-            payload = read_edinet_metrics(sqlite_path, date(2026, 4, 24))
+            payload = read_complete_metric_records(sqlite_path, date(2026, 4, 24))
             assert payload is not None
             record = payload["9682"]
             self.assertEqual(record.ticker, "9682")
@@ -147,7 +149,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
             )
 
             self.assertEqual(exit_code, 0)
-            payload = read_edinet_metrics(sqlite_path, date(2026, 4, 24))
+            payload = read_complete_metric_records(sqlite_path, date(2026, 4, 24))
             assert payload is not None
             self.assertIn("metric_unavailable:debt", payload["9682"].failure_reasons)
             self.assertIn("quality_issues=1", buffer.getvalue())
@@ -207,7 +209,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertEqual(provider.read_calls, ["S100HEALTHY"])
-            payload = read_edinet_metrics(sqlite_path, date(2026, 4, 24))
+            payload = read_complete_metric_records(sqlite_path, date(2026, 4, 24))
             assert payload is not None
             self.assertIsNone(payload["7203"].sales_ttm)
             self.assertEqual(
@@ -274,7 +276,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                 ),
                 0,
             )
-            first = read_edinet_metrics(sqlite_path, date(2026, 4, 24))
+            first = read_complete_metric_records(sqlite_path, date(2026, 4, 24))
             assert first is not None
             self.assertEqual(first["7203"].source_doc_id, "S100ORIGIN")
             self.assertEqual(first["7203"].document_type, "120")
@@ -291,7 +293,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                 ),
                 0,
             )
-            second = read_edinet_metrics(sqlite_path, date(2026, 4, 25))
+            second = read_complete_metric_records(sqlite_path, date(2026, 4, 25))
             assert second is not None
             self.assertIsNone(second["7203"].sales_ttm)
             self.assertEqual(
@@ -357,7 +359,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
 
             self.assertEqual(exit_code, 1)
             self.assertIn("EDINET document listing failed", stderr.getvalue())
-            self.assertIsNotNone(read_edinet_metrics(sqlite_path, asof))
+            self.assertIsNotNone(read_complete_metric_records(sqlite_path, asof))
             with contextlib.closing(sqlite3.connect(sqlite_path)) as connection:
                 row = connection.execute(
                     "SELECT status, error FROM source_coverage WHERE source = ? "
@@ -382,7 +384,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                 ],
                 status="ok",
             )
-            self.assertIsNotNone(read_edinet_metrics(sqlite_path, asof))
+            self.assertIsNotNone(read_complete_metric_records(sqlite_path, asof))
             provider = FakeEDINETMetricReader(
                 documents=[
                     {
@@ -409,7 +411,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
 
             self.assertEqual(exit_code, 1)
             self.assertIn("invalid EDINET secCode", stderr.getvalue())
-            self.assertIsNotNone(read_edinet_metrics(sqlite_path, asof))
+            self.assertIsNotNone(read_complete_metric_records(sqlite_path, asof))
             with contextlib.closing(sqlite3.connect(sqlite_path)) as connection:
                 row = connection.execute(
                     "SELECT status, error FROM source_coverage WHERE source = ? "
@@ -462,7 +464,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
             self.assertEqual(exit_code, 1)
             self.assertIn("hard_failures=1", stdout.getvalue())
             self.assertIn("output=not-written", stdout.getvalue())
-            self.assertIsNotNone(read_edinet_metrics(sqlite_path, asof))
+            self.assertIsNotNone(read_complete_metric_records(sqlite_path, asof))
             with contextlib.closing(sqlite3.connect(sqlite_path)) as connection:
                 row = connection.execute(
                     "SELECT status, error FROM source_coverage WHERE source = ? "
@@ -489,7 +491,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                 ),
                 0,
             )
-            first_snapshot = read_edinet_metrics(sqlite_path, date(2026, 4, 24))
+            first_snapshot = read_complete_metric_records(sqlite_path, date(2026, 4, 24))
 
             cross_asof = FakeEDINETMetricReader(documents=[document])
             cross_output = io.StringIO()
@@ -505,7 +507,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
             )
             self.assertEqual(cross_asof.read_calls, [])
             self.assertEqual(
-                read_edinet_metrics(sqlite_path, date(2026, 4, 25)),
+                read_complete_metric_records(sqlite_path, date(2026, 4, 25)),
                 first_snapshot,
             )
             self.assertIn(
@@ -599,8 +601,8 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                 ),
                 0,
             )
-            incremental = read_edinet_metrics(incremental_db, date(2026, 4, 25))
-            forced_full = read_edinet_metrics(full_db, date(2026, 4, 25))
+            incremental = read_complete_metric_records(incremental_db, date(2026, 4, 25))
+            forced_full = read_complete_metric_records(full_db, date(2026, 4, 25))
             self.assertEqual(incremental, forced_full)
             assert incremental is not None
             self.assertNotIn("9682", incremental)
@@ -670,7 +672,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                 ),
                 1,
             )
-            self.assertIsNone(read_edinet_metrics(sqlite_path, date(2026, 4, 24)))
+            self.assertIsNone(read_complete_metric_records(sqlite_path, date(2026, 4, 24)))
 
             # This supplies repaired bytes explicitly. It verifies re-extraction,
             # not that ordinary acquisition replaces a retained same-ID archive.
@@ -765,6 +767,7 @@ class EdinetMetricExtractionTests(unittest.TestCase):
                     "UPDATE source_coverage SET record_count = 2 "
                     "WHERE source = 'edinet_metrics' AND coverage_key = '2026-04-24'"
                 )
+            before = sqlite_path.read_bytes()
             provider = FakeEDINETMetricReader(documents=[document])
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
@@ -778,4 +781,6 @@ class EdinetMetricExtractionTests(unittest.TestCase):
             self.assertEqual(exit_code, 1)
             self.assertEqual(provider.read_calls, [])
             self.assertIn("baseline is corrupt", stderr.getvalue())
-            self.assertIsNone(read_edinet_metrics(sqlite_path, date(2026, 4, 25)))
+            with self.assertRaisesRegex(EDINETMetricBaselineError, "row count mismatch"):
+                read_edinet_metric_baseline(sqlite_path, date(2026, 4, 25))
+            self.assertEqual(sqlite_path.read_bytes(), before)

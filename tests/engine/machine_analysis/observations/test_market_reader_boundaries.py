@@ -65,14 +65,24 @@ def test_daily_bars_keep_volume_and_reject_corrupt_closes(tmp_path, corrupt):
 
 @pytest.mark.parametrize("missing_coverage", [False, True])
 @pytest.mark.parametrize(
-    ("module", "reader_name", "source"),
+    ("module", "reader_name", "source", "error_type"),
     [
-        (edinet_document_store, "read_edinet_documents", "edinet_documents"),
-        (edinet_store, "read_edinet_metrics", "edinet_metrics"),
+        (
+            edinet_document_store,
+            "read_edinet_documents",
+            "edinet_documents",
+            sqlite3.OperationalError,
+        ),
+        (
+            edinet_store,
+            "read_edinet_metric_baseline",
+            "edinet_metrics",
+            edinet_store.EDINETMetricBaselineError,
+        ),
     ],
 )
 def test_snapshot_query_failure_is_not_a_cache_miss(
-    tmp_path, monkeypatch, module, reader_name, source, missing_coverage
+    tmp_path, monkeypatch, module, reader_name, source, error_type, missing_coverage
 ):
     path = tmp_path / "existing.sqlite"
     open_connection(path).close()
@@ -80,10 +90,10 @@ def test_snapshot_query_failure_is_not_a_cache_miss(
     if not missing_coverage:
         conn.execute(
             "CREATE TABLE source_coverage(source, coverage_key, coverage_start, coverage_end, "
-            "fetched_at_utc, record_count, status)"
+            "fetched_at_utc, record_count, status, error)"
         )
         conn.execute(
-            "INSERT INTO source_coverage VALUES (?, ?, ?, ?, ?, 1, 'ok')",
+            "INSERT INTO source_coverage VALUES (?, ?, ?, ?, ?, 1, 'ok', NULL)",
             (
                 source,
                 "2026-10-15",
@@ -95,8 +105,13 @@ def test_snapshot_query_failure_is_not_a_cache_miss(
     conn.commit()  # A fresh read connection has no pending fixture-writing transaction.
     # Inject a query failure after schema connection, for both coverage and data reads.
     monkeypatch.setattr(module, "connect_current", lambda path: conn)
-    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+    with pytest.raises(error_type, match="no such table") as failure:
         getattr(module, reader_name)(path, date(2026, 10, 15))
+    if module is edinet_store:
+        cause = failure.value.__cause__
+        assert isinstance(cause, sqlite3.OperationalError)
+        missing_table = "source_coverage" if missing_coverage else "edinet_metrics"
+        assert str(cause) == f"no such table: {missing_table}"
 
 
 @pytest.mark.parametrize("reader_kind", ["marks", "actions"])

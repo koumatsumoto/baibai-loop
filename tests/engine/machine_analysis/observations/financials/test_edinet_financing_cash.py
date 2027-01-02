@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from tests.helpers.edinet_csv_zip import csv_archive
+from tests.helpers.edinet_metrics import read_complete_metric_records
 
 from baibai_engine.machine_analysis.models.company_financials.reported_flows import _reported_flows
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
@@ -13,9 +14,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.service import (
     _metric_record_payload,
-)
-from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-    read_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -260,7 +258,7 @@ def test_details_survive_owner_storage_and_decode(tmp_path):
             )
         ],
     )
-    saved = read_edinet_metrics(p, day)["0000"]
+    saved = read_complete_metric_records(p, day)["0000"]
     assert tuple(getattr(saved, k) for k in FIELDS) == (-12, -3)
     assert saved.fcf_ttm == 80
 
@@ -511,7 +509,7 @@ def test_ifrs_financing_negative_zero_and_missing_survive_store_and_model(tmp_pa
                 )
             ],
         )
-        saved = read_edinet_metrics(p, day)["0000"]
+        saved = read_complete_metric_records(p, day)["0000"]
         flows = _reported_flows(saved)
         assert flows["consolidation_basis"] == "consolidated"
         assert flows["period_kind"] == "interim"

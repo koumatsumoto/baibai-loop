@@ -15,7 +15,7 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
     read_edinet_documents,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-    read_edinet_metrics,
+    read_edinet_metric_baseline,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -51,7 +51,9 @@ def test_reader_preserves_empty_listing_but_rejects_unversioned_metric_values(tm
     reader = EDINETReader(path)
     with patch("requests.Session", side_effect=AssertionError("reader attempted HTTP")):
         assert reader.list_documents(day) == []
-        assert read_edinet_metrics(path, day)["7203"].cash == 100.0
+        baseline = read_edinet_metric_baseline(path, day)
+        assert baseline is not None
+        assert baseline.rows["7203"].record.cash == 100.0
         assert reader.load_metric_records(day) == {}
         assert reader.load_metric_records(date(2026, 4, 23)) == {}
         with pytest.raises(EDINETProviderError, match="document list is unavailable"):
