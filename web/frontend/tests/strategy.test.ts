@@ -1258,13 +1258,14 @@ describe('fixed USD shares versus yen cash', () => {
       expect(visible).toContain('-9.5%')
       expect(visible).toContain('中心の参考買値上限 100.00 USD → 89.98 USD')
     }
-    expect(rows[0]).not.toContain(mark)
-    expect(rows[0].split(space)).toHaveLength(3)
-    expect(rows[0].match(/>円現金未満<\/span>/g)).toHaveLength(2)
-    expect(rows[1].split(mark)).toHaveLength(2)
-    expect(rows[1].split(space)).toHaveLength(2)
-    expect(rows[1].match(/>円現金以上<\/span>/g)).toHaveLength(1)
-    expect(rows[1].match(/>円現金未満<\/span>/g)).toHaveLength(1)
+    const belowHtml = rows[0]!, aboveHtml = rows[1]!
+    expect(belowHtml).not.toContain(mark)
+    expect(belowHtml.split(space)).toHaveLength(3)
+    expect(belowHtml.match(/>円現金未満<\/span>/g)).toHaveLength(2)
+    expect(aboveHtml.split(mark)).toHaveLength(2)
+    expect(aboveHtml.split(space)).toHaveLength(2)
+    expect(aboveHtml.match(/>円現金以上<\/span>/g)).toHaveLength(1)
+    expect(aboveHtml.match(/>円現金未満<\/span>/g)).toHaveLength(1)
   })
 
   it('rejects a result without its independent review or fixed scope', () => {
