@@ -49,7 +49,8 @@ type _PriceRow = tuple[str, date, Decimal, ArchiveActivity]
 type _PeriodRows = tuple[int, str, Iterable[_PriceRow]]
 
 
-def _period_rows(store: ObjectStore, period: SealedHistoryPeriod) -> _PeriodRows:
+def verify_sealed_history_period(period: SealedHistoryPeriod) -> _Manifest:
+    """Bind one frozen plan to its exact completed manifest before any shard read."""
     plan = period.plan
     digest = sha256(period.manifest_bytes).hexdigest()
     manifest = _Manifest.model_validate_json(period.manifest_bytes)
@@ -68,6 +69,13 @@ def _period_rows(store: ObjectStore, period: SealedHistoryPeriod) -> _PeriodRows
         or len(manifest.shards) != len(plan.batches)
     ):
         raise ValueError("history projection requires an exact sealed split period")
+    return manifest
+
+
+def _period_rows(store: ObjectStore, period: SealedHistoryPeriod) -> _PeriodRows:
+    manifest = verify_sealed_history_period(period)
+    plan = period.plan
+    digest_plan = manifest.plan_sha256
     closes = {session.trading_date: session.close_at for session in plan.sessions}
 
     def rows() -> Iterator[_PriceRow]:
@@ -92,7 +100,7 @@ def _period_rows(store: ObjectStore, period: SealedHistoryPeriod) -> _PeriodRows
                 )
             del saved  # Do not retain this decoded shard while opening the next one.
 
-    return plan.year, digest, rows()
+    return plan.year, period.manifest_sha256, rows()
 
 
 def _write_projection(output: Path, periods: Iterable[_PeriodRows]) -> None:

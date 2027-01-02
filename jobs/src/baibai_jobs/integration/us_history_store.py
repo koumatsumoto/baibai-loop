@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
+from pathlib import Path
 from typing import Annotated, Literal
 from weakref import ReferenceType, ref
 from zoneinfo import ZoneInfo
@@ -165,6 +166,7 @@ def _decode(
     batch: AlpacaSIPDailyBatch,
     plan_sha256: str,
     end_close_at: datetime | None,
+    cutoff: datetime | None = None,
 ) -> SavedUSHistoryShard:
     wire = _Wire.model_validate_json(saved.payload)
     if wire.plan_sha256 != plan_sha256:
@@ -184,6 +186,11 @@ def _decode(
     capture = capture_daily_bars(batch.query, request_id=wire.request_id, transport=from_saved)
     if next(pages, None) is not None:
         raise ValueError("SIP history shard contains pages after its terminal page")
+    if cutoff is not None and (
+        cutoff.utcoffset() is None
+        or any(page.response.received_at > cutoff for page in capture.pages)
+    ):
+        raise ValueError("SIP history shard receipt follows the research cutoff")
     rows = _observations(batch, capture, end_close_at=end_close_at)
     return _shard_summary(saved, capture, batch, rows)
 
@@ -223,6 +230,36 @@ def read_history_shard(
         None
         if saved is None
         else _decode(saved, batch=batch, plan_sha256=plan_sha256, end_close_at=end_close_at)
+    )
+
+
+def read_fixed_history_shard(
+    path: Path,
+    key: str,
+    *,
+    batch: AlpacaSIPDailyBatch,
+    plan_sha256: str,
+    expected_sha256: str,
+    expected_size: int,
+    recorded_etag: str,
+    cutoff: datetime,
+    through: date | None = None,
+    end_close_at: datetime | None = None,
+) -> SavedUSHistoryShard:
+    """Replay a local immutable shard using its sealed size, digest and recorded ETag."""
+    _require_binding(key, batch, plan_sha256, through=through, end_close_at=end_close_at)
+    if not 0 < expected_size <= _MAX_SHARD_BYTES or not recorded_etag:
+        raise ValueError("invalid sealed SIP history shard reference")
+    with path.open("rb") as stream:
+        payload = stream.read(expected_size + 1)
+    if len(payload) != expected_size or sha256(payload).hexdigest() != expected_sha256:
+        raise ValueError("local SIP history shard does not match the sealed original")
+    return _decode(
+        SavedObject(payload, recorded_etag),
+        batch=batch,
+        plan_sha256=plan_sha256,
+        end_close_at=end_close_at,
+        cutoff=cutoff,
     )
 
 
