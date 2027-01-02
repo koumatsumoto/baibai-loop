@@ -24,6 +24,7 @@ from baibai_engine.data_collection.providers.world_jp_customs_trade import (
     accepted_document,
 )
 from baibai_engine.data_collection.providers.world_jp_customs_trade_document import (
+    COUNTRY_TOTALS,
     EXPORT_COMMODITIES,
     IMPORT_COMMODITIES,
     INDEX_URL,
@@ -31,6 +32,7 @@ from baibai_engine.data_collection.providers.world_jp_customs_trade_document imp
     SERIES_ID,
     SOURCE_ID,
     MonthlyRelease,
+    read_country_trade_rows_from_root,
     read_monthly_release_root,
     read_trade_rows,
     select_monthly_release,
@@ -40,6 +42,7 @@ from baibai_engine.data_collection.receipts.native_sources.store import open_con
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
 from baibai_engine.machine_analysis.observations.world_economy.trade import (
     parse_trade_document,
+    read_country_trade_month,
     read_trade_month,
 )
 
@@ -468,3 +471,129 @@ def test_read_exact_trade_history_without_index_reconstruction(
     )
     assert json.loads(capsys.readouterr().out) == [row.model_dump(mode="json") for row in rows]
     assert database.read_bytes() == original
+
+
+def _country_root() -> Element:
+    root = read_monthly_release_root(_xml(), release=_RELEASE)
+    table = SubElement(root, "chiikikunisogaku")
+    _tag(table, "taishokikan", "November 2026")
+    for label in ("Grand Total", *COUNTRY_TOTALS.values()):
+        item = SubElement(table, "chiikikunisogakuinfo")
+        _tag(item, "chiikikunikbn", "0" if label == "Grand Total" else "2")
+        _tag(item, "chiikikuni", label)
+        _tag(item, "exportkagakue", "1,234" if label == "Grand Total" else "321")
+        _tag(item, "exportnobiritsu", "-2.1" if label == "Grand Total" else "12.5")
+        _tag(item, "importkagakue", "1,234" if label == "Grand Total" else "456")
+        _tag(item, "importnobiritsu", "-2.1" if label == "Grand Total" else "-3.5")
+    return root
+
+
+def test_country_totals_exact_optional_history(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = tostring(_country_root())
+    doc = accepted_document(body, release=_RELEASE, received_at=_RECEIVED)
+    database = tmp_path / "canonical.sqlite"
+    with closing(open_connection(database)) as connection:
+        assert store_document(connection, doc)
+        connection.commit()
+    original = database.read_bytes()
+    params = dict(month=_RELEASE.period_start, edition_code="D&P", known_at=_RECEIVED)
+    args = [
+        "trade-history",
+        "--db",
+        str(database),
+        "--month",
+        "2026-11-01",
+        "--edition",
+        "D&P",
+        "--known-at",
+        _RECEIVED.isoformat(),
+    ]
+    assert indicators_main(args) == 0
+    commodity_rows = json.loads(capsys.readouterr().out)
+    assert len(commodity_rows) == 104
+    assert commodity_rows == [
+        row.model_dump(mode="json") for row in read_trade_month(database, **params)
+    ]
+    rows = read_country_trade_month(database, **params)
+    assert len(rows) == 6
+    assert {row.partner_code: row.partner_label for row in rows} == COUNTRY_TOTALS
+    assert {
+        (
+            row.export_value_million_jpy,
+            row.export_value_yoy_percent,
+            row.import_value_million_jpy,
+            row.import_value_yoy_percent,
+            row.export_value_basis,
+            row.import_value_basis,
+            row.export_edition_status,
+            row.import_edition_status,
+        )
+        for row in rows
+    } == {(321, 12.5, 456, -3.5, "FOB", "CIF", "detailed", "provisional")}
+    assert {row.receipt.body_sha256 for row in rows} == {sha256(body).hexdigest()}
+    assert {row.receipt.received_at for row in rows} == {_RECEIVED}
+    assert indicators_main([*args, "--table", "country-totals"]) == 0
+    country_rows = json.loads(capsys.readouterr().out)
+    assert country_rows == [row.model_dump(mode="json") for row in rows]
+    assert all("quantity" not in key for row in country_rows for key in row)
+    assert indicators_main(args) == 0
+    assert json.loads(capsys.readouterr().out) == commodity_rows
+    assert indicators_main([*args, "--table", "country-totals", "--edition", "Fixed"]) == 1
+    assert "edition differs" in capsys.readouterr().err
+    assert (
+        indicators_main([*args, "--table", "country-totals", "--known-at", "2026-12-24T00:00:00Z"])
+        == 1
+    )
+    assert "no retained original" in capsys.readouterr().err
+    assert database.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("mutation", "reason"),
+    [
+        ("missing", "coverage differs"),
+        ("duplicate", "duplicate or invalid"),
+        ("country-label", "coverage differs"),
+        ("aggregate", "duplicate or invalid"),
+        ("wrong-month", "month differs"),
+        ("world-total", "WORLD total differ"),
+    ],
+)
+def test_country_totals_reject_wrong_scope(mutation: str, reason: str) -> None:
+    root = _country_root()
+    table = root.findall("chiikikunisogaku")[0]
+    item = table.findall("chiikikunisogakuinfo")[-1]
+    if mutation == "missing":
+        table.remove(item)
+    elif mutation == "duplicate":
+        table.append(item)
+    elif mutation == "country-label":
+        item.find("chiikikuni").text = "Viet Nam"
+    elif mutation == "aggregate":
+        item.find("chiikikunikbn").text = "1"
+    elif mutation == "wrong-month":
+        table.find("taishokikan").text = "October 2026"
+    else:
+        table.findall("chiikikunisogakuinfo")[0].find("exportkagakue").text = "100"
+    with pytest.raises(ValueError, match=reason):
+        read_country_trade_rows_from_root(root, release=_RELEASE)
+
+
+def test_country_totals_preserve_nonnumeric_comparisons_and_missing_amount() -> None:
+    root = _country_root()
+    item = root.findall("chiikikunisogaku")[0].findall("chiikikunisogakuinfo")[-1]
+    item.find("exportkagakue").text = "0"
+    item.find("exportnobiritsu").text = "ZENZO"
+    item.find("importkagakue").text = "-"
+    item.find("importnobiritsu").text = "ZENGEN"
+    row = read_country_trade_rows_from_root(root, release=_RELEASE)[-1]
+    assert row.partner_code == "VN"
+    assert (row.export_value_million_jpy, row.export_value_yoy_percent) == (0, None)
+    assert (row.import_value_million_jpy, row.import_value_yoy_percent) == (None, None)
+    assert "export value YoY marker ZENZO" in row.definition
+    assert "import value YoY marker ZENGEN" in row.definition
+    item.find("importnobiritsu").text = "1.5"
+    with pytest.raises(ValueError, match="growth lacks its native amount"):
+        read_country_trade_rows_from_root(root, release=_RELEASE)

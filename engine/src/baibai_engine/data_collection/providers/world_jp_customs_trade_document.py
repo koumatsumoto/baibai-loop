@@ -44,6 +44,7 @@ _SHORT_MONTHS = {month[:3]: i for i, month in enumerate(_MONTHS, 1)}
 TradeDirection = Literal["export", "import"]
 TradeEdition = Literal["detailed", "provisional", "fixed", "revised"]
 TradePartner = Literal["WORLD", "US", "CN", "KR", "EU", "ASIA", "ASEAN", "MIDDLE_EAST"]
+CountryTradeArea = Literal["ID", "MY", "PH", "SG", "TH", "VN"]
 
 # These labels and release descriptions are explicit in the official English
 # index and press-release originals; unknown editions fail closed.
@@ -67,6 +68,23 @@ PARTNERS: dict[TradePartner, str] = {
     "ASEAN": "ASEAN",
     "MIDDLE_EAST": "MIDDLE EAST",
 }
+# Country totals are a separate, nominal-value table, not a principal-commodity
+# geography or an allocation of the overlapping ASEAN aggregate.
+COUNTRY_TOTALS: dict[CountryTradeArea, str] = {
+    "ID": "INDNSIA",
+    "MY": "MALYSIA",
+    "PH": "PHILPIN",
+    "SG": "SNGAPOR",
+    "TH": "THAILND",
+    "VN": "VIETNAM",
+}
+COUNTRY_TOTAL_DEFINITION = (
+    "Japan Customs (MOF), Value of Exports and Imports by Area (Country), "
+    "total goods by country; nominal JPY millions, not seasonally adjusted; "
+    "exports FOB by destination, imports CIF by origin; published same-month "
+    "year-on-year percent. No quantities, real demand or capital flows are reported."
+)
+
 # Each quantity unit is independently stated in the native table. Some
 # principal commodities (e.g. vehicle parts) have no quantity in a given table.
 EXPORT_COMMODITIES = {
@@ -125,6 +143,19 @@ class TradeRow:
     quantity_unit: str | None
     value_yoy_percent: float | None
     quantity_yoy_percent: float | None
+    definition: str
+
+
+@dataclass(frozen=True, slots=True)
+class CountryTradeRow:
+    partner_code: CountryTradeArea
+    partner_label: str
+    export_edition_status: TradeEdition
+    import_edition_status: TradeEdition
+    export_value_million_jpy: int | None
+    export_value_yoy_percent: float | None
+    import_value_million_jpy: int | None
+    import_value_yoy_percent: float | None
     definition: str
 
 
@@ -385,4 +416,73 @@ def read_trade_rows_from_root(root: Element, *, release: MonthlyRelease) -> tupl
         )
         if amount is None or (amount, yoy) != (total.value_million_jpy, total.value_yoy_percent):
             raise ValueError("Japan Customs header and WORLD total differ")
+    return tuple(rows)
+
+
+def read_country_trade_rows_from_root(
+    root: Element, *, release: MonthlyRelease
+) -> tuple[CountryTradeRow, ...]:
+    """Read the six country totals from the separate area/country table."""
+    sections = root.findall("chiikikunisogaku")
+    if len(sections) != 1 or _field(sections[0], "taishokikan") != _month_text(
+        release.period_start
+    ):
+        raise ValueError("Japan Customs country-total table month differs")
+    # This page independently repeats the header's world totals.
+    selected: dict[str, Element] = {}
+    expected = {"Grand Total": "0", **dict.fromkeys(COUNTRY_TOTALS.values(), "2")}
+    for item in sections[0].findall("chiikikunisogakuinfo"):
+        label = _field(item, "chiikikuni")
+        if label not in expected:
+            continue
+        if label in selected or _field(item, "chiikikunikbn") != expected[label]:
+            raise ValueError("duplicate or invalid Japan Customs selected country total")
+        selected[label] = item
+    if selected.keys() != expected.keys():
+        raise ValueError("Japan Customs selected country-total coverage differs")
+
+    directions: tuple[TradeDirection, ...] = ("export", "import")
+    header = root.findall("sogakutsuki")[0]
+    for direction in directions:
+        totals = header.findall(direction)
+        if len(totals) != 1:
+            raise ValueError("Japan Customs original lacks its monthly total")
+        amount = _integer(_field(totals[0], "sogakutonen"))
+        yoy = _percent(_field(totals[0], "nobiritsu"))
+        grand = selected["Grand Total"]
+        if amount is None or (amount, yoy) != (
+            _integer(_field(grand, direction + "kagakue")),
+            _percent(_field(grand, direction + "nobiritsu")),
+        ):
+            raise ValueError("Japan Customs header and country-table WORLD total differ")
+
+    _, export_edition, import_edition = _EDITIONS[release.edition_code]
+    rows = []
+    for code, label in COUNTRY_TOTALS.items():
+        item = selected[label]
+        markers = []
+        values: list[tuple[int | None, float | None]] = []
+        for direction in directions:
+            amount = _integer(_field(item, direction + "kagakue"))
+            raw = _field(item, direction + "nobiritsu")
+            yoy = None if raw == "ZENGEN" else _percent(raw)
+            if amount is None and yoy is not None:
+                raise ValueError("Japan Customs country-total growth lacks its native amount")
+            if raw in ("ZENZO", "ZENGEN") or raw.startswith("*"):
+                markers.append(f"{direction} value YoY marker {raw}")
+            values.append((amount, yoy))
+        (export_value, export_yoy), (import_value, import_yoy) = values
+        rows.append(
+            CountryTradeRow(
+                code,
+                label,
+                export_edition,
+                import_edition,
+                export_value,
+                export_yoy,
+                import_value,
+                import_yoy,
+                COUNTRY_TOTAL_DEFINITION + ("; " + "; ".join(markers) if markers else ""),
+            )
+        )
     return tuple(rows)
