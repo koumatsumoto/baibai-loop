@@ -1,5 +1,6 @@
+import { ChevronRight, Workflow } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useOutletContext, useSearchParams } from 'react-router'
+import { Link, useOutletContext, useSearchParams } from 'react-router'
 
 import { pageReads } from '../api/page-reads'
 import { failedDate, worldDates, type SetDisplayedDates } from '../api/system-dates'
@@ -10,6 +11,7 @@ import { PageShell } from '../components/PageShell'
 import { Button } from '../components/ui/button'
 import { WorldMapCard, WorldCountryDetail, WorldCapitalCard, WorldPolicyCard } from '../components/WorldEconomyCards'
 import type { GrowthMetric } from '../lib/world-presentation'
+import { STRATEGY_PATH } from '../lib/nav'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
@@ -27,6 +29,9 @@ export function WorldContent({ view, area, metric, selectArea, selectMetric }: {
     <WorldCountryDetail view={view} area={selected} />
     <WorldCapitalCard view={view} area={selected} />
     <WorldPolicyCard view={view} area={selected} />
+    <Link to={STRATEGY_PATH} state={{ pageTop: true }} className="route-choice flex min-h-11 items-center justify-between gap-2 px-3 py-2 type-heading focus-visible:outline-2 focus-visible:outline-ring">
+      <span className="flex items-center gap-2"><Workflow aria-hidden="true" className="size-4 shrink-0 text-primary-ink" />戦略を見る</span><ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+    </Link>
   </>
 }
 
