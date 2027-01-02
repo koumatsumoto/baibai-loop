@@ -625,6 +625,13 @@ def _fill_suffix(
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+def _fill_reservations_may_match(
+    side: Literal["buy", "sell"], saved: str | None, reported: str | None
+) -> bool:
+    """A missing sale reservation does not identify a distinct fill."""
+    return saved == reported or (side == "sell" and (saved is None or reported is None))
+
+
 def _require_distinct_broker_fill(
     document: PortfolioLedgerDocument,
     *,
@@ -651,25 +658,27 @@ def _require_distinct_broker_fill(
             not isinstance(event, ExecutionEvent)
             or event.ticker != ticker
             or event.side != side
-            or event.reservation_id != reservation_id
+            or not _fill_reservations_may_match(side, event.reservation_id, reservation_id)
             or event.quantity != quantity
             or event.price_yen != price_yen
             or event.decision_reference is None
         ):
             continue
         reference = event.decision_reference
-        if decision_reference is not None:
-            if reference != decision_reference:
+        if event.reservation_id == reservation_id:
+            if decision_reference is not None:
+                if reference != decision_reference:
+                    continue
+            elif not (
+                side == "buy" and reservation_id is None and reference.startswith("manual-fact-")
+            ):
                 continue
-        elif not (
-            side == "buy" and reservation_id is None and reference.startswith("manual-fact-")
-        ):
-            continue
+        # One missing sale reservation makes the original reference uncertain too.
 
         if not event.overlaps_reported_occurrence(occurrence):
             continue
         suffix = _fill_suffix(
-            reference, side, ticker, event.occurred_at, event.occurred_on, reservation_id
+            reference, side, ticker, event.occurred_at, event.occurred_on, event.reservation_id
         )
         # A stable broker ID can have the same spelling as the fallback. Match both stored IDs.
         if (event.event_id, event.execution_id) == (f"human-fill-{suffix}", f"execution-{suffix}"):
@@ -733,7 +742,7 @@ def _require_distinct_idless_fill(
             isinstance(event, ExecutionEvent)
             and event.side == side
             and event.ticker == ticker
-            and event.reservation_id == reservation_id
+            and _fill_reservations_may_match(side, event.reservation_id, reservation_id)
             and event.quantity == quantity
             and event.price_yen == price_yen
             and event.overlaps_reported_occurrence(occurred_on or occurred_at)
@@ -744,6 +753,11 @@ def _require_distinct_idless_fill(
                 or event.occurred_at.astimezone(UTC) <= reported_at.astimezone(UTC)
             )
         ):
+            if event.reservation_id != reservation_id:
+                raise BrokerFactRecordingError(
+                    "matching sale with missing reservation identity; "
+                    "use the original report or verify a separate broker fill"
+                )
             if event.decision_reference != decision_reference:
                 if side == "sell" and reservation_id is None:
                     raise BrokerFactRecordingError(

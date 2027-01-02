@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from baibai_engine.portfolio.ledger.broker_facts import (
     BrokerFactRecordingResult,
     BrokerFactStatus,
+    _fill_reservations_may_match,
     _provided_execution_suffix,
     _require_date_only_expiry_reached,
     _require_distinct_broker_fill,
@@ -575,19 +576,18 @@ def build_sell_execution_draft(
             occurrence=occurred_on or occurred_at,
             reservation_id=reservation_id,
         )
-        if reservation_id is not None and decision_reference is not None:
-            # This order may have had a prior fill through broker-fact-draft.
-            _require_distinct_broker_fill(
-                source,
-                decision_reference=decision_reference,
-                side="sell",
-                ticker=ticker,
-                quantity=quantity,
-                price_yen=price_yen,
-                occurred_at=occurred_at,
-                occurred_on=occurred_on,
-                reservation_id=reservation_id,
-            )
+        # A prior sale may have been recorded through broker-fact-draft.
+        _require_distinct_broker_fill(
+            source,
+            decision_reference=decision_reference,
+            side="sell",
+            ticker=ticker,
+            quantity=quantity,
+            price_yen=price_yen,
+            occurred_at=occurred_at,
+            occurred_on=occurred_on,
+            reservation_id=reservation_id,
+        )
     if reservation_id is not None:
         active = {
             item.reservation_id: item
@@ -805,7 +805,7 @@ def _require_distinct_sell_execution(
         isinstance(event, ExecutionEvent)
         and event.side == "sell"
         and event.ticker == ticker
-        and event.reservation_id == reservation_id
+        and _fill_reservations_may_match("sell", event.reservation_id, reservation_id)
         and event.quantity == quantity
         and event.price_yen == price_yen
         and event.overlaps_reported_occurrence(occurrence)
