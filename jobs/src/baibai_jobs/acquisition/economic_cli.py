@@ -66,6 +66,21 @@ from baibai_engine.data_collection.providers.world_nbs_property_document import 
 from baibai_engine.data_collection.providers.world_nbs_property_document import (
     read_property_document,
 )
+from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
+    MAX_BYTES as OECD_EMPLOYMENT_MAX_BYTES,
+)
+from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
+    SOURCE_ID as OECD_EMPLOYMENT_RATE,
+)
+from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
+    SOURCE_URL as OECD_EMPLOYMENT_SOURCE_URL,
+)
+from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
+    accepted_document as accept_oecd_employment_document,
+)
+from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
+    read_employment_document,
+)
 from baibai_engine.data_collection.providers.world_wdi_asean_annual import (
     accepted_document as accept_wdi_annual_document,
 )
@@ -155,15 +170,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="omit retained days without raw records (explicit null records remain)",
     )
     reading.add_argument("--db", required=True, type=Path)
-    accepting = commands.add_parser(
-        "accept-wdi-annual",
-        help="accept one already verified WDI original into a new private packet",
-    )
-    accepting.add_argument("--raw", required=True, type=Path)
-    accepting.add_argument("--raw-sha256", required=True)
-    accepting.add_argument("--source-url", required=True)
-    accepting.add_argument("--received-at", required=True)
-    accepting.add_argument("--output-dir", required=True, type=Path)
+    for command, label in (
+        ("accept-wdi-annual", "WDI"),
+        ("accept-oecd-employment-rate", "OECD employment"),
+    ):
+        accepting = commands.add_parser(
+            command,
+            help=f"accept one already verified {label} original into a new private packet",
+        )
+        accepting.add_argument("--raw", required=True, type=Path)
+        accepting.add_argument("--raw-sha256", required=True)
+        accepting.add_argument("--source-url", required=True)
+        accepting.add_argument("--received-at", required=True)
+        accepting.add_argument("--output-dir", required=True, type=Path)
     refresh = commands.add_parser("refresh", help="acquire and save selected source records")
     refresh.add_argument("source_ids", nargs="*")
     refresh.add_argument("--group", choices=acquisition_groups())
@@ -413,18 +432,33 @@ def _read_bis_history(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def _accept_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
-    """Native offline intake only; the operator supplies the verified original receipt."""
-    if args.source_url != WDI_SOURCE_URL:
-        raise ValueError("WDI annual original URL differs")
+def _accept_fixed_original(args: argparse.Namespace) -> dict[str, object]:
+    """Native offline intake of one explicitly supported, verified original."""
+    if args.command == "accept-wdi-annual":
+        label = "WDI"
+        source_url = WDI_SOURCE_URL
+        max_bytes = WDI_MAX_BYTES
+        accept_document = accept_wdi_annual_document
+        scope = "source_only_wdi_annual_receipt"
+        url_label = "WDI annual"
+    elif args.command == "accept-oecd-employment-rate":
+        label = url_label = "OECD employment"
+        source_url = OECD_EMPLOYMENT_SOURCE_URL
+        max_bytes = OECD_EMPLOYMENT_MAX_BYTES
+        accept_document = accept_oecd_employment_document
+        scope = "source_only_oecd_employment_rate_receipt"
+    else:
+        raise ValueError("unsupported fixed original intake")
+    if args.source_url != source_url:
+        raise ValueError(f"{url_label} original URL differs")
     received_at = datetime.fromisoformat(args.received_at)
     if received_at.utcoffset() is None or received_at > datetime.now(UTC):
-        raise ValueError("WDI original receipt must be timezone aware and not in the future")
+        raise ValueError(f"{label} original receipt must be timezone aware and not in the future")
 
     raw = args.raw
     state = raw.lstat()
-    if not S_ISREG(state.st_mode) or not 0 < state.st_size <= WDI_MAX_BYTES:
-        raise ValueError("WDI original must be a bounded regular file")
+    if not S_ISREG(state.st_mode) or not 0 < state.st_size <= max_bytes:
+        raise ValueError(f"{label} original must be a bounded regular file")
     flags = (
         os.O_RDONLY
         | getattr(os, "O_BINARY", 0)
@@ -438,12 +472,12 @@ def _accept_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
             state.st_ino,
             state.st_size,
         ):
-            raise ValueError("WDI original file identity changed")
-        body = stream.read(WDI_MAX_BYTES + 1)
+            raise ValueError(f"{label} original file identity changed")
+        body = stream.read(max_bytes + 1)
     body_sha256 = sha256(body).hexdigest()
     if len(body) != state.st_size or body_sha256 != args.raw_sha256:
-        raise ValueError("WDI original SHA-256 or size differs")
-    document = accept_wdi_annual_document(body, received_at=received_at)
+        raise ValueError(f"{label} original SHA-256 or size differs")
+    document = accept_document(body, received_at=received_at)
 
     # This command cannot update an existing store or stage anything. Only a
     # new private directory with a verified closed result is an accepted packet.
@@ -453,7 +487,7 @@ def _accept_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
     write_private_bytes_new(receipt_path, b"")
     with closing(initialize_database(receipt_path)) as connection, connection:
         if not store_document(connection, document):
-            raise ValueError("new WDI receipt was not stored")
+            raise ValueError(f"new {label} receipt was not stored")
     with closing(open_read_only_connection(receipt_path)) as connection:
         validate_current_schema(connection)
         connection.execute("BEGIN")
@@ -463,7 +497,7 @@ def _accept_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
             )
         )
         if receipts != (document,):
-            raise ValueError("WDI original receipt readback differs")
+            raise ValueError(f"{label} original receipt readback differs")
         counts = tuple(
             connection.execute(
                 "SELECT (SELECT COUNT(*) FROM economic_source_records), "
@@ -474,14 +508,14 @@ def _accept_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
             ).fetchone()
         )
         if counts != (0, 1, 0, 0, 0):
-            raise ValueError("WDI receipt packet is not source-only")
+            raise ValueError(f"{label} receipt packet is not source-only")
     if any(
         receipt_path.with_name(receipt_path.name + suffix).exists()
         for suffix in ("-wal", "-shm", "-journal")
     ):
-        raise ValueError("WDI receipt packet is not a closed SQLite file")
+        raise ValueError(f"{label} receipt packet is not a closed SQLite file")
     result = {
-        "scope": "source_only_wdi_annual_receipt",
+        "scope": scope,
         "source_id": document.source_id,
         "request_key": document.request_key,
         "source_url": document.source_url,
@@ -506,7 +540,9 @@ def _accept_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
     return result
 
 
-def _read_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
+def _read_fixed_research_document(
+    args: argparse.Namespace, *, label: str
+) -> tuple[SourceDocument, datetime]:
     cutoff = args.cutoff
     if (
         not args.latest_retained
@@ -520,16 +556,21 @@ def _read_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
         or args.series_code is not None
         or args.nonempty
     ):
-        raise ValueError("WDI annual read requires --latest-retained and aware --cutoff only")
+        raise ValueError(f"{label} read requires --latest-retained and aware --cutoff only")
     with closing(open_read_only_connection(args.db)) as connection:
         validate_current_schema(connection)
         connection.execute("BEGIN")
         documents = tuple(
-            read_documents(connection, WDI_ASEAN_ANNUAL, request_key="current", cutoff=cutoff)
+            read_documents(connection, args.source_id, request_key="current", cutoff=cutoff)
         )
         if not documents:
-            raise ValueError("no retained WDI annual source receipt by cutoff")
+            raise ValueError(f"no retained {label} source receipt by cutoff")
         (document,) = documents
+    return document, cutoff
+
+
+def _read_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
+    document, cutoff = _read_fixed_research_document(args, label="WDI annual")
     edition = read_annual_document(document)
     rows = [
         {
@@ -560,6 +601,35 @@ def _read_wdi_annual(args: argparse.Namespace) -> dict[str, object]:
         "body_sha256": sha256(document.payload).hexdigest(),
         "metadata": dict(document.metadata),
         "rows": rows,
+    }
+
+
+def _read_oecd_employment_rate(args: argparse.Namespace) -> dict[str, object]:
+    document, cutoff = _read_fixed_research_document(args, label="OECD employment")
+    rows = read_employment_document(document)
+    return {
+        "source_id": document.source_id,
+        "request_key": document.request_key,
+        "scope": "retained_native_oecd_employment_rate",
+        "source_url": document.source_url,
+        "fetched_at": document.fetched_at.isoformat(timespec="microseconds"),
+        "cutoff": cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+        "body_sha256": sha256(document.payload).hexdigest(),
+        "metadata": dict(document.metadata),
+        "rows": [
+            {
+                "countryiso3code": row.countryiso3code,
+                "area_id": row.area_id,
+                "country_name": row.country_name,
+                "reporting_quarter": row.reporting_quarter,
+                "unit": "percent",
+                "native_value": str(row.native_value),
+                "value": str(row.usable_value) if row.usable_value is not None else None,
+                "native_status": row.native_status,
+                "value_status": "observed" if row.native_status == "A" else "estimated",
+            }
+            for row in rows
+        ],
     }
 
 
@@ -599,6 +669,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
             }
     if args.source_id == WDI_ASEAN_ANNUAL:
         return _read_wdi_annual(args)
+    if args.source_id == OECD_EMPLOYMENT_RATE:
+        return _read_oecd_employment_rate(args)
     if args.source_id in {NBS_CN_PROPERTY, BIS_CN_PROPERTY}:
         return _read_property_original(args)
     if args.source_id in {HK_GDP, TW_GDP} and args.series_code is not None:
@@ -804,8 +876,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "read":
             print(json.dumps(_read_retained(args), ensure_ascii=False, allow_nan=False))
             return 0
-        if args.command == "accept-wdi-annual":
-            print(json.dumps(_accept_wdi_annual(args), ensure_ascii=False, allow_nan=False))
+        if args.command in {"accept-wdi-annual", "accept-oecd-employment-rate"}:
+            print(json.dumps(_accept_fixed_original(args), ensure_ascii=False, allow_nan=False))
             return 0
         load_project_env()
         source_ids = args.source_ids

@@ -1047,6 +1047,12 @@ sources:
     provider: world_macro
     acquisition: on_demand
     source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_INDSERV,4.3/AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+USA+ZAF+EA20+CHE+IRL+NLD.M.TOVM.IX.G47.Y._Z._Z.N
+  world_oecd_employment_rate:
+    frequency: quarterly
+    provider: world_oecd_employment_rate
+    provider_series_id: EMP_WAP:PT_WAP_SUB:DEU+KOR+CAN:Y15T64
+    acquisition: on_demand
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_LFS@DF_IALFS_EMP_WAP_Q,1.0/DEU+KOR+CAN.EMP_WAP.PT_WAP_SUB._Z.Y._T.Y15T64._Z.Q?startPeriod=2021-Q3&endPeriod=2026-Q3&dimensionAtObservation=AllDimensions&format=csvfilewithlabels
   world_nbs_cn_property:
     frequency: monthly
     provider: world_nbs_cn_property
