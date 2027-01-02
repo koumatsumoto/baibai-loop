@@ -45,6 +45,19 @@ function growthText(row: Observation | undefined, metric: GrowthMetric) {
   return value !== null ? growthRateLabel(value, metric) : unknownText(row)
 }
 
+/** Only the retained OECD GDP sources explicitly mark provisional observations. */
+function provisionalGdp(row: Observation | undefined) {
+  return !!row && (row.metric === 'real_gdp_qoq' || row.metric === 'real_gdp_yoy')
+    && knownValue(row) !== null
+    && (row.receipt?.source_id === 'world_oecd_g20_gdp' || row.receipt?.source_id === 'world_oecd_extra_gdp')
+    && row.definition.includes('source observation status P')
+}
+
+function GrowthValue({ row, metric, className }: { row: Observation | undefined, metric: GrowthMetric, className?: string }) {
+  const value = <NumericText className={className} text={growthText(row, metric)} />
+  return provisionalGdp(row) ? <span className="grid shrink-0 text-right">{value}<span className="type-meta font-normal text-muted-foreground">暫定</span></span> : value
+}
+
 function GrowthScale({ metric }: { metric: GrowthMetric }) {
   const { low, near, high } = GROWTH[metric]
   const format = (n: number) => formatPct(n, { sign: true })
@@ -71,16 +84,17 @@ export function WorldMapCard({ view, area, metric, selectArea, selectMetric }: {
   const missingId = useId()
   const observed = (id: string) => growthObservation(view, id, metric)
   const count = view.areas.filter(item => knownValue(observed(item.area_id)) !== null).length
+  const provisionalCount = view.areas.filter(item => provisionalGdp(observed(item.area_id))).length
   const countryCount = view.areas.filter(item => item.kind === 'country').length
   const areaById = new Map(view.areas.map(item => [item.area_id, item]))
   const worldTitle = '実質GDP・' + GROWTH[metric].label
-  const areaTitle = (id: string) => (areaById.get(id)?.name ?? id) + '：' + growthText(observed(id), metric)
+  const areaTitle = (id: string) => (areaById.get(id)?.name ?? id) + '：' + growthText(observed(id), metric) + (provisionalGdp(observed(id)) ? '（暫定）' : '')
   const mapClass = (id: string) => {
     const band = growthBand(knownValue(observed(id)), metric)
     return cn('world-map-region cursor-pointer', band !== 'missing' && 'world-band-' + band)
   }
   const fill = (id: string) => knownValue(observed(id)) === null ? 'url(#' + missingId + ')' : undefined
-  return <SectionCard title="世界の景気" description={<span className="type-meta">{quarterLabel(view.common_quarter)} · 観測 {count}/{view.areas.length}圏</span>} hint={<div className="grid gap-2">
+  return <SectionCard title="世界の景気" description={<span className="type-meta">{quarterLabel(view.common_quarter)} · 観測 {count}/{view.areas.length}圏{provisionalCount > 0 && '（暫定' + provisionalCount + '圏）'}</span>} hint={<div className="grid gap-2">
     <p>同じ暦四半期の実質GDPを比較します。前期比は季節調整済み・非年率、前年同期比は別の指標です。欠測や対象外は0として扱わず、別の期の値も埋めません。境界は丸め前の値で固定し、景気を示す色は投資判断や順位ではありません。</p>
     <p>地図の面積は経済規模を表しません。ユーロ圏は別枠の集計で、個別国と合算しません。境界は簡略化した統計範囲であり、主権を示すものではありません。Made with <a className="underline underline-offset-2" href="https://www.naturalearthdata.com/about/terms-of-use/" target="_blank" rel="noreferrer noopener">Natural Earth</a>（公開ドメイン）。</p>
   </div>} padded>
@@ -103,10 +117,10 @@ export function WorldMapCard({ view, area, metric, selectArea, selectMetric }: {
         {WORLD_SMALL_AREAS[area.area_id] && <circle cx={WORLD_SMALL_AREAS[area.area_id][0]} cy={WORLD_SMALL_AREAS[area.area_id][1]} r={5.5} fill="none" className="world-map-selected" aria-hidden="true" vectorEffect="non-scaling-stroke" />}
       </svg>
       <GrowthScale metric={metric} />
-      <button type="button" aria-pressed={area.area_id === 'EA'} onClick={() => selectArea('EA')} className={cn('route-choice flex min-h-11 items-center justify-between gap-2 px-3 type-body text-left focus-visible:outline-2 focus-visible:outline-ring', area.area_id === 'EA' && 'bg-selection text-foreground font-semibold')}><span>ユーロ圏（集計）</span><NumericText text={growthText(observed('EA'), metric)} /></button>
+      <button type="button" aria-pressed={area.area_id === 'EA'} onClick={() => selectArea('EA')} className={cn('route-choice flex min-h-11 items-center justify-between gap-2 px-3 type-body text-left focus-visible:outline-2 focus-visible:outline-ring', area.area_id === 'EA' && 'bg-selection text-foreground font-semibold')}><span>ユーロ圏（集計）</span><GrowthValue row={observed('EA')} metric={metric} /></button>
       <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-subtle p-3" aria-live="polite">
         <div><p className="type-meta text-muted-foreground">選択中</p><p className="type-heading">{area.name}</p></div>
-        <NumericText className="type-heading" text={growthText(observed(area.area_id), metric)} />
+        <GrowthValue className="type-heading" row={observed(area.area_id)} metric={metric} />
       </div>
       <details className="type-body">
         <CardDisclosureSummary>経済圏一覧（{countryCount}圏＋ユーロ圏）</CardDisclosureSummary>
@@ -116,7 +130,7 @@ export function WorldMapCard({ view, area, metric, selectArea, selectMetric }: {
               className={cn('route-choice flex min-h-11 w-full items-center justify-between gap-1.5 rounded-lg px-2 text-left focus-visible:outline-2 focus-visible:outline-ring', item.area_id === area.area_id && 'bg-selection text-foreground')}
               onClick={() => selectArea(item.area_id)}>
               <span className="min-w-0 wrap-anywhere type-meta">{item.name}{item.kind === 'aggregate' && '（集計）'}</span>
-              <NumericText className="shrink-0 type-body font-medium" text={growthText(observed(item.area_id), metric)} />
+              <GrowthValue className="shrink-0 type-body font-medium" row={observed(item.area_id)} metric={metric} />
             </button>
           </li>)}
         </ul>
@@ -145,7 +159,7 @@ function MetricValue({ row, metric, period, previous }: { row: Observation | und
   return <div className="grid min-w-0 gap-1">
     <dt className="type-meta text-muted-foreground">{METRIC_LABEL[metric]}</dt>
     <dd><NumberValue row={row} /></dd>
-    {(row || period) && <dd className="type-meta text-muted-foreground">{row ? periodLabel(row) : period}</dd>}
+    {(row || period) && <dd className="type-meta text-muted-foreground">{row ? periodLabel(row) : period}{provisionalGdp(row) && ' · 暫定'}</dd>}
     {previous && <dd className="type-meta text-muted-foreground">最後の実測 <NumberValue row={previous} className="text-foreground" />（{periodLabel(previous)}）</dd>}
   </div>
 }
@@ -171,8 +185,8 @@ export function WorldMarketObservations({ areaId, observation }: { areaId: strin
 
 function historyNote(row: Observation | undefined) {
   const sourceId = row?.receipt?.source_id
-  const provisionalDirect = (sourceId === 'world_oecd_g20_gdp' || sourceId === 'world_oecd_extra_gdp' || sourceId === 'world_bis_headline_cpi')
-    && row?.definition.includes('source observation status P')
+  const provisionalDirect = provisionalGdp(row) || (sourceId === 'world_bis_headline_cpi'
+    && row?.definition.includes('source observation status P'))
   if (knownValue(row) !== null && (provisionalProduction(row) || provisionalTradeVolume(row) || provisionalDirect)) return '暫定値を含む'
   if (row?.receipt?.source_id === 'world_oecd_g20_trade_volume' && row.status === 'missing'
     && row.definition.includes('source-estimated value excluded')) return '推計値のため比較なし'
