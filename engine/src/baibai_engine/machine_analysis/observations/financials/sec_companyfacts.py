@@ -248,6 +248,10 @@ type SecReportedConcept = (
         "us-gaap:ProceedsFromSaleMaturityAndCollectionsOfInvestments",
         "us-gaap:ProceedsFromIssuanceOfCommonStock",
         "us-gaap:ProceedsFromIssuanceOrSaleOfEquity",
+        "us-gaap:IncreaseDecreaseInAccountsReceivable",
+        "us-gaap:IncreaseDecreaseInInventories",
+        "us-gaap:IncreaseDecreaseInAccountsPayableTrade",
+        "us-gaap:IncreaseDecreaseInAccruedLiabilities",
     ]
 )
 
@@ -301,6 +305,10 @@ type _Metric = Literal[
     "investment_sale_maturity_collection_cash_received",
     "common_stock_issuance_cash_received",
     "equity_issuance_or_sale_cash_received",
+    "accounts_receivable_increase_decrease",
+    "inventories_increase_decrease",
+    "trade_accounts_payable_increase_decrease",
+    "accrued_liabilities_increase_decrease",
 ]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
 type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
@@ -339,6 +347,10 @@ SEC_CASH_COMPARISON_CONCEPTS: tuple[tuple[_Metric, SecReportedConcept], ...] = (
     ),
     ("common_stock_issuance_cash_received", "us-gaap:ProceedsFromIssuanceOfCommonStock"),
     ("equity_issuance_or_sale_cash_received", "us-gaap:ProceedsFromIssuanceOrSaleOfEquity"),
+    ("accounts_receivable_increase_decrease", "us-gaap:IncreaseDecreaseInAccountsReceivable"),
+    ("inventories_increase_decrease", "us-gaap:IncreaseDecreaseInInventories"),
+    ("trade_accounts_payable_increase_decrease", "us-gaap:IncreaseDecreaseInAccountsPayableTrade"),
+    ("accrued_liabilities_increase_decrease", "us-gaap:IncreaseDecreaseInAccruedLiabilities"),
 )
 SEC_SUPPLEMENTAL_CASH_CONCEPTS = tuple(
     (metric, concept)
@@ -347,7 +359,7 @@ SEC_SUPPLEMENTAL_CASH_CONCEPTS = tuple(
 )
 _SUPPLEMENTAL_CASH_METRICS = frozenset(metric for metric, _ in SEC_SUPPLEMENTAL_CASH_CONCEPTS)
 # Continuing-operations cash can be compared on its own reported basis. The
-# remaining acquisition, financing and noncash rows are raw research amounts.
+# remaining acquisition, financing, noncash and working-capital rows are raw research amounts.
 SEC_RAW_ONLY_CASH_METRICS = frozenset(
     metric
     for metric, _ in SEC_CASH_COMPARISON_CONCEPTS
@@ -684,8 +696,8 @@ def _read_comparative_columns(
         if prior is None:
             continue  # A regular current year after a transition has no comparable flow.
         left, right = amount(current, concepts), amount(prior, concepts)
-        # Separately reported cash scopes, outflows and noncash compensation are
-        # supplemental, not required fields or substitutes for total CFO or PP&E.
+        # Separately reported cash scopes, outflows, noncash compensation and
+        # signed working-capital changes are supplemental, not substitutes for total CFO or PP&E.
         if metric in _SUPPLEMENTAL_CASH_METRICS and left in _ABSENT_FACT and right in _ABSENT_FACT:
             continue
         # Non-unique or tax-inclusive sales require both income statements to reconcile.

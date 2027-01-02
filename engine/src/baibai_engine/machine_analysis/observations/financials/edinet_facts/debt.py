@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date
 from decimal import Decimal
 from xml.etree import ElementTree as ET  # nosec B405 -- parsed by bounded xml_root
 
@@ -15,6 +16,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl im
     Context,
     Instance,
     SourceFormatError,
+    expand_qname,
     local_name,
     xml_root,
 )
@@ -58,6 +60,109 @@ def _cells(table: ET.Element) -> list[list[str]]:
     if not result or not result[0] or any(len(row) != len(result[0]) for row in result):
         raise SourceFormatError("debt_ragged_table_unsupported")
     return result
+
+
+def is_borrowings_source_request(concept: str, basis: str) -> bool:
+    return concept.startswith("jpcrp_cor:") and _BLOCKS.get(concept.removeprefix("jpcrp_cor:")) == (
+        "borrowings",
+        basis,
+    )
+
+
+def borrowing_source_tables(
+    instance: Instance,
+    *,
+    concept: str,
+    context_id: str,
+    ticker: str,
+    issuer: str,
+    basis: str,
+    period: tuple[date, date],
+) -> dict[str, object] | None:
+    """Exact annual borrowing TextBlock cells, not interpreted debt principal."""
+    if not is_borrowings_source_request(concept, basis):
+        return None
+    qname = expand_qname(concept, instance.namespaces)
+    if not qname.startswith("{http://disclosure.edinet-fsa.go.jp/taxonomy/jpcrp/"):
+        return None
+    # Bind the independently retained type-1 instance to the previously
+    # verified type-5 annual filing and its issuer/scope/period.
+    filing_context = instance.contexts.get("FilingDateInstant")
+    if filing_context is None or filing_context.issuer_id != issuer + "-000":
+        return None
+    dei_values = {
+        "EDINETCode": issuer,
+        "SecurityCode": ticker + "0",
+        "AccountingStandards": "Japan GAAP",
+        "WhetherConsolidatedFinancialStatementsArePrepared": (
+            "true" if basis == "consolidated" else "false"
+        ),
+        "CurrentFiscalYearStartDate": period[0].isoformat(),
+        "CurrentFiscalYearEndDate": period[1].isoformat(),
+        "CurrentPeriodEndDate": period[1].isoformat(),
+        "TypeOfCurrentPeriod": "FY",
+        "AmendmentFlag": "false",
+    }
+    for name, expected in dei_values.items():
+        tag = expand_qname("jpdei_cor:" + name + "DEI", instance.namespaces)
+        if not tag.startswith("{http://disclosure.edinet-fsa.go.jp/taxonomy/jpdei/"):
+            return None
+        values = [
+            element.text
+            for element in instance.root.findall(tag)
+            if element.get("contextRef") == "FilingDateInstant"
+        ]
+        if values != [expected]:
+            return None
+    context = instance.contexts.get(context_id)
+    member = "NonConsolidatedMember" if basis == "non_consolidated" else "ConsolidatedMember"
+    if (
+        context is None
+        or context.issuer_id != filing_context.issuer_id
+        or (context.period_start, context.period_end) != tuple(day.isoformat() for day in period)
+        or any(
+            local_name(axis) != "ConsolidatedOrNonConsolidatedAxis"
+            or local_name(axis_member) != member
+            for axis, axis_member in context.dimensions
+        )
+    ):
+        return None
+    elements = [
+        element
+        for element in instance.root.findall(qname)
+        if element.get("contextRef") == context_id
+    ]
+    if len(elements) != 1:
+        return None
+    html, _ = xml_root(("<root>" + (elements[0].text or "") + "</root>").encode())
+    tables = [element for element in html.iter() if local_name(element.tag) == "table"]
+    if not tables:
+        return None
+    locator = f"{instance.filename}#{qname}[contextRef={context_id}]"
+    # Keep the same rectangular table parser used for bank/bond principal,
+    # but preserve every reported cell, including leases, dashes and units.
+    table_descendants = {element for table in tables for element in table.iter()}
+    notes = [
+        text
+        for element in html.iter()
+        if local_name(element.tag) == "p"
+        and element not in table_descendants
+        and (text := normalized("".join(element.itertext())))
+    ]
+    return {
+        "source_element": qname,
+        "source_context": context_id,
+        "issuer_id": context.issuer_id,
+        "period_start": context.period_start,
+        "period_end": context.period_end,
+        "consolidation_basis": basis,
+        "tables": [
+            {"source_locator": f"{locator}/table[{index}]", "cells": _cells(table)}
+            for index, table in enumerate(tables)
+        ],
+        "notes": notes,
+        "read_semantics": "reported_annual_borrowing_table_cells_not_interpreted_principal",
+    }
 
 
 def _unit(header: str) -> int | None:

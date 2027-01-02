@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
+from zipfile import BadZipFile
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
@@ -32,6 +33,11 @@ from baibai_engine.machine_analysis.observations.financials.edinet_cash_evidence
     reported_cash_concepts,
     reported_cash_semantics,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.debt import (
+    borrowing_source_tables,
+    is_borrowings_source_request,
+)
+from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl import read_instance
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     csv_amount_text,
     equipment_cash_paid,
@@ -360,6 +366,53 @@ def read_selected_edinet_fields(
     def reported_cell(row: Mapping[str, str]) -> dict[str, str]:
         return {name: row[column] for column, name in columns.items() if column in row}
 
+    # Only an explicit exact standard borrowing TextBlock in an unamended
+    # Japanese GAAP annual filing may open its retained type-1 counterpart.
+    # Ordinary type-5 evidence, interim reads and model generation stay unchanged.
+    structured = {}
+    if document_type == "120" and standard == "Japan GAAP" and basis is not None:
+        table_requests = [
+            (concept, context)
+            for concept, context in requests
+            if is_borrowings_source_request(concept, basis)
+            and len(
+                [
+                    row
+                    for row in rows
+                    if row["要素ID"] == concept and row["コンテキストID"] == context
+                ]
+            )
+            == 1
+        ]
+        xbrl_receipt = reader.archives.metadata(doc_id, 1) if table_requests else None
+        if xbrl_receipt is not None and _archive_available(xbrl_receipt, submitted_at, cutoff):
+            try:
+                instance = read_instance(
+                    reader.archives.read_xbrl_zip(doc_id), include_labels=False
+                )
+                for concept, context in table_requests:
+                    evidence = borrowing_source_tables(
+                        instance,
+                        concept=concept,
+                        context_id=context,
+                        ticker=ticker,
+                        issuer=issuer,
+                        basis=basis,
+                        period=expected_period,
+                    )
+                    if evidence is not None:
+                        structured[(concept, context)] = {
+                            "source": {
+                                **xbrl_receipt.model_dump(mode="json"),
+                                "submitted_at": submitted_at.isoformat(),
+                            },
+                            **evidence,
+                        }
+            except (EDINETProviderError, LakePublishError, OSError, ValueError, BadZipFile):
+                # The exact type-5 rows remain useful even if the optional
+                # type-1 table structure cannot be established.
+                pass
+
     return {
         "ticker": ticker,
         "issuer": issuer,
@@ -387,6 +440,11 @@ def read_selected_edinet_fields(
                     for row in rows
                     if row["要素ID"] == concept and row["コンテキストID"] == context
                 ],
+                **(
+                    {"structured_annual_borrowing_tables": structured[(concept, context)]}
+                    if (concept, context) in structured
+                    else {}
+                ),
             }
             for concept, context in requests
         ],

@@ -225,6 +225,21 @@ def _financial_input(
     preceding_accession = f"{cik}-26-000099"
     if preceding_cash:
         assert not annual_cash
+        for tag, values in (
+            ("IncreaseDecreaseInAccountsReceivable", (8, -3)),
+            ("IncreaseDecreaseInInventories", (0, 9)),
+            ("IncreaseDecreaseInAccountsPayableTrade", (None, 11)),
+            ("IncreaseDecreaseInAccruedLiabilities", (4, -6)),
+        ):
+            concepts[tag] = {
+                "units": {
+                    "USD": [
+                        {**point, "val": val}
+                        for point, val in zip(ytd, values, strict=True)
+                        if val is not None
+                    ]
+                }
+            }
         annual_periods = (
             SecReportedDuration(date(2025, 1, 1), date(2025, 12, 31)),
             SecReportedDuration(date(2024, 1, 1), date(2024, 12, 31)),
@@ -250,6 +265,10 @@ def _financial_input(
             "investment_sale_maturity_collection_cash_received": (33, 34),
             "common_stock_issuance_cash_received": (115, 215),
             "equity_issuance_or_sale_cash_received": (116, 216),
+            "accounts_receivable_increase_decrease": (10, -2),
+            "inventories_increase_decrease": (11, 8),
+            "trade_accounts_payable_increase_decrease": (12, -9),
+            "accrued_liabilities_increase_decrease": (13, -4),
         }
         for tag, vals in (
             ("Revenues", (1200, 1000)),
@@ -1716,7 +1735,17 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
             ready.financial,
             sec=replace(
                 ready.financial.sec,
-                by_issuer={issuer.issuer_cik: replace(issuer, preceding_annual_cash=None)},
+                by_issuer={
+                    issuer.issuer_cik: replace(
+                        issuer,
+                        preceding_annual_cash=None,
+                        periodic=tuple(
+                            row
+                            for row in issuer.periodic
+                            if not row.metric.endswith("_increase_decrease")
+                        ),
+                    )
+                },
             ),
         ),
     )
@@ -1775,6 +1804,10 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "interest_paid_excluding_capitalized",
         "investment_purchase_cash_paid",
         "investment_sale_maturity_collection_cash_received",
+        "accounts_receivable_increase_decrease",
+        "inventories_increase_decrease",
+        "trade_accounts_payable_increase_decrease",
+        "accrued_liabilities_increase_decrease",
     ]
     for metric, pair in {
         "other_productive_assets_cash_paid": (7, 5),
@@ -1793,6 +1826,10 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "interest_paid_excluding_capitalized": (0, 13),
         "investment_purchase_cash_paid": (31, 32),
         "investment_sale_maturity_collection_cash_received": (33, 0),
+        "accounts_receivable_increase_decrease": (8, -3),
+        "inventories_increase_decrease": (0, 9),
+        "trade_accounts_payable_increase_decrease": (None, 11),
+        "accrued_liabilities_increase_decrease": (4, -6),
     }.items():
         row = latest_rows[metric]
         assert row["basis"] == "year_to_date"
@@ -1802,6 +1839,7 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
                 assert fact == "no_fact_for_scope"
                 continue
             assert fact["amount"] == str(amount)
+            assert fact["concept"] == dict(SEC_SUPPLEMENTAL_CASH_CONCEPTS)[metric]
             assert fact["filing"]["accession"] == latest["source_doc_id"]
             assert fact["period_start"] == f"{year}-01-01"
             assert fact["period_end"] == f"{year}-09-30"
@@ -1844,6 +1882,10 @@ def test_preceding_annual_cash_query_keeps_negative_and_missing_latest_ytd_separ
         "investment_sale_maturity_collection_cash_received": "33",
         "common_stock_issuance_cash_received": "115",
         "equity_issuance_or_sale_cash_received": "116",
+        "accounts_receivable_increase_decrease": "10",
+        "inventories_increase_decrease": "11",
+        "trade_accounts_payable_increase_decrease": "12",
+        "accrued_liabilities_increase_decrease": "13",
     }.items():
         assert amounts[metric] == amount
     for row in supplemental["rows"]:
