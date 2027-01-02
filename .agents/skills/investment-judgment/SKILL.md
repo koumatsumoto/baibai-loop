@@ -22,6 +22,8 @@ description: 日本株・米国株の割安候補を一次資料と地合いか�
 
 L2の共有観測を使う場合は、[個社と同じ現行世代](../../../jobs/OPERATIONS.md#shared-observations)から読む。市場や業界の動きがこの会社の損益にどう響くかは、同業というだけで判断せず、対象製品と地域を一次資料で確かめる。[共有観測の読み方](../../../docs/reference/model-observations.md#judgment-use)
 
+世界→戦略→個社調査の順で、[市場環境判断](../market-context-assessment/SKILL.md#入力作成発行)で明示した調査仮説を読み、同じ時点の保存判断（`market-context latest`）又は査読用の仮説引継ぎと固定観測を使う。企業の原典で売上先・原価・契約・借換への伝達を確認し、結論に効く選択結果の `evidence` だけを既存の原稿へ引用する。実際の作用を `gi_effect`、反対仮説と判断が変わる次の事実を `countercase`・`revisit_when` に記す。企業原典も別に引用し、関係が確認できない世界観測は背景に留める。
+
 ### 記事の原文へ戻る
 
 [直近ニュース・カタリスト](../../../docs/reference/stock-assessment.md#recent-news-research)に沿い、見出しから原公表元を特定して本文の該当箇所を確認する。取得時刻と公表時点は別で、転載は独立した出典ではない。私有原本や認証用URLを公開せず、確認できない材料は事実として使わない。

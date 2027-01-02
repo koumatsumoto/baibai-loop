@@ -1,3 +1,4 @@
+import json
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -16,8 +17,10 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
     WorldCapitalFlow,
     WorldObservation,
     WorldPolicyEvent,
+    WorldPolicyFact,
     WorldReceipt,
 )
+from baibai_engine.opportunities.model import OpportunityAssessment
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.world_economy.projection import build_world_view, read_world_documents
 from baibai_jobs.publication.lease import acquire
@@ -82,6 +85,19 @@ def project(path, *, as_of, known_at, published_at, growth=1.0, complete=True):
                     receipt=receipt,
                 )
             )
+    macro.append(
+        WorldObservation(
+            area_id="US",
+            metric="real_gdp_qoq",
+            period_start=date(2026, 4, 1),
+            period_end=date(2026, 6, 30),
+            frequency="quarterly",
+            unit="percent",
+            value=None,
+            status="missing",
+            definition="synthetic missing",
+        )
+    )
     policies = [
         WorldPolicyEvent(
             event_id=f"synthetic-{i}",
@@ -92,6 +108,12 @@ def project(path, *, as_of, known_at, published_at, growth=1.0, complete=True):
             effective_from=date(2027, 1, 1),
             sector="example",
             scope="test scope",
+            facts=(
+                WorldPolicyFact(label="Paid", value=3, unit="USD", meaning="paid"),
+                WorldPolicyFact(
+                    label="Paid" if i == 1 else "Target", value=10, unit="USD", meaning="target"
+                ),
+            ),
             receipt=receipt,
         )
         for i, area in enumerate(("US", "US", "IN"))
@@ -241,7 +263,10 @@ def test_world_is_optional_existing_assessment_input_with_actual_readback_cutoff
         )
         == 0
     )
-    assert item.input_id in capsys.readouterr().out
+    assert (
+        capsys.readouterr().out
+        == json.dumps(item.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
+    )
     assert not nonexistent_app.exists()
 
 
@@ -261,3 +286,124 @@ def test_uncertain_write_is_resolved_by_single_exact_readback(stores, tmp_path, 
     checked = publish(stores, tmp_path)
     assert checked.receipt.bind(checked.serving.payload).generation == checked.receipt.generation
     assert serving.put_keys == [WORLD_VIEW_KEY]
+
+
+def test_world_research_inputs_select_observed_rows_and_single_policy_fact(
+    stores, tmp_path, capsys
+):
+    _, serving, _, _ = stores
+    publish(stores, tmp_path)
+    known_at = KNOWN + timedelta(minutes=3)
+    fixed = read_current(serving, clock=lambda: known_at)
+    view = fixed.receipt.bind(fixed.serving.payload)
+    view_path, receipt_path, app = (
+        tmp_path / "view.json",
+        tmp_path / "receipt.json",
+        tmp_path / "app.sqlite",
+    )
+    view_path.write_bytes(fixed.serving.payload)
+    receipt_path.write_text(fixed.receipt.model_dump_json())
+    args = [
+        "--db",
+        str(app),
+        "world-input",
+        "--view",
+        str(view_path),
+        "--receipt",
+        str(receipt_path),
+        "--asof",
+        AS_OF.isoformat(),
+        "--known-at",
+        known_at.isoformat(),
+    ]
+    assert (
+        assessment_cli(
+            [
+                *args,
+                "--macro",
+                "US",
+                "real_gdp_qoq",
+                "2026-07-01",
+                "--capital",
+                "US",
+                "portfolio",
+                "2026-04-01",
+                "--policy",
+                "synthetic-0",
+                "Paid",
+            ]
+        )
+        == 0
+    )
+    result = json.loads(capsys.readouterr().out)
+    macro, capital, policy = result["selections"]
+    assert macro["observation"] == next(
+        row.model_dump(mode="json")
+        for row in view.macro
+        if (row.area_id, row.metric, row.period_start) == ("US", "real_gdp_qoq", date(2026, 7, 1))
+    )
+    assert capital["observation"] == next(
+        row.model_dump(mode="json")
+        for row in view.capital
+        if (row.area_id, row.category) == ("US", "portfolio")
+    )
+    event = next(event for event in view.policies if event.event_id == "synthetic-0")
+    assert policy["event"] == event.model_dump(mode="json", exclude={"facts"})
+    assert policy["fact"] == event.facts[0].model_dump(mode="json")
+    assert result["input"] == world_assessment_input(
+        fixed.serving.payload, fixed.receipt, as_of=AS_OF, known_at=known_at
+    ).model_dump(mode="json")
+    # The exact source evidence fits a formal US L3 draft without changing its
+    # contract, including a ticker outside the optional JP research contract.
+    assessment = OpportunityAssessment.model_validate(
+        {
+            "market": "US",
+            "ticker": "SYN",
+            "share_class": "ordinary",
+            "currency": "USD",
+            "as_of": AS_OF.isoformat(),
+            "quote_date": AS_OF.isoformat(),
+            "quote_price": "100",
+            "horizon_end": "2027-12-31",
+            "author": "synthetic",
+            "conclusion": "undetermined",
+            "rationale": "No issuer exposure inferred.",
+            "countercase": "Contract evidence absent.",
+            "revisit_when": "Read the issuer source.",
+            "evidence": [item["evidence"] for item in result["selections"]],
+        }
+    )
+    assessment.require_new_reviewed_inputs()
+    assert [item.model_dump(mode="json") for item in assessment.evidence] == [
+        item["evidence"] for item in result["selections"]
+    ]
+    assert all(item.public_url == DOCUMENT.source_url for item in assessment.evidence)
+    assert all(item.public_view().public_url is None for item in assessment.evidence)
+    assert not app.exists()
+
+    for selection, problem in (
+        (["--macro", "US", "real_gdp_qoq", "2026-04-01"], "unavailable"),
+        (["--capital", "US", "portfolio", "2026-07-01"], "unavailable"),
+        (["--policy", "synthetic-0", "Unknown"], "unavailable"),
+        (["--policy", "synthetic-1", "Paid"], "ambiguous"),
+        (["--policy", "synthetic-0", "Paid"] * 2, "duplicate"),
+    ):
+        assert assessment_cli([*args, *selection]) == 1
+        failure = capsys.readouterr()
+        assert problem in failure.err
+        assert not failure.out
+    assert (
+        assessment_cli(
+            [
+                *args[:-1],
+                KNOWN.isoformat(),
+                "--macro",
+                "US",
+                "real_gdp_qoq",
+                "2026-07-01",
+            ]
+        )
+        == 1
+    )
+    assert "cutoff" in capsys.readouterr().err
+    assert not app.exists()
