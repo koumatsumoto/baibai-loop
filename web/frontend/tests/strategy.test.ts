@@ -104,6 +104,35 @@ describe('same authored market judgment on the strategy map', () => {
     expect(render(createElement(StrategyLab, { view }))).toBe(render(createElement(StrategyLab, { view: parseStrategyView(synthetic) })))
     expect(render(createElement(StrategyMap, { view: parseStrategyView(synthetic) }))).not.toContain('市場判断')
   })
+  it('lets the reader open sources and clocks independently of the evidence claims', () => {
+    const draw = (assessment: NonNullable<StrategyView['market_assessment']>) =>
+      render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_assessment: assessment }) }))
+    const html = draw(marketJudgment)
+    const blocks = html.match(/<details\b[\s\S]*?<\/details>/g) ?? []
+    const evidence = blocks.find(block => block.includes('根拠・反証</summary>'))!
+    const sources = blocks.find(block => block.includes('出典・情報時点（3件）</summary>'))!
+    expect(evidence).toBeDefined()
+    expect(sources).toBeDefined()
+    expect(html.indexOf(evidence)).toBeLessThan(html.indexOf(sources))
+    expect(evidence).toContain(marketJudgment.changes[0]!.summary)
+    expect(evidence).toContain(marketJudgment.counter_evidence[0]!.summary)
+    expect(evidence).toContain(marketJudgment.uncertainties[0]!.summary)
+    expect(evidence).not.toContain('世界経済の固定観測版')
+    expect(evidence).not.toContain('情報締切')
+    expect(sources).toContain('出典1 · 世界経済の固定観測版 · 2029-12-31')
+    expect(sources).toContain('出典3 · 保存資料 · 未確認')
+    expect(sources).toContain('dateTime="2029-12-31T09:00:00Z">2029-12-31 18:00 JST')
+    expect(sources).toContain('情報締切 <time dateTime="2029-12-31T10:00:00Z">2029-12-31 19:00 JST')
+    expect(sources).toContain('判断受付 <time dateTime="2029-12-31T12:00:00Z">2029-12-31 21:00 JST')
+    expect(sources).not.toContain(marketJudgment.changes[0]!.summary)
+    expect(html.indexOf(marketJudgment.implications[0]!.summary)).toBeLessThan(html.indexOf(evidence))
+    expect(evidence).toMatch(/^<details class=/)
+    expect(sources).toMatch(/^<details class=/)
+    const noClaims = draw({ ...marketJudgment, changes: [], counter_evidence: [], uncertainties: [], implications: [], sources: [] })
+    expect(noClaims).not.toContain('根拠・反証</summary>')
+    expect(noClaims).toContain('情報時点</summary>')
+    expect(noClaims).toContain('情報締切')
+  })
   it('matches each claim to its already validated source instead of implying all sources support all claims', () => {
     const html = render(createElement(StrategyMap, { view: parseStrategyView({ ...synthetic, market_assessment: marketJudgment }) }))
     expect(html).toMatch(/名目と数量を分ける。<span[^>]*> ［<span>出典1<\/span>］/)

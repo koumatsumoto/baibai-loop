@@ -123,15 +123,20 @@ function MarketAssessmentCard({ assessment }: { assessment: NonNullable<Strategy
         <ul className="grid list-disc gap-2 pl-4 type-body">{assessment.implications.map((claim, i) =>
           <li className="report-prose" key={i}>{claimContent(claim)}</li>)}</ul>
       </div>}
-      <details className="border-t pt-2 type-body">
-        <CardDisclosureSummary>根拠・反証・出典</CardDisclosureSummary>
+      {groups.some(([, claims]) => claims.length > 0) && <details className="border-t pt-2 type-body">
+        <CardDisclosureSummary>根拠・反証</CardDisclosureSummary>
         <div className="mt-2 grid gap-3">
           {groups.map(([title, claims]) => claims.length > 0 && <div key={title} className="grid gap-1.5">
             <h4 className="type-heading">{title}</h4>
             <ul className="grid list-disc gap-1.5 pl-4">{claims.map((claim, i) =>
               <li className="report-prose" key={i}>{claimContent(claim)}</li>)}</ul>
           </div>)}
-          {sources.length > 0 && <ul className="grid gap-1.5 border-t pt-2 type-meta text-muted-foreground">
+        </div>
+      </details>}
+      <details className="border-t pt-2 type-body">
+        <CardDisclosureSummary>{sources.length > 0 ? '出典・情報時点（' + sources.length + '件）' : '情報時点'}</CardDisclosureSummary>
+        <div className="mt-2 grid gap-3">
+          {sources.length > 0 && <ul className="grid gap-1.5 type-meta text-muted-foreground">
             {sources.map((source, index) => {
               const url = publicOpportunityEvidence(source.reference)
               const title = source.reference?.startsWith('baibai-serving/views/world.json#')
