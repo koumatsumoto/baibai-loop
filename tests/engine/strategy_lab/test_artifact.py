@@ -40,6 +40,9 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert artifact.discovery_input is None
     assert artifact.price_observation is None
     assert artifact.price_observation_input is None
+    assert artifact.yen_cash_comparison is None
+    assert artifact.yen_cash_input is None
+    assert b'"yen_cash' not in artifact_bytes(artifact)
     assert artifact.reviews == StrategyReviews(policy=None, discovery=None, price_observation=None)
     assert artifact.source_receipt is None
     assert artifact.input_seed_sha256 is None
@@ -53,6 +56,7 @@ def test_map_only_is_not_a_fake_comparison_and_publication_does_not_change_ident
     assert "discovery_input" not in view.model_json_schema()["properties"]
     assert "price_observation_input" not in view.model_json_schema()["properties"]
     assert view.schema_version == 8
+    assert b'"yen_cash' not in artifact_bytes(view)
     assert decode_strategy_view(artifact_bytes(view)) == view
 
 

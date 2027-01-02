@@ -209,8 +209,13 @@ def _proposal_entry_bound(
         return ProposalEntryBound(status="unbounded", maximum_price=None)
     # Round downward only to the display unit, not an exchange tick. The
     # largest displayed price must never exceed the exact condition ceiling.
-    scale = 1 if subject.market == "JP" else 100
-    units = min(ceilings) * scale
+    return display_entry_bound(min(ceilings), subject.market)
+
+
+def display_entry_bound(ceiling: Fraction, market: Market) -> ProposalEntryBound:
+    """Floor a reference price to its currency display unit, not an exchange tick."""
+    scale = 1 if market == "JP" else 100
+    units = ceiling * scale
     floored = units.numerator // units.denominator
     if floored == 0 and units > 0:
         return ProposalEntryBound(status="below_display_unit", maximum_price=None)

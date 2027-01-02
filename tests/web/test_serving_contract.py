@@ -62,7 +62,7 @@ def test_company_background_is_optional_and_omitted_for_older_reports():
 
 def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     schema = build_schema()
-    assert schema["schemaVersion"] == 34
+    assert schema["schemaVersion"] == 35
     assert schema["roots"]["views/strategy.json"] == "#/$defs/StrategyView"
     definitions = schema["$defs"]
     assert set(definitions["StrategyView"]["properties"]) == {
@@ -75,6 +75,7 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
         "experiment",
         "discovery_comparison",
         "price_observation",
+        "yen_cash_comparison",
         "reviews",
         "market_observation",
         "generation",
@@ -84,6 +85,9 @@ def test_strategy_schema_exposes_the_projection_not_private_binding_input():
     assert "StrategyInput" not in definitions
     assert "DiscoveryMethodInput" not in definitions
     assert "HistoricalPriceInput" not in definitions
+    assert "YenCashInput" not in definitions
+    assert "yen_cash_comparison" not in definitions["StrategyView"]["required"]
+    assert "yen_cash" not in definitions["StrategyReviews"]["required"]
     row = definitions["ComparisonRow"]
     assert "proposal_entry_bound" in row["required"]
     assert row["properties"]["proposal_entry_bound"] == {"$ref": "#/$defs/ProposalEntryBound"}

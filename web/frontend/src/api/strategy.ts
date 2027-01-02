@@ -87,6 +87,38 @@ function experiment(value: unknown): boolean {
     && Array.isArray(value.rows) && value.rows.every(row) && value.rows.length === source.report_count
 }
 
+function yenCashRow(value: unknown): boolean {
+  return record(value) && digest(value.assessment_id) && text(value.ticker) && text(value.share_class)
+    && nullable(value.company_name, text) && decimal(value.quote_price) && text(value.usual_label)
+    && ['usual_usd_return', 'usual_neutral_yen_return', 'usual_stressed_yen_return'].every(key => decimal(value[key]))
+    && nullable(value.recession_label, text) && nullable(value.recession_unavailable_reason, text)
+    && ['recession_neutral_yen_return', 'recession_stressed_yen_return'].every(key => nullable(value[key], decimal))
+    && (value.recession_label === null
+      ? value.recession_neutral_yen_return === null && value.recession_stressed_yen_return === null && text(value.recession_unavailable_reason)
+      : decimal(value.recession_neutral_yen_return) && decimal(value.recession_stressed_yen_return) && value.recession_unavailable_reason === null)
+    && typeof value.neutral_cash_meets === 'boolean' && typeof value.stressed_cash_meets === 'boolean'
+    && proposalEntryBound(value.neutral_entry_bound) && proposalEntryBound(value.stressed_entry_bound)
+}
+
+function yenCashComparison(value: unknown): boolean {
+  if (!record(value) || !record(value.source) || !record(value.assumptions)
+    || !record(value.receipt)) return false
+  const { source, assumptions, receipt: sourceReceipt } = value
+  const { cost } = assumptions
+  if (!record(cost)) return false
+  return source.market === 'US' && isCalendarDay(source.as_of) && isCalendarDay(source.quote_date)
+    && isCalendarDay(source.horizon_end) && digest(source.collection_sha256) && counts(source, ['report_count'])
+    && Number(source.report_count) > 0 && receipt(sourceReceipt) && sourceReceipt.market === 'US'
+    && sourceReceipt.reviewed_collection_sha256 === source.collection_sha256
+    && sourceReceipt.selected_report_count === source.report_count && digest(value.input_seed_sha256)
+    && ['cash_annual_return', 'reference_jpy_per_usd', 'fx_cost_jpy_per_usd', 'yen_strengthening_fraction'].every(key => decimal(assumptions[key]))
+    && decimal(cost.buy_fraction) && decimal(cost.sell_fraction)
+    && counts(value, ['period_days', 'neutral_cash_meets', 'stressed_cash_meets']) && Number(value.period_days) > 0
+    && Number(value.neutral_cash_meets) <= Number(source.report_count) && Number(value.stressed_cash_meets) <= Number(source.report_count)
+    && ['cash_period_return', 'neutral_fx_ratio', 'stressed_fx_ratio'].every(key => decimal(value[key]))
+    && Array.isArray(value.rows) && value.rows.length === source.report_count && value.rows.every(yenCashRow)
+}
+
 function methodCase(value: unknown): boolean {
   if (!record(value) || !record(value.reported) || !record(value.interpretation)) return false
   const { reported, interpretation } = value
@@ -273,6 +305,8 @@ export function parseStrategyView(value: unknown): StrategyView {
     || (value.experiment === null ? value.reviews.policy !== null : !trialReview(value.reviews.policy))
     || (value.discovery_comparison === null ? value.reviews.discovery !== null : !trialReview(value.reviews.discovery))
     || (value.price_observation === null ? value.reviews.price_observation !== null : !trialReview(value.reviews.price_observation))
+    || (value.yen_cash_comparison == null ? value.reviews.yen_cash != null
+      : !yenCashComparison(value.yen_cash_comparison) || !trialReview(value.reviews.yen_cash))
     || (value.experiment === null ? value.source_receipt !== null || value.input_seed_sha256 !== null
       : !receipt(value.source_receipt) || !digest(value.input_seed_sha256))) throw new TypeError('Invalid strategy view')
   // Economic conditions, decisions and cohort counts belong to the engine. The

@@ -34,14 +34,14 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
-def reviewed(ticker, *, horizon=HORIZON, valued=True):
+def reviewed(ticker, *, horizon=HORIZON, valued=True, market="JP", usual_terminal="118"):
     draft = OpportunityAssessment.model_validate(
         {
-            "market": "JP",
+            "market": market,
             "ticker": ticker,
             "company_name": "Synthetic company only",
             "share_class": "common",
-            "currency": "JPY",
+            "currency": "JPY" if market == "JP" else "USD",
             "as_of": ASOF.isoformat(),
             "quote_date": QUOTE_DATE.isoformat(),
             "quote_price": "100",
@@ -57,7 +57,7 @@ def reviewed(ticker, *, horizon=HORIZON, valued=True):
                 [
                     {"label": "Case A", "terminal_value": "94", "distributions": "3"},
                     {"label": "Case B", "terminal_value": "140", "distributions": "6"},
-                    {"label": "Case C", "terminal_value": "118", "distributions": "5"},
+                    {"label": "Case C", "terminal_value": usual_terminal, "distributions": "5"},
                 ]
                 if valued
                 else []
@@ -74,8 +74,8 @@ def reviewed(ticker, *, horizon=HORIZON, valued=True):
     )
 
 
-def serving_bytes(items, *, published_at=PUBLISHED):
-    core = {"schema_version": 1, "market": "JP", "status": "ready", "items": items}
+def serving_bytes(items, *, published_at=PUBLISHED, market="JP"):
+    core = {"schema_version": 1, "market": market, "status": "ready", "items": items}
     return encode_json(
         {
             **core,
@@ -109,14 +109,18 @@ def binding(row, *, recession=0):
     )
 
 
-def sample():
+def sample(*, market="JP", usual_terminal="118"):
+    tickers = (
+        ("1234", "2345", "3456", "5678") if market == "JP" else ("SYNAA", "SYNBB", "SYNCC", "SYNDD")
+    )
+    common = {"market": market, "usual_terminal": usual_terminal}
     records = tuple(
         sorted(
             (
-                reviewed("1234"),
-                reviewed("2345", horizon=date(2025, 10, 31)),
-                reviewed("3456", valued=False),
-                reviewed("5678"),
+                reviewed(tickers[0], **common),
+                reviewed(tickers[1], horizon=date(2025, 10, 31), **common),
+                reviewed(tickers[2], valued=False, **common),
+                reviewed(tickers[3], **common),
             ),
             key=lambda row: row.assessment.ticker,
         )
@@ -124,7 +128,7 @@ def sample():
     source = encode_json(
         {
             "schema_version": 1,
-            "market": "JP",
+            "market": market,
             "records": [r.model_dump(mode="json") for r in records],
         }
     ).encode()
@@ -133,9 +137,9 @@ def sample():
         for row in records
         if row.assessment.current_value_per_share is not None
     ]
-    public = serving_bytes(items)
+    public = serving_bytes(items, market=market)
     receipt = StrategySourceReceipt(
-        market="JP",
+        market=market,
         published_generation=json.loads(public)["generation"],
         reviewed_collection_sha256=digest(source),
         public_collection_sha256=digest(public),
@@ -145,7 +149,7 @@ def sample():
         selected_report_count=2,
     )
     scope = StrategyScope(
-        market="JP",
+        market=market,
         as_of=ASOF,
         quote_date=QUOTE_DATE,
         horizon_end=HORIZON,

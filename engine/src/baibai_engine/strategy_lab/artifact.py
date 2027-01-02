@@ -33,6 +33,7 @@ from baibai_engine.strategy_lab.historical_price import (
 )
 from baibai_engine.strategy_lab.market_observation import MarketObservation
 from baibai_engine.strategy_lab.source import StrategyInput, StrategySourceReceipt
+from baibai_engine.strategy_lab.yen_cash import YenCashComparison, YenCashInput, compare_yen_cash
 
 HexDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
@@ -42,7 +43,12 @@ def _generation(content: dict[str, object]) -> str:
 
 
 def comparison_sha256(
-    comparison: StrategyComparison | DiscoveryMethodComparison | HistoricalPriceObservation,
+    comparison: (
+        StrategyComparison
+        | DiscoveryMethodComparison
+        | HistoricalPriceObservation
+        | YenCashComparison
+    ),
 ) -> str:
     """Bind an authored review to this exact comparison, not merely its source date."""
     return _generation(comparison.model_dump(mode="json"))
@@ -67,6 +73,7 @@ class StrategyReviews(BaseModel):
     policy: TrialReview | None
     discovery: TrialReview | None
     price_observation: TrialReview | None
+    yen_cash: TrialReview | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _StrategyContent(BaseModel):
@@ -83,6 +90,9 @@ class _StrategyContent(BaseModel):
     experiment: StrategyComparison | None
     discovery_comparison: DiscoveryMethodComparison | None
     price_observation: HistoricalPriceObservation | None
+    yen_cash_comparison: YenCashComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     reviews: StrategyReviews
     market_observation: MarketObservation | None
     generation: HexDigest
@@ -108,6 +118,7 @@ class _StrategyContent(BaseModel):
             (self.experiment, self.reviews.policy),
             (self.discovery_comparison, self.reviews.discovery),
             (self.price_observation, self.reviews.price_observation),
+            (self.yen_cash_comparison, self.reviews.yen_cash),
         ):
             if review is not None and (
                 comparison is None or review.comparison_sha256 != comparison_sha256(comparison)
@@ -121,6 +132,7 @@ class _StrategyContent(BaseModel):
                 "source_input",
                 "discovery_input",
                 "price_observation_input",
+                "yen_cash_input",
             },
         )
         if self.generation != _generation(content):
@@ -134,6 +146,9 @@ class StrategyArtifact(_StrategyContent):
     source_input: StrategyInput | None
     discovery_input: DiscoveryMethodInput | None
     price_observation_input: HistoricalPriceInput | None
+    yen_cash_input: YenCashInput | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _validate_private_input(self) -> Self:
@@ -179,6 +194,15 @@ class StrategyArtifact(_StrategyContent):
             raise ValueError("historical price observation differs from its fixed-input result")
         return self
 
+    @model_validator(mode="after")
+    def _validate_yen_cash_input(self) -> Self:
+        fixed, comparison = self.yen_cash_input, self.yen_cash_comparison
+        if (fixed is None) != (comparison is None):
+            raise ValueError("yen cash comparison requires its fixed private input")
+        if fixed is not None and compare_yen_cash(fixed) != comparison:
+            raise ValueError("yen cash result differs from its fixed-input comparison")
+        return self
+
 
 class StrategyView(_StrategyContent):
     """The current authenticated view, without the private reduced inputs."""
@@ -217,6 +241,7 @@ class StrategyView(_StrategyContent):
                 (self.experiment, self.reviews.policy),
                 (self.discovery_comparison, self.reviews.discovery),
                 (self.price_observation, self.reviews.price_observation),
+                (self.yen_cash_comparison, self.reviews.yen_cash),
             )
         ):
             raise ValueError("strategy publication requires a review for each comparison")
@@ -225,6 +250,11 @@ class StrategyView(_StrategyContent):
             source.published_at, source.serving_last_modified_at
         ):
             raise ValueError("strategy publication precedes its fixed source")
+        yen_cash = self.yen_cash_comparison
+        if yen_cash is not None and self.published_at < max(
+            yen_cash.receipt.published_at, yen_cash.receipt.serving_last_modified_at
+        ):
+            raise ValueError("strategy publication precedes its fixed yen cash source")
         discovery = self.discovery_comparison
         if discovery is not None and self.published_at < max(
             discovery.source.before_published_at, discovery.source.after_published_at
@@ -246,6 +276,7 @@ def build_strategy_artifact(
     *,
     discovery_input: DiscoveryMethodInput | None = None,
     price_observation_input: HistoricalPriceInput | None = None,
+    yen_cash_input: YenCashInput | None = None,
     reviews: StrategyReviews | None = None,
     market_observation: MarketObservation | None = None,
 ) -> StrategyArtifact:
@@ -276,6 +307,8 @@ def build_strategy_artifact(
         if market_observation is not None
         else None,
     }
+    if yen_cash_input is not None:
+        content["yen_cash_comparison"] = compare_yen_cash(yen_cash_input).model_dump(mode="json")
     return StrategyArtifact.model_validate(
         {
             **content,
@@ -283,6 +316,7 @@ def build_strategy_artifact(
             "source_input": source_input,
             "discovery_input": discovery_input,
             "price_observation_input": price_observation_input,
+            "yen_cash_input": yen_cash_input,
         }
     )
 
@@ -297,7 +331,12 @@ def publish_strategy_view(artifact: StrategyArtifact, *, now: datetime) -> Strat
         {
             **artifact.model_dump(
                 mode="python",
-                exclude={"source_input", "discovery_input", "price_observation_input"},
+                exclude={
+                    "source_input",
+                    "discovery_input",
+                    "price_observation_input",
+                    "yen_cash_input",
+                },
             ),
             "published_at": now.astimezone(UTC),
         }

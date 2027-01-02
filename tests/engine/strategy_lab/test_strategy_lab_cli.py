@@ -458,6 +458,73 @@ def test_base_artifact_updates_current_map_and_observation_preserving_comparison
     ):
         assert migrated.model_dump(mode="json")[field] == previous[field]
 
+    # Explicitly add just one independent US comparison to the three fixed
+    # prior experiments. Routine refresh cannot substitute its input.
+    from tests.engine.strategy_lab.test_yen_cash import fixed_us
+
+    from baibai_engine.strategy_lab.yen_cash import compare_yen_cash
+
+    fx = fixed_us()
+    fx_reviews = reviews.model_copy(update={"yen_cash": review_for(compare_yen_cash(fx))})
+    fx_path = write("yen-cash-input", fx)
+    fx_out, fx_refresh, refused = (
+        tmp_path / name for name in ("fx-artifact", "fx-refresh", "fx-refused")
+    )
+    assert (
+        main(
+            [
+                *explicit[:-2],
+                "--yen-cash-input",
+                fx_path,
+                "--reviews",
+                write("fx-reviews", fx_reviews),
+                "--market-observation",
+                old_market_path,
+                "--out",
+                str(fx_out),
+            ]
+        )
+        == 0
+    )
+    with_fx = decode_artifact(fx_out.read_bytes())
+    previous = base.model_dump(mode="json", exclude={"generation"})
+    combined = with_fx.model_dump(
+        mode="json", exclude={"generation", "yen_cash_comparison", "yen_cash_input"}
+    )
+    combined["reviews"].pop("yen_cash")
+    assert combined == previous
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(fx_out),
+                "--market-observation",
+                new_market_path,
+                "--out",
+                str(fx_refresh),
+            ]
+        )
+        == 0
+    )
+    refreshed = decode_artifact(fx_refresh.read_bytes())
+    assert refreshed.model_dump(exclude=unchanged) == with_fx.model_dump(exclude=unchanged)
+    assert (
+        main(
+            [
+                "build",
+                "--base-artifact",
+                str(fx_out),
+                "--yen-cash-input",
+                fx_path,
+                "--out",
+                str(refused),
+            ]
+        )
+        == 2
+    )
+    assert not refused.exists()
+
 
 @pytest.mark.parametrize("replace_observation", [False, True])
 def test_base_map_refresh_uses_current_definition_with_or_without_new_observation(

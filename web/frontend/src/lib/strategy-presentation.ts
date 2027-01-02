@@ -18,7 +18,7 @@ export const STRATEGY_GROUPS = [
   { id: 'neither', label: '両方で非適合', swatch: 'bg-muted-foreground border-muted-foreground' },
 ] as const satisfies ReadonlyArray<{ id: StrategyRow['cohort']; label: string; swatch: string }>
 
-export function strategyReportHref(item: StrategyRow, market: StrategyExperiment['source']['market']) {
+export function strategyReportHref(item: Pick<StrategyRow, 'ticker' | 'assessment_id'>, market: StrategyExperiment['source']['market']) {
   return `/opportunities/${market.toLowerCase()}?${new URLSearchParams({ ticker: item.ticker, assessment: item.assessment_id })}`
 }
 
