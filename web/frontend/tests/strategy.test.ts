@@ -1219,6 +1219,84 @@ describe('world country observation cards, separate from the stress hypothesis',
     expect(sparseHtml).toContain('銀行の融資基準厳格化DI')
   })
 
+  it('shows each country’s native capital goods order growth without comparing different nominal units or filling missing months', () => {
+    // Source-shaped synthetic monthly current/prior receipts.
+    const orderPoint = (observed_at:string, value:number) => ({ observed_at, value, received_at:'2029-12-31T05:00:00Z',
+      checked_at:'2029-12-31T06:00:00Z', adopted_payload_sha256:'e'.repeat(64) })
+    const jp = {
+      series_id:'jp.machinery_orders', source_id:'estat-machinery-orders-core', unit:'jpy-million',
+      latest:orderPoint('2029-10-01',1050), previous_month:orderPoint('2029-09-01',1000), previous_year:orderPoint('2028-10-01',900),
+      month_on_month_pct:100*(1050/1000-1), year_on_year_pct:100*(1050/900-1),
+    }
+    const us = {
+      series_id:'us.core_capex_orders', source_id:'fred-neworder', unit:'usd-million',
+      latest:orderPoint('2029-11-01',2200), previous_month:orderPoint('2029-10-01',2300), previous_year:orderPoint('2028-11-01',2000),
+      month_on_month_pct:100*(2200/2300-1), year_on_year_pct:100*(2200/2000-1),
+    }
+    const capital_goods_orders = [jp,us]
+    const witness = {...market,capital_goods_orders}
+    const view = parseStrategyView({...synthetic,market_observation:witness})
+    const html = render(createElement(WorldObservationExample,{view}))
+    expect(html).toContain('設備投資の先行材料・機械受注')
+    expect(html).toContain('民需（船舶・電力を除く）')
+    expect(html).toContain('1,050')
+    expect(html).toContain('百万円')
+    expect(html).toContain('+5.<span class="numeric-fraction">0</span>%')
+    expect(html).toContain('+16.<span class="numeric-fraction">7</span>%')
+    expect(html).toContain('設備投資の先行材料・資本財受注')
+    expect(html).toContain('非国防資本財（航空機を除く）')
+    expect(html).toContain('-4.<span class="numeric-fraction">3</span>%')
+    expect(html).toContain('+10.<span class="numeric-fraction">0</span>%')
+    expect(html).toContain('2,200')
+    expect(html).toContain('百万ドル')
+    expect(render(createElement(StrategyMap,{view}))).not.toContain('設備投資の先行材料')
+    expect(render(createElement(StrategyLab,{view}))).toBe(render(createElement(StrategyLab,{view:synthetic})))
+    const sparse = { ...jp, previous_month:null, month_on_month_pct:null }
+    expect(render(createElement(WorldObservationExample,{view:parseStrategyView({...synthetic,market_observation:{...witness,capital_goods_orders:[sparse,us]}})}))).toContain('未比較')
+    for(const invalid of [
+      {...jp,source_id:'fred-neworder'}, {...jp,unit:'usd-million'},
+      {...jp,previous_month:orderPoint('2029-08-01',1000)}, {...jp,month_on_month_pct:0},
+      {...jp,latest:orderPoint('2029-12-01',1050)}, {...jp,latest:{...jp.latest,adopted_payload_sha256:'invalid'}},
+      {...jp,latest:{...jp.latest,checked_at:'2029-12-31T23:30:00Z'}}, {...jp,latest:null},
+    ]) expect(()=>parseStrategyView({...synthetic,market_observation:{...witness,capital_goods_orders:[invalid,us]}})).toThrow('Invalid strategy view')
+  })
+
+  it('compares official nominal and real wage indices of the same month, and recent real purchasing power only for six actual months', () => {
+    const wagePoint = (observed_at:string,value:number)=>({observed_at,value,received_at:'2029-12-31T05:00:00Z'})
+    const wages = [98,98,97.8,96.5,97.1,95.6].map((v,index)=>wagePoint('2029-'+String(index+5).padStart(2,'0')+'-01',v))
+    const real = wages.at(-1)!
+    const nominal = wagePoint('2029-10-01',112.8), nominalPrior=wagePoint('2028-10-01',109.1), realPrior=wagePoint('2028-10-01',95)
+    const series = market.series.map(row=>row.series_id==='jp.real_wage_index'?{...row,points:wages}:row)
+    const wage_purchasing_power = {
+      period_month:'2029-10-01', nominal_latest:nominal, nominal_previous_year:nominalPrior, nominal_yoy_pct:100*(nominal.value/nominalPrior.value-1),
+      real_latest:real, real_previous_year:realPrior, real_yoy_pct:100*(real.value/realPrior.value-1),
+      recent_real_change:{period_start:'2029-08-01',period_end:'2029-10-01',change_pct:100*((96.5+97.1+95.6)/(98+98+97.8)-1)},
+    }
+    const witness={...market,series,wage_purchasing_power}
+    const view=parseStrategyView({...synthetic,market_observation:witness})
+    const html=render(createElement(WorldObservationExample,{view}))
+    expect(html).toContain('賃金・購買力')
+    expect(html).toContain('名目賃金・前年同月比')
+    expect(html).toContain('実質賃金・前年同月比')
+    expect(html).toContain('+3.<span class="numeric-fraction">4</span>%')
+    expect(html).toContain('+0.<span class="numeric-fraction">6</span>%')
+    expect(html).toContain('実質賃金 2029/08〜10 前3か月比')
+    expect(html).toContain('-1.<span class="numeric-fraction">6</span>%')
+    expect(render(createElement(StrategyMap,{view}))).not.toContain('賃金・購買力')
+    expect(render(createElement(StrategyLab,{view}))).toBe(render(createElement(StrategyLab,{view:synthetic})))
+    for (const invalid of [
+      {...wage_purchasing_power,period_month:'2029-11-01'},
+      {...wage_purchasing_power,nominal_previous_year:wagePoint('2028-09-01',109.1)},
+      {...wage_purchasing_power,real_latest:{...real,value:99}},
+      {...wage_purchasing_power,real_latest:{...real,received_at:'2029-12-31T23:30:00Z'}},
+      {...wage_purchasing_power,recent_real_change:{...wage_purchasing_power.recent_real_change,period_start:'2029-07-01'}},
+    ]) expect(()=>parseStrategyView({...synthetic,market_observation:{...witness,wage_purchasing_power:invalid}})).toThrow('Invalid strategy view')
+    const gapSeries=series.map(row=>row.series_id==='jp.real_wage_index'?{...row,points:wages.filter(row=>row.observed_at!=='2029-07-01')}:row)
+    expect(()=>parseStrategyView({...synthetic,market_observation:{...witness,series:gapSeries}})).toThrow('Invalid strategy view')
+    const gapView=parseStrategyView({...synthetic,market_observation:{...witness,series:gapSeries,wage_purchasing_power:{...wage_purchasing_power,recent_real_change:null}}})
+    expect(render(createElement(WorldObservationExample,{view:gapView}))).not.toContain('前3か月比')
+  })
+
   it('does not invent missing observations and refuses mismatched series units', () => {
     const empty = { ...market, series: market.series.map(series => ({ ...series, points: [] })), housing_starts: null, residential_price: null, new_long_term_loan_rate: null }
     const emptyHtml = render(createElement(WorldObservationExample, { view: parseStrategyView({ ...synthetic, market_observation: empty }) }))

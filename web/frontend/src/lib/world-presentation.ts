@@ -116,6 +116,35 @@ export function retailObservationNote(row: Observation | undefined) {
   return knownValue(row) !== null && row.definition.includes('(status P)') ? '暫定値を含む' : null
 }
 
+export const REAL_TRADE_METRICS = [
+  ['real_exports_qoq', 'real_imports_qoq'], ['real_exports_yoy', 'real_imports_yoy'],
+] as const
+type RealTradeMetric = typeof REAL_TRADE_METRICS[number][number]
+type RealTradePair = Partial<Record<RealTradeMetric, Observation>>
+
+/** Compare the exact World GDP quarter. Absent trade data never borrows another quarter. */
+export function realTradeComparison(view: WorldView, areaId: string) {
+  const metrics = REAL_TRADE_METRICS.flat()
+  const observations = view.macro.filter(row => metrics.some(metric => metric === row.metric))
+  if (observations.length === 0) return null
+  const rows = view.areas.map(area => ({
+    area,
+    pair: Object.fromEntries(metrics.map(metric => [
+      metric, observations.find(row => row.area_id === area.area_id && row.metric === metric && row.period_start === view.common_quarter),
+    ])) as RealTradePair,
+  }))
+  const count = rows.filter(({ pair }) => metrics.every(metric => knownValue(pair[metric]) !== null)).length
+  const extent = REAL_TRADE_METRICS.map(group => Math.max(1, Math.ceil(Math.max(0,
+    ...rows.flatMap(({ pair }) => group.map(metric => Math.abs(knownValue(pair[metric]) ?? 0)))))))
+  const hasActual = rows.some(({ pair }) => metrics.some(metric => knownValue(pair[metric]) !== null))
+  const selected = rows.find(row => row.area.area_id === areaId)?.pair ?? {}
+  return { quarter: view.common_quarter, rows, selected, count, extent, hasActual }
+}
+
+export function provisionalTradeVolume(row: Observation | undefined) {
+  return row?.receipt?.source_id === 'world_oecd_g20_trade_volume' && row.definition.includes('source observation status P')
+}
+
 export const TIC_MAIN_SERIES = [
   ['monthly_portfolio_inflows', 'TIC総計（混合）'],
   ['net_long_term_transactions', '長期証券取引の純額'],

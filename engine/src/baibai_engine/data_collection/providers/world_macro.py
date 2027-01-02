@@ -14,7 +14,7 @@ from baibai_engine.data_collection.providers.world_industrial_production_documen
 )
 from baibai_engine.data_collection.providers.world_macro_document import (
     FIRST_DAY,
-    OECD_GDP_IDS,
+    OECD_GROWTH_IDS,
     REQUEST_KEY,
     SOURCES,
     completed_quarter,
@@ -107,7 +107,7 @@ def accepted_document(
     rows = read_macro_rows(source_id, body, completed_through=scope_end)
     # Preserve the effective query boundary; bulk ZIPs only need their latest
     # returned period. An unchanged source body is not copied each day.
-    if source_id not in OECD_GDP_IDS:
+    if source_id not in OECD_GROWTH_IDS:
         scope_end = max(row.period_end for row in rows)
     return SourceDocument(
         source_id=source_id,

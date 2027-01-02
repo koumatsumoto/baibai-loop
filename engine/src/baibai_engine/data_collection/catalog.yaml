@@ -951,6 +951,11 @@ sources:
     provider: world_macro
     acquisition: on_demand
     source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_G20,1.1/Q.Y.AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+SAU+USA+ZAF+EA.S1.S1.B1GQ._Z._Z._Z.PC.L.G1+GY.T0102
+  world_oecd_g20_trade_volume:
+    frequency: quarterly
+    provider: world_macro
+    acquisition: on_demand
+    source_url: https://sdmx.oecd.org/public/rest/data/OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_G20,1.1/Q.Y.AUS+BRA+CAN+CHN+DEU+FRA+GBR+IDN+IND+ITA+JPN+KOR+MEX+SAU+USA+ZAF+EA.S1.S1.P6+P7._Z._Z._Z.PC.L.G1+GY.T0102
   world_oecd_extra_gdp:
     frequency: quarterly
     provider: world_macro

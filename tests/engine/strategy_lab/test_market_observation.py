@@ -1337,3 +1337,172 @@ def test_us_real_consumption_requires_complete_collection_confirmation(tmp_path)
                 records=[{"PCEC96": value}],
             )
     assert read_market_observation(path, as_of=date(2026, 12, 31)).us_real_consumption is None
+
+
+@pytest.mark.parametrize("missing_month", [False, True])
+def test_capital_goods_orders_actual_periods_and_receipt_basis(tmp_path, missing_month):
+    from baibai_engine.primitives.dates import add_months_clamped
+
+    path = tmp_path / "capital-goods-orders.sqlite"
+    as_of = date(2027, 1, 2)
+    latest_checked = datetime(2027, 1, 1, 16, 6, tzinfo=UTC)
+    jp_received = datetime(2026, 12, 16, 3, 14, tzinfo=UTC)
+    us_received = datetime(2026, 12, 23, 15, 15, tzinfo=UTC)
+    jp_source = "estat-machinery-orders-core"
+    us_source = "fred-neworder"
+    with closing(initialize_database(path)) as connection, connection:
+        # Native real reported values, deliberately synthetic confirmation clocks.
+        jp_values = {
+            date(2025, 10, 1): "985965.92879",
+            date(2026, 8, 1): "1069778.74994",
+            date(2026, 10, 1): "1071737.06476",
+        }
+        if not missing_month:
+            jp_values[date(2026, 9, 1)] = "1066156.81217"
+        jp_records = {
+            day: [
+                {
+                    "@cat01": "160",
+                    "@cat02": "100",
+                    "@tab": "100",
+                    "@unit": "100万円",
+                    "@time": f"{day.year}00{day.month:02d}{day.month:02d}",
+                    "$": value,
+                }
+            ]
+            for day, value in jp_values.items()
+        }
+        us_records = {
+            day: [{"NEWORDER": value, "observation_date": day.isoformat()}]
+            for day, value in {
+                date(2025, 11, 1): "78621",
+                date(2026, 10, 1): "89396",
+                date(2026, 11, 1): "88016",
+            }.items()
+        }
+        for source_id, received, records in (
+            (jp_source, jp_received, jp_records),
+            (us_source, us_received, us_records),
+        ):
+            for checked in (received, latest_checked):
+                confirm_source_response(
+                    connection, source_id=source_id, fetched_at=checked, records_by_day=records
+                )
+        stored = {
+            (source, date.fromisoformat(day)): sha256(payload).hexdigest()
+            for source, day, payload in connection.execute(
+                "SELECT source_id,observed_at,payload FROM economic_source_records "
+                "WHERE record_count>0 AND source_id IN (?,?)",
+                (jp_source, us_source),
+            )
+        }
+    before = sha256(path.read_bytes()).hexdigest()
+    view = read_market_observation(path, as_of=as_of)
+    assert sha256(path.read_bytes()).hexdigest() == before
+    jp, us = view.capital_goods_orders
+    assert (jp.series_id, jp.unit, jp.source_id) == (
+        "jp.machinery_orders",
+        "jpy-million",
+        jp_source,
+    )
+    assert (us.series_id, us.unit, us.source_id) == (
+        "us.core_capex_orders",
+        "usd-million",
+        us_source,
+    )
+    assert jp.latest.value == 1071737.06476
+    assert jp.latest.observed_at == date(2026, 10, 1)
+    assert jp.latest.received_at == jp_received
+    assert jp.year_on_year_pct == pytest.approx(8.699198772)
+    assert us.latest.value == 88016
+    assert us.latest.observed_at == date(2026, 11, 1)
+    assert us.latest.received_at == us_received
+    assert us.month_on_month_pct == pytest.approx(-1.543693230)
+    assert us.year_on_year_pct == pytest.approx(11.949733532)
+    if missing_month:
+        assert jp.previous_month is None
+        assert jp.month_on_month_pct is None  # Never substitute August for September.
+    else:
+        assert jp.month_on_month_pct == pytest.approx(0.523398859)
+    for row in (jp, us):
+        for point in row.all_points():
+            assert point.adopted_payload_sha256 == stored[(row.source_id, point.observed_at)]
+            assert point.checked_at == latest_checked
+            assert point in view.all_points()
+        assert row.previous_year.observed_at == add_months_clamped(row.latest.observed_at, -12)
+    assert latest_checked in view.confirmation_clocks()
+    artifact = build_strategy_artifact(current_strategy_map(), None, None, market_observation=view)
+    assert decode_artifact(artifact_bytes(artifact)) == artifact
+    with pytest.raises(ValueError, match="precedes"):
+        publish_strategy_view(artifact, now=latest_checked - timedelta(microseconds=1))
+    assert publish_strategy_view(artifact, now=latest_checked).market_observation == view
+    # A current adopted confirmation after an older as-of is not a historical vintage.
+    # Do not claim the checked source is available then.
+    earlier = read_market_observation(path, as_of=date(2026, 12, 30))
+    assert earlier.capital_goods_orders == ()
+    assert "capital_goods_orders" not in earlier.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_wage_purchasing_power_uses_common_final_month_and_exact_comparisons(tmp_path, missing):
+    path = tmp_path / "wage.sqlite"
+    as_of = date(2027, 1, 2)
+    # Actual retained public index values; synthetic storage envelopes.
+    nominal = {
+        date(2025, 10, 1): "109.1",
+        date(2026, 10, 1): "112.8",
+    }
+    real = {
+        date(2025, 10, 1): "95.0",
+        date(2026, 5, 1): "96.4",
+        date(2026, 6, 1): "99.1",
+        date(2026, 7, 1): "98.3",
+        date(2026, 8, 1): "96.3",
+        date(2026, 9, 1): "97.3",
+        date(2026, 10, 1): "95.6",
+    }
+    if missing:
+        del nominal[date(2025, 10, 1)]
+        del real[date(2026, 8, 1)]
+    with closing(initialize_database(path)) as conn, conn:
+        for source, code, values in (
+            ("estat-dashboard-nominal-wage-index", "0302030202010090010", nominal),
+            ("estat-dashboard-real-wage-index", "0302030201010090010", real),
+        ):
+            # November provisional must not substitute for the last common final print.
+            for day, value in values.items() | {(date(2026, 11, 1), "999")}:
+                row = {
+                    "@indicator": code,
+                    "@unit": "000",
+                    "@cycle": "1",
+                    "@isSeasonal": "2",
+                    "@regionCode": "00000",
+                    "@isProvisional": "1" if day.month == 11 else "0",
+                    "@time": f"{day.year}{day.month:02d}00",
+                    "$": value,
+                }
+                store_snapshot(
+                    conn, source_id=source, observed_at=day, fetched_at=RECEIVED, records=[row]
+                )
+    before = sha256(path.read_bytes()).hexdigest()
+    view = read_market_observation(path, as_of=as_of)
+    assert sha256(path.read_bytes()).hexdigest() == before
+    wage = view.wage_purchasing_power
+    assert wage is not None
+    assert wage.period_month == date(2026, 10, 1)
+    assert wage.nominal_latest.value == 112.8
+    assert wage.real_latest.value == 95.6
+    assert wage.real_yoy_pct == pytest.approx(0.631578947)
+    assert wage.real_previous_year.observed_at == date(2025, 10, 1)
+    assert all(point.received_at == RECEIVED for point in wage.all_points())
+    assert all(point in view.all_points() for point in wage.all_points())
+    if missing:
+        assert wage.nominal_previous_year is None
+        assert wage.nominal_yoy_pct is None
+        assert wage.recent_real_change is None
+    else:
+        assert wage.nominal_yoy_pct == pytest.approx(3.391384051)
+        assert wage.recent_real_change.period_start == date(2026, 8, 1)
+        assert wage.recent_real_change.period_end == date(2026, 10, 1)
+        assert wage.recent_real_change.change_pct == pytest.approx(-1.565690946)
+    assert MarketObservation.model_validate(view.model_dump()) == view

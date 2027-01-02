@@ -11,6 +11,7 @@ from baibai_engine.data_collection.catalog import SourceDefinition, require_sour
 from baibai_engine.data_collection.providers.world_industrial_production_document import (
     SOURCE_ID as INDUSTRIAL_PRODUCTION,
 )
+from baibai_engine.data_collection.providers.world_macro_document import OECD_TRADE_VOLUME
 from baibai_engine.data_collection.providers.world_retail_volume_document import (
     SOURCE_ID as RETAIL_VOLUME,
 )
@@ -59,12 +60,16 @@ def world_assessment_input(
     """Do not infer early availability, rerun a strategy, or write an assessment."""
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
     credit = view.market_observation.credit_conditions if view.market_observation else None
+    order_rows = view.market_observation.capital_goods_orders if view.market_observation else ()
+    wage_power = view.market_observation.wage_purchasing_power if view.market_observation else None
     sources = (
         {row.receipt.source_id for row in view.macro if row.status == "observed" and row.receipt}
         | {row.receipt.source_id for row in view.capital if row.net_inflow is not None}
         | {event.receipt.source_id for event in view.policies}
         | {row.receipt.source_id for row in view.tic}
         | ({row.series_id for row in credit.series if row.latest is not None} if credit else set())
+        | {row.source_id for row in order_rows if row.latest is not None}
+        | ({source for source, _ in _WAGE_SERIES.values()} if wage_power else set())
         | {
             frame.source_id
             for frame in view.fx
@@ -91,6 +96,10 @@ _MACRO_LABELS = {
     "real_gdp_qoq": "実質GDP前期比（非年率）",
     "real_gdp_yoy": "実質GDP前年同期比",
     "real_gdp_acceleration_pp": "実質GDP前期比の変化幅",
+    "real_exports_qoq": "財・サービス実質輸出前期比（季調・非年率）",
+    "real_exports_yoy": "財・サービス実質輸出前年同期比",
+    "real_imports_qoq": "財・サービス実質輸入前期比（季調・非年率）",
+    "real_imports_yoy": "財・サービス実質輸入前年同期比",
     "headline_cpi_yoy": "消費者物価前年比",
     "policy_rate": "政策金利",
     "policy_rate_change_bp": "政策金利の変化幅",
@@ -106,6 +115,14 @@ _CREDIT_LABELS = {
     "boj-tankan-sme-funding-position": "日銀短観 中小企業 資金繰りDI（楽−苦）",
     "boj-tankan-sme-lending-attitude": "日銀短観 中小企業 貸出態度DI（緩い−厳しい）",
     "fred-drtscilm": "米SLOOS 大・中堅企業向けC&I貸出基準（厳格化超過）",
+}
+_ORDER_LABELS = {
+    "jp.machinery_orders": "日本 民需機械受注（船舶・電力を除く、名目・季調、百万円）",
+    "us.core_capex_orders": "米国 非国防資本財受注（航空機を除く、名目・季調、百万ドル）",
+}
+_WAGE_SERIES = {
+    "nominal": ("estat-dashboard-nominal-wage-index", "日本 名目賃金指数（現金給与総額）"),
+    "real": ("estat-dashboard-real-wage-index", "日本 実質賃金指数（現金給与総額）"),
 }
 _CAPITAL_LABELS = {"direct": "直接投資", "portfolio": "証券投資", "other": "その他投資"}
 _TIC_BASIS_LABELS = {
@@ -151,6 +168,8 @@ def world_research_input(
     tic: tuple[tuple[str, str], ...] = (),
     fx: tuple[tuple[str, str], ...] = (),
     credit: tuple[tuple[str, str], ...] = (),
+    orders: tuple[tuple[str, str], ...] = (),
+    wage: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, object]:
     """Select exact observations; no inferred company exposure or valuation.
 
@@ -159,11 +178,13 @@ def world_research_input(
     for the explicitly requested fact.
     """
     view = _bound_view(body, receipt, as_of=as_of, known_at=known_at)
-    if not (macro or capital or policy or trade or trade_index or tic or fx or credit):
+    if not (
+        macro or capital or policy or trade or trade_index or tic or fx or credit or orders or wage
+    ):
         raise ValueError("world research input requires an explicit observation or policy fact")
     if any(
         len(keys) != len(set(keys))
-        for keys in (macro, capital, policy, trade, trade_index, tic, fx, credit)
+        for keys in (macro, capital, policy, trade, trade_index, tic, fx, credit, orders, wage)
     ):
         raise ValueError("duplicate world research selection")
     areas = {area.area_id: area.name for area in view.areas}
@@ -186,6 +207,8 @@ def world_research_input(
             if row.area_id == "EA" and original.source_id in (INDUSTRIAL_PRODUCTION, RETAIL_VOLUME)
             else areas[row.area_id]
         )
+        if row.area_id == "EA" and original.source_id == OECD_TRADE_VOLUME:
+            area = "ユーロ圏21か国（EA21）"
         label = _period(f"{area} {_MACRO_LABELS[row.metric]}", row.period_start, row.period_end)
         selections.append(
             {
@@ -368,6 +391,73 @@ def world_research_input(
                 "evidence": _evidence(
                     f"{_CREDIT_LABELS[series_id]}（観測座標 {observed}）", definition
                 ),
+            }
+        )
+    order_rows = view.market_observation.capital_goods_orders if view.market_observation else ()
+    for series_id, observed in orders:
+        matching = [row for row in order_rows if row.series_id == series_id]
+        points = [
+            point
+            for order_row in matching
+            for point in order_row.all_points()
+            if point.observed_at.isoformat() == observed
+        ]
+        if len(matching) != 1 or len(points) != 1:
+            raise ValueError(
+                f"world native capital goods order is unavailable: {series_id} {observed}"
+            )
+        order_row = matching[0]
+        definition = require_source(order_row.source_id)
+        sources.add(order_row.source_id)
+        selections.append(
+            {
+                "kind": "orders",
+                "observation": order_row.model_dump(
+                    mode="json",
+                    exclude={
+                        "latest",
+                        "previous_month",
+                        "previous_year",
+                        "month_on_month_pct",
+                        "year_on_year_pct",
+                    },
+                )
+                | {"point": points[0].model_dump(mode="json"), "source_url": definition.source_url},
+                "evidence": _evidence(
+                    f"{_ORDER_LABELS[series_id]}（観測月 {observed}）", definition
+                ),
+            }
+        )
+    wage_power = view.market_observation.wage_purchasing_power if view.market_observation else None
+    for basis, observed in wage:
+        if wage_power is None or basis not in _WAGE_SERIES:
+            raise ValueError(f"world native wage observation is unavailable: {basis} {observed}")
+        pair = (
+            (wage_power.nominal_latest, wage_power.nominal_previous_year)
+            if basis == "nominal"
+            else (wage_power.real_latest, wage_power.real_previous_year)
+        )
+        points = [
+            point
+            for point in pair
+            if point is not None and point.observed_at.isoformat() == observed
+        ]
+        if len(points) != 1:
+            raise ValueError(f"world native wage observation is unavailable: {basis} {observed}")
+        source_id, label = _WAGE_SERIES[basis]
+        definition = require_source(source_id)
+        sources.add(source_id)
+        selections.append(
+            {
+                "kind": "wage",
+                "observation": {
+                    "basis": basis,
+                    "source_id": source_id,
+                    "source_url": definition.source_url,
+                    "unit": "index",
+                    "point": points[0].model_dump(mode="json"),
+                },
+                "evidence": _evidence(f"{label}（観測月 {observed}）", definition),
             }
         )
     for event_id, fact_label in policy:

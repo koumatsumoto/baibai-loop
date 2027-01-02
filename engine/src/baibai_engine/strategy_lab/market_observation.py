@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import date, datetime, time
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -21,7 +22,11 @@ from baibai_engine.data_collection.providers.mlit_existing_housing import (
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     validate_collection_confirmations,
 )
-from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
+from baibai_engine.data_collection.receipts.native_sources.records import (
+    decode_records,
+    read_snapshot_rows,
+    read_snapshots,
+)
 from baibai_engine.data_collection.receipts.native_sources.store import open_read_only_connection
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
     SeriesDefinition,
@@ -34,6 +39,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.native impo
     read_native_series,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.observations import (
+    ObservationReader,
     ObservationRecord,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.reader import (
@@ -119,6 +125,23 @@ _CREDIT_SOURCES: tuple[tuple[CreditConditionSeriesId, str, str, str, str | None]
 _STOCK_LOAN_SOURCES = frozenset(("boj-stock-short-loan-rate", "boj-stock-long-loan-rate"))
 # BIS changed from urban residential land to residential property in 2008 Q2.
 _PROPERTY_BASIS_START = date(2008, 4, 1)
+type CapitalGoodsOrderSeriesId = Literal["jp.machinery_orders", "us.core_capex_orders"]
+type CapitalGoodsOrderSourceId = Literal["estat-machinery-orders-core", "fred-neworder"]
+type CapitalGoodsOrderUnit = Literal["jpy-million", "usd-million"]
+_CAPITAL_GOODS_ORDER_SOURCES: tuple[
+    tuple[CapitalGoodsOrderSeriesId, CapitalGoodsOrderSourceId, str, str, CapitalGoodsOrderUnit],
+    ...,
+] = (
+    (
+        "jp.machinery_orders",
+        "estat-machinery-orders-core",
+        "estat",
+        "0003355222?cdCat01=160&cdCat02=100&cdTab=100",
+        "jpy-million",
+    ),
+    ("us.core_capex_orders", "fred-neworder", "fred_csv", "NEWORDER", "usd-million"),
+)
+
 type MarketSeriesId = Literal[
     "jp.real_consumption",
     "jp.policy_rate",
@@ -241,6 +264,84 @@ def _consumption_comparison(
             )
     return HouseholdConsumptionComparison(
         household=household, common_base_month=common[0], recent_change=change
+    )
+
+
+class RealWageWindowChange(BaseModel):
+    """Change between adjacent three-month means of the official real wage index."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    period_start: date
+    period_end: date
+    change_pct: float
+
+
+class WagePurchasingPower(BaseModel):
+    """Japan's same-month official nominal and real cash earnings, not disposable income."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    period_month: date
+    nominal_latest: MarketPoint
+    nominal_previous_year: MarketPoint | None
+    nominal_yoy_pct: float | None
+    real_latest: MarketPoint
+    real_previous_year: MarketPoint | None
+    real_yoy_pct: float | None
+    recent_real_change: RealWageWindowChange | None
+
+    @model_validator(mode="after")
+    def same_month(self) -> Self:
+        if self.period_month.day != 1 or any(
+            point.observed_at.day != 1 or point.value <= 0 for point in self.all_points()
+        ):
+            raise ValueError("wage purchasing power requires positive monthly indices")
+        for latest, previous, change in (
+            (self.nominal_latest, self.nominal_previous_year, self.nominal_yoy_pct),
+            (self.real_latest, self.real_previous_year, self.real_yoy_pct),
+        ):
+            if (
+                latest.observed_at != self.period_month
+                or (
+                    previous is not None
+                    and previous.observed_at != add_months_clamped(self.period_month, -12)
+                )
+                or change != _percent_change(latest.value, previous.value if previous else None)
+            ):
+                raise ValueError("wage year-on-year comparison requires the same months")
+        return self
+
+    def all_points(self) -> tuple[MarketPoint, ...]:
+        return tuple(
+            point
+            for point in (
+                self.nominal_latest,
+                self.nominal_previous_year,
+                self.real_latest,
+                self.real_previous_year,
+            )
+            if point is not None
+        )
+
+
+def _recent_real_wage_change(
+    series: MarketSeries, *, end: date, as_of: date
+) -> RealWageWindowChange | None:
+    values = {
+        point.observed_at: point.value
+        for point in series.points
+        if point.observed_at.day == 1
+        and point.value > 0
+        and point.received_at.astimezone(JST).date() <= as_of
+    }
+    months = tuple(add_months_clamped(end, offset) for offset in range(-5, 1))
+    if not all(month in values for month in months):
+        return None
+    before = sum(values[month] for month in months[:3])
+    after = sum(values[month] for month in months[3:])
+    return RealWageWindowChange(
+        period_start=months[3], period_end=end, change_pct=100 * (after / before - 1)
     )
 
 
@@ -664,6 +765,72 @@ class CreditConditions(BaseModel):
         )
 
 
+class CapitalGoodsOrderPoint(MarketPoint):
+    """The currently adopted native-record gzip row, not original HTTP bytes."""
+
+    adopted_payload_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    checked_at: AwareDatetime | None
+
+    @model_validator(mode="after")
+    def monthly_receipt(self) -> Self:
+        if (
+            self.observed_at.day != 1
+            or self.value <= 0
+            or (self.checked_at is not None and self.checked_at < self.received_at)
+        ):
+            raise ValueError(
+                "capital goods orders require positive monthly values and valid clocks"
+            )
+        return self
+
+
+class CapitalGoodsOrderSeries(BaseModel):
+    """Nominal seasonally adjusted orders; each geography has a distinct scope/unit."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    series_id: CapitalGoodsOrderSeriesId
+    source_id: CapitalGoodsOrderSourceId
+    unit: CapitalGoodsOrderUnit
+    latest: CapitalGoodsOrderPoint | None
+    previous_month: CapitalGoodsOrderPoint | None
+    previous_year: CapitalGoodsOrderPoint | None
+    month_on_month_pct: float | None
+    year_on_year_pct: float | None
+
+    @model_validator(mode="after")
+    def same_series_periods(self) -> Self:
+        if (self.series_id, self.source_id, self.unit) not in {
+            (series, source, unit) for series, source, _, _, unit in _CAPITAL_GOODS_ORDER_SOURCES
+        }:
+            raise ValueError("capital goods order source or unit differs")
+        if self.latest is None:
+            if (
+                self.all_points()
+                or self.month_on_month_pct is not None
+                or self.year_on_year_pct is not None
+            ):
+                raise ValueError("missing orders cannot have comparisons")
+            return self
+        for months, point, change in (
+            (1, self.previous_month, self.month_on_month_pct),
+            (12, self.previous_year, self.year_on_year_pct),
+        ):
+            if (
+                point is not None
+                and point.observed_at != add_months_clamped(self.latest.observed_at, -months)
+            ) or change != _percent_change(self.latest.value, point.value if point else None):
+                raise ValueError("capital goods orders comparison differs from its actual period")
+        return self
+
+    def all_points(self) -> tuple[CapitalGoodsOrderPoint, ...]:
+        return tuple(
+            point
+            for point in (self.latest, self.previous_month, self.previous_year)
+            if point is not None
+        )
+
+
 class RenovationOrdersSeries(BaseModel):
     """Quarterly nominal orders for one work and client category."""
 
@@ -838,6 +1005,12 @@ class MarketObservation(BaseModel):
     credit_conditions: CreditConditions | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    capital_goods_orders: tuple[CapitalGoodsOrderSeries, ...] = Field(
+        default=(), exclude_if=lambda rows: not rows
+    )
+    wage_purchasing_power: WagePurchasingPower | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def fixed_series(self) -> Self:
@@ -851,6 +1024,20 @@ class MarketObservation(BaseModel):
             )
         ):
             raise ValueError("consumption comparison differs from shared actual months")
+        if self.wage_purchasing_power is not None:
+            wage = self.wage_purchasing_power
+            real = next(item for item in self.series if item.series_id == "jp.real_wage_index")
+            if (
+                add_months_clamped(wage.period_month, 1) > self.as_of
+                or wage.real_latest not in real.points
+                or any(
+                    point.received_at.astimezone(JST).date() > self.as_of
+                    for point in wage.all_points()
+                )
+                or wage.recent_real_change
+                != _recent_real_wage_change(real, end=wage.period_month, as_of=self.as_of)
+            ):
+                raise ValueError("wage comparison differs from retained actual real-wage months")
         if any(point.observed_at > self.as_of for point in self.all_points()):
             raise ValueError("market observation is after its observation cutoff")
         if self.housing_starts is not None and self.housing_starts.latest.months[
@@ -905,6 +1092,24 @@ class MarketObservation(BaseModel):
                     )
                 ):
                     raise ValueError("common loan rate differs from retained new long-term loans")
+        if self.capital_goods_orders and (
+            tuple(row.series_id for row in self.capital_goods_orders)
+            != tuple(item[0] for item in _CAPITAL_GOODS_ORDER_SOURCES)
+            or not any(row.latest is not None for row in self.capital_goods_orders)
+            or any(
+                add_months_clamped(point.observed_at, 1) > self.as_of
+                or point.received_at.astimezone(JST).date() > self.as_of
+                or (
+                    point.checked_at is not None
+                    and point.checked_at.astimezone(JST).date() > self.as_of
+                )
+                for row in self.capital_goods_orders
+                for point in row.all_points()
+            )
+        ):
+            raise ValueError(
+                "capital goods orders require defined series and received completed months"
+            )
         return self
 
     def confirmation_clocks(self) -> tuple[datetime, ...]:
@@ -921,6 +1126,12 @@ class MarketObservation(BaseModel):
                     for row in observation.series
                     if row.collection_checked_at is not None
                 )
+        clocks.extend(
+            point.checked_at
+            for row in self.capital_goods_orders
+            for point in row.all_points()
+            if point.checked_at is not None
+        )
         return tuple(clocks)
 
     def all_points(self) -> tuple[MarketPoint, ...]:
@@ -937,6 +1148,8 @@ class MarketObservation(BaseModel):
             *(self.renovation_orders.all_points() if self.renovation_orders else ()),
             *(self.us_bank_delinquency.all_points() if self.us_bank_delinquency else ()),
             *(self.credit_conditions.all_points() if self.credit_conditions else ()),
+            *(point for row in self.capital_goods_orders for point in row.all_points()),
+            *(self.wage_purchasing_power.all_points() if self.wage_purchasing_power else ()),
             *(
                 point
                 for comparison in (
@@ -1079,6 +1292,50 @@ def _monthly_tail(rows: Sequence[ObservationRecord], *, first: date) -> tuple[Ma
                 observed_at=row.observed_at, value=row.value, received_at=row.vintage_at
             )
     return tuple(tails[key] for key in sorted(tails))
+
+
+def _wage_purchasing_power(
+    read: ObservationReader, real: MarketSeries, *, as_of: date
+) -> WagePurchasingPower | None:
+    """Use the registered final monthly wage readings; do not deflate with headline CPI."""
+    if not real.points:
+        return None
+    complete = add_months_clamped(as_of.replace(day=1), -1)
+    first = add_months_clamped(complete, -23)
+
+    def eligible(points: Sequence[MarketPoint]) -> dict[date, MarketPoint]:
+        return {
+            point.observed_at: point
+            for point in points
+            if point.observed_at.day == 1
+            and point.observed_at <= complete
+            and point.received_at.astimezone(JST).date() <= as_of
+        }
+
+    nominal = eligible(_monthly_tail(read("jp.nominal_wage_index", first, complete), first=first))
+    actual_real = eligible(real.points)
+    common = max(nominal.keys() & actual_real.keys(), default=None)
+    if common is None:
+        return None
+    prior = add_months_clamped(common, -12)
+    nominal_prior = nominal.get(prior)
+    real_prior = eligible(_monthly_tail(read("jp.real_wage_index", prior, prior), first=prior)).get(
+        prior
+    )
+    return WagePurchasingPower(
+        period_month=common,
+        nominal_latest=nominal[common],
+        nominal_previous_year=nominal_prior,
+        nominal_yoy_pct=_percent_change(
+            nominal[common].value, nominal_prior.value if nominal_prior else None
+        ),
+        real_latest=actual_real[common],
+        real_previous_year=real_prior,
+        real_yoy_pct=_percent_change(
+            actual_real[common].value, real_prior.value if real_prior else None
+        ),
+        recent_real_change=_recent_real_wage_change(real, end=common, as_of=as_of),
+    )
 
 
 def _native_market_points(
@@ -1360,6 +1617,141 @@ def _us_bank_delinquency(
     return UsBankDelinquencyObservation(unit="percent", series=tuple(series))
 
 
+def _capital_order_point(
+    connection: sqlite3.Connection,
+    source_id: CapitalGoodsOrderSourceId,
+    value: ObservationRecord,
+    *,
+    as_of: date,
+) -> CapitalGoodsOrderPoint | None:
+    # The existing registered interpreter chooses the value. Bind only the
+    # three needed months to their precise adopted native payload and clock.
+    day = value.observed_at
+    rows = tuple(read_snapshot_rows(connection, day, day, source_id=source_id))
+    if len(rows) != 1:
+        raise ValueError("capital goods orders lost the adopted source row")
+    source, observed, fetched, count, payload, checked = rows[0]
+    received = datetime.fromisoformat(fetched)
+    checked_at = datetime.fromisoformat(checked) if checked is not None else None
+    if (
+        source != source_id
+        or observed != day.isoformat()
+        or received != value.vintage_at
+        or received.utcoffset() is None
+        or (checked_at is not None and checked_at.utcoffset() is None)
+        or count != 1
+    ):
+        raise ValueError("capital goods orders native receipt differs")
+    if checked_at is not None and checked_at.astimezone(JST).date() > as_of:
+        return None  # Do not reconstruct an earlier adopted edition.
+    records = decode_records(payload)
+    if len(records) != 1:
+        raise ValueError("capital goods orders require one native record")
+    record = records[0]
+    expected = (
+        {
+            "@cat01": "160",
+            "@cat02": "100",
+            "@tab": "100",
+            "@unit": "100万円",
+            "@time": f"{day.year}00{day.month:02d}{day.month:02d}",
+        }
+        if source_id == "estat-machinery-orders-core"
+        else {"observation_date": day.isoformat()}
+    )
+    if any(record.get(key) != cell for key, cell in expected.items()):
+        raise ValueError("capital goods orders native source coordinate or unit differs")
+    digest = sha256(payload).hexdigest()
+    if checked is not None:
+        confirmation = connection.execute(
+            "SELECT content_sha256 FROM economic_source_record_confirmations "
+            "WHERE source_id=? AND observed_at=? AND checked_at=? AND adopted_fetched_at=?",
+            (source_id, observed, checked, fetched),
+        ).fetchone()
+        if confirmation is None or confirmation[0] != digest:
+            raise ValueError("capital goods orders confirmation differs from adopted row")
+    return CapitalGoodsOrderPoint(
+        observed_at=day,
+        value=value.value,
+        received_at=received,
+        checked_at=checked_at,
+        adopted_payload_sha256=digest,
+    )
+
+
+def _capital_goods_orders(
+    connection: sqlite3.Connection,
+    definitions: Mapping[str, SeriesDefinition],
+    sources: Mapping[str, SourceDefinition],
+    *,
+    as_of: date,
+) -> tuple[CapitalGoodsOrderSeries, ...]:
+    start = add_months_clamped(as_of.replace(day=1), -23)
+    end = add_months_clamped(as_of.replace(day=1), -1)
+    result = []
+
+    def point_at(
+        source_id: CapitalGoodsOrderSourceId,
+        values: Mapping[date, ObservationRecord],
+        day: date,
+    ) -> CapitalGoodsOrderPoint | None:
+        value = values.get(day)
+        return _capital_order_point(connection, source_id, value, as_of=as_of) if value else None
+
+    for series_id, source_id, provider, code, unit in _CAPITAL_GOODS_ORDER_SOURCES:
+        series, source = definitions[series_id], sources[source_id]
+        if (
+            series.source_id,
+            series.provider,
+            series.reading_key,
+            series.frequency,
+            series.unit,
+        ) != (source_id, provider, code, "monthly", unit) or (
+            source.provider,
+            source.provider_series_id,
+            source.frequency,
+        ) != (provider, code, "monthly"):
+            raise ValueError("capital goods orders registered source definition differs")
+        values = {
+            point.observed_at: point
+            for point in read_native_series(connection, series, start=start, end=end)
+            if point.vintage_at is not None and point.vintage_at.astimezone(JST).date() <= as_of
+        }
+
+        latest = point_at(source_id, values, max(values)) if values else None
+        previous_month = (
+            point_at(source_id, values, add_months_clamped(latest.observed_at, -1))
+            if latest
+            else None
+        )
+        previous_year = (
+            point_at(source_id, values, add_months_clamped(latest.observed_at, -12))
+            if latest
+            else None
+        )
+        result.append(
+            CapitalGoodsOrderSeries(
+                series_id=series_id,
+                source_id=source_id,
+                unit=unit,
+                latest=latest,
+                previous_month=previous_month,
+                previous_year=previous_year,
+                month_on_month_pct=(
+                    _percent_change(latest.value, previous_month.value if previous_month else None)
+                    if latest
+                    else None
+                ),
+                year_on_year_pct=(
+                    _percent_change(latest.value, previous_year.value if previous_year else None)
+                    if latest
+                    else None
+                ),
+            )
+        )
+    return tuple(result) if any(row.latest is not None for row in result) else ()
+
+
 def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
     """Reduce the retained, verified economic copy in one read-only transaction.
 
@@ -1397,6 +1789,8 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
                 )
             )
 
+        real_wage = next(item for item in series if item.series_id == "jp.real_wage_index")
+        wage_purchasing_power = _wage_purchasing_power(read, real_wage, as_of=as_of)
         activity = next(item for item in series if item.series_id == "jp.real_consumption")
         household_comparison = None
         if activity.points:
@@ -1513,6 +1907,7 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         real_consumption = _us_real_consumption(connection, sources["fred-pcec96"], as_of=as_of)
         renovation = _renovation_orders(connection, sources, as_of=as_of)
         us_delinquency = _us_bank_delinquency(connection, sources, as_of=as_of)
+        capital_goods_orders = _capital_goods_orders(connection, by_id, sources, as_of=as_of)
     return MarketObservation(
         as_of=as_of,
         economic_sha256=sha256_file(path),
@@ -1526,6 +1921,8 @@ def read_market_observation(path: Path, *, as_of: date) -> MarketObservation:
         renovation_orders=renovation,
         us_bank_delinquency=us_delinquency,
         credit_conditions=credit_conditions,
+        capital_goods_orders=capital_goods_orders,
+        wage_purchasing_power=wage_purchasing_power,
     )
 
 

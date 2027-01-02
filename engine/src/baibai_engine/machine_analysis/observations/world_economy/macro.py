@@ -9,7 +9,7 @@ from baibai_engine.data_collection.providers.world_industrial_production_documen
 )
 from baibai_engine.data_collection.providers.world_macro_document import (
     FIRST_DAY,
-    OECD_GDP_IDS,
+    OECD_GROWTH_IDS,
     REQUEST_KEY,
     SOURCES,
     read_macro_rows,
@@ -36,6 +36,10 @@ from baibai_engine.machine_analysis.observations.world_economy.retail_volume imp
 _MEASURES: dict[str, Metric] = {
     "G1": "real_gdp_qoq",
     "GY": "real_gdp_yoy",
+    "P6_G1": "real_exports_qoq",
+    "P6_GY": "real_exports_yoy",
+    "P7_G1": "real_imports_qoq",
+    "P7_GY": "real_imports_yoy",
     "771": "headline_cpi_yoy",
     "policy": "policy_rate",
 }
@@ -55,7 +59,7 @@ def parse_macro_document(document: SourceDocument) -> tuple[WorldObservation, ..
         document.source_url
         != request_url(
             document.source_id,
-            completed + timedelta(days=1) if document.source_id in OECD_GDP_IDS else completed,
+            completed + timedelta(days=1) if document.source_id in OECD_GROWTH_IDS else completed,
         )
         or document.content_type != source.content_type
         or document.metadata.get("edition") != source.edition

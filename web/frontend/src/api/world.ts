@@ -47,7 +47,7 @@ function receipt(value: unknown, knownAt: string): boolean {
     && Date.parse(time) <= Date.parse(receivedAt))
 }
 
-const METRICS = ['real_gdp_qoq', 'real_gdp_yoy', 'real_gdp_acceleration_pp',
+const METRICS = ['real_gdp_qoq', 'real_gdp_yoy', 'real_gdp_acceleration_pp', 'real_exports_qoq', 'real_exports_yoy', 'real_imports_qoq', 'real_imports_yoy',
   'headline_cpi_yoy', 'policy_rate', 'policy_rate_change_bp', 'industrial_production_yoy',
   'manufacturing_production_yoy', 'retail_trade_volume_yoy', 'pmi_manufacturing', 'pmi_services'] as const
 
@@ -62,7 +62,7 @@ function macro(value: unknown, areas: Set<string>, asOf: string, knownAt: string
     : value.metric === 'policy_rate_change_bp' ? 'basis_point'
     : String(value.metric).startsWith('pmi_') ? 'index' : 'percent'
   if (value.unit !== unit
-    || (String(value.metric).startsWith('real_gdp_') && (value.frequency !== 'quarterly' || !quarter(value.period_start)))
+    || (String(value.metric).startsWith('real_') && (value.frequency !== 'quarterly' || !quarter(value.period_start)))
     || ((value.metric === 'industrial_production_yoy' || value.metric === 'manufacturing_production_yoy'
       || value.metric === 'retail_trade_volume_yoy')
       && value.frequency !== 'monthly')) return false
