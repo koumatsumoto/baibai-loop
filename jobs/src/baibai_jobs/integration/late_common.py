@@ -1,4 +1,4 @@
-"""A late Common can retain the current publication only on equivalent fixed inputs."""
+"""Common can retain the current publication only on equivalent fixed inputs."""
 
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def _fixed_membership(name: str, value: InputSnapshot | None) -> object:
 
 
 def _regenerate(reason: str) -> bool:
-    print(f"late common: regenerate reason={reason}", file=sys.stderr, flush=True)
+    print(f"common retention: regenerate reason={reason}", file=sys.stderr, flush=True)
     return False
 
 
