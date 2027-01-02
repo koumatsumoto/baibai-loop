@@ -40,6 +40,8 @@ _MEASURES: dict[str, Metric] = {
     "P6_GY": "real_exports_yoy",
     "P7_G1": "real_imports_qoq",
     "P7_GY": "real_imports_yoy",
+    "P3_G1": "real_household_consumption_qoq",
+    "P3_GY": "real_household_consumption_yoy",
     "771": "headline_cpi_yoy",
     "policy": "policy_rate",
 }

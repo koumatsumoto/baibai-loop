@@ -48,7 +48,7 @@ function receipt(value: unknown, knownAt: string): boolean {
 }
 
 const METRICS = ['real_gdp_qoq', 'real_gdp_yoy', 'real_gdp_acceleration_pp', 'real_exports_qoq', 'real_exports_yoy', 'real_imports_qoq', 'real_imports_yoy',
-  'headline_cpi_yoy', 'policy_rate', 'policy_rate_change_bp', 'industrial_production_yoy',
+  'real_household_consumption_qoq', 'real_household_consumption_yoy', 'headline_cpi_yoy', 'policy_rate', 'policy_rate_change_bp', 'industrial_production_yoy',
   'manufacturing_production_yoy', 'retail_trade_volume_yoy', 'pmi_manufacturing', 'pmi_services'] as const
 
 function macro(value: unknown, areas: Set<string>, asOf: string, knownAt: string): boolean {

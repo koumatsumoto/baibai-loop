@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import type { WorldTicObservation, WorldView } from '../api/types'
 import { formatGroupedDecimal, formatJstDateTime, formatPct, formatSignedChange } from '../lib/format'
 import { cn } from '../lib/utils'
-import { GROWTH, HISTORY_METRICS, macroHistory, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, retailObservationNote, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, provisionalTradeVolume, ticComparison, type GrowthMetric, type HistoryMetric } from '../lib/world-presentation'
+import { HOUSEHOLD_CONSUMPTION_METRICS, householdConsumptionComparison, householdConsumptionNote, GROWTH, HISTORY_METRICS, macroHistory, growthBand, growthObservation, growthRateLabel, industrialProductionComparison, knownValue, PRODUCTION_METRICS, provisionalProduction, quarterLabel, retailObservationNote, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, provisionalTradeVolume, ticComparison, type GrowthMetric, type HistoryMetric } from '../lib/world-presentation'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../lib/world-geography'
 import { NumericText, SvgNumericContent } from './NumericText'
 import { SectionCard } from './SectionCard'
@@ -20,6 +20,7 @@ const METRIC_LABEL = {
   real_gdp_qoq: '実質GDP・前期比', real_gdp_yoy: '実質GDP・前年同期比',
   real_exports_qoq: '実質輸出・前期比', real_exports_yoy: '実質輸出・前年同期比',
   real_imports_qoq: '実質輸入・前期比', real_imports_yoy: '実質輸入・前年同期比',
+  real_household_consumption_qoq: '実質民間消費・前期比', real_household_consumption_yoy: '実質民間消費・前年同期比',
   real_gdp_acceleration_pp: '成長の加減速', headline_cpi_yoy: '物価・前年同月比',
   policy_rate: '政策金利', policy_rate_change_bp: '政策金利の変化',
   industrial_production_yoy: '鉱工業生産（建設除く）・前年同月比',
@@ -175,7 +176,7 @@ function historyNote(row: Observation | undefined) {
   if (knownValue(row) !== null && (provisionalProduction(row) || provisionalTradeVolume(row) || provisionalGdp)) return '暫定値を含む'
   if (row?.receipt?.source_id === 'world_oecd_g20_trade_volume' && row.status === 'missing'
     && row.definition.includes('source-estimated value excluded')) return '推計値のため比較なし'
-  return retailObservationNote(row)
+  return householdConsumptionNote(row) ?? retailObservationNote(row)
 }
 
 function HistoryTrend({ view, areaId }: { view: WorldView, areaId: string }) {
@@ -261,7 +262,7 @@ type ProductionComparison = NonNullable<ReturnType<typeof industrialProductionCo
 
 function QuantityChangeValue({ row, extent }: { row: Observation | undefined, extent?: number }) {
   const value = knownValue(row)
-  const note = value !== null && (provisionalProduction(row) || provisionalTradeVolume(row)) ? '暫定値を含む' : retailObservationNote(row)
+  const note = value !== null && (provisionalProduction(row) || provisionalTradeVolume(row)) ? '暫定値を含む' : householdConsumptionNote(row) ?? retailObservationNote(row)
   if (value === null || !row) return <span className="type-meta text-muted-foreground">{unknownText(row)}{note && ' · ' + note}</span>
   return <div className="grid min-w-0 gap-1">
     <span><NumberValue row={row} className="type-body font-medium" />{note && <span className="type-meta text-muted-foreground"> {note}</span>}</span>
@@ -397,6 +398,38 @@ function RealTradeComparison({ comparison, area }: { comparison: RealTradeCompar
   </section>
 }
 
+type HouseholdConsumptionComparison = NonNullable<ReturnType<typeof householdConsumptionComparison>>
+
+function HouseholdConsumptionComparison({ comparison, area }: { comparison: HouseholdConsumptionComparison, area: Area }) {
+  const { quarter, rows, selected, count } = comparison
+  const periods = ['前期比（非年率）', '前年同期比'] as const
+  const receipts = [...new Map(rows.flatMap(({ pair }) => HOUSEHOLD_CONSUMPTION_METRICS.flatMap(metric => {
+    const receipt = pair[metric]?.receipt
+    return receipt ? [[[receipt.source_id, receipt.request_key, receipt.body_sha256, receipt.received_at].join(':'), receipt] as const] : []
+  }))).entries()]
+  return <section aria-label="実質民間最終消費支出" className="grid min-w-0 gap-3 border-t pt-3">
+    <div>
+      <p className="type-heading">実質民間消費</p>
+      <p className="type-meta text-muted-foreground">家計・対家計非営利団体 · {quarterLabel(quarter)} · 2指標実測 {count}/{rows.length}圏</p>
+      {area.area_id === 'EA' && <p className="type-meta text-muted-foreground">ユーロ圏21か国（EA21）</p>}
+    </div>
+    <dl className="grid grid-cols-2 gap-3">{HOUSEHOLD_CONSUMPTION_METRICS.map((metric, index) => <div key={metric} className="grid min-w-0 gap-1">
+      <dt className="type-meta text-muted-foreground">{periods[index]}</dt><dd><QuantityChangeValue row={selected[metric]} /></dd>
+    </div>)}</dl>
+    <details className="type-body">
+      <CardDisclosureSummary>経済圏別の実質民間消費・同四半期比較</CardDisclosureSummary>
+      <table className="mt-2 w-full table-fixed text-left type-meta" aria-label="経済圏別の実質民間消費・同四半期比較">
+        <thead><tr className="text-muted-foreground"><th scope="col" className="w-1/3 py-1 font-medium">経済圏</th>{periods.map(period => <th key={period} scope="col" className="px-1 py-1 font-medium">{period}</th>)}</tr></thead>
+        <tbody>{rows.map(({ area: item, pair }) => <tr key={item.area_id} className={cn('border-t', item.area_id === area.area_id && 'bg-surface-subtle')}>
+          <th scope="row" className="py-2 pr-1 font-medium wrap-anywhere">{item.name}{item.area_id === 'EA' && '（EA21）'}</th>
+          {HOUSEHOLD_CONSUMPTION_METRICS.map(metric => <td key={metric} className="p-1 align-top"><QuantityChangeValue row={pair[metric]} /></td>)}
+        </tr>)}</tbody>
+      </table>
+      {receipts.length > 0 && <div className="mt-2 grid gap-1">{receipts.map(([key, receipt]) => <SourceReference receipt={receipt} key={key} />)}</div>}
+    </details>
+  </section>
+}
+
 export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area }) {
   const id = area.area_id
   const qoq = growthObservation(view, id, 'real_gdp_qoq')
@@ -411,6 +444,7 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
       && row.receipt.body_sha256 === policyReceipt.body_sha256 && row.receipt.received_at === policyReceipt.received_at)
       .sort((left, right) => right.period_end.localeCompare(left.period_end))[0]
     : undefined
+  const consumption = householdConsumptionComparison(view, id)
   const tradeVolume = realTradeComparison(view, id)
   const retail = retailVolumeComparison(view, id)
   const production = industrialProductionComparison(view, id)
@@ -424,11 +458,12 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
     .map(metric => latest(view, id, metric))
     .filter((row): row is Observation => !!row && row.period_start !== view.common_quarter)
   const productionRows = production ? [...PRODUCTION_METRICS.map(metric => production.selected[metric]), ...production.latest] : []
-  const reports = [qoq, yoy, cpi, policy, previousPolicy, ...extra, ...otherGrowth, ...(tradeVolume ? REAL_TRADE_METRICS.flat().map(metric => tradeVolume.selected[metric]) : []), retail?.selected, retail?.other, retail?.last, ...productionRows].filter((row): row is Observation => !!row)
+  const reports = [qoq, yoy, cpi, policy, previousPolicy, ...extra, ...otherGrowth, ...(consumption ? HOUSEHOLD_CONSUMPTION_METRICS.map(metric => consumption.selected[metric]) : []), ...(tradeVolume ? REAL_TRADE_METRICS.flat().map(metric => tradeVolume.selected[metric]) : []), retail?.selected, retail?.other, retail?.last, ...productionRows].filter((row): row is Observation => !!row)
   return <>
     <SectionCard title={area.name + 'の経済'} hint={<div className="grid gap-2">
       <p>世界地図と実質GDPは同じ比較期です。物価・政策金利は各指標の最新期間。最新値の欠測を過去の値で補いません。最後の実測値はその観測日とともに表示します。政策金利の適用制度は各出典の定義を確認してください。</p>
       {area.kind === 'aggregate' && <p>ユーロ圏は掲載各国を足した値ではなく、出典の集計値です。</p>}
+      {consumption && <p>実質民間消費はOECD国民経済計算の家計・対家計非営利団体の最終消費支出（連鎖実質、季節・暦調整）です。前期比は非年率。小売販売数量や企業売上とは別で、GDPと同じ四半期だけ比較します。欠測や推計値に別の期・国の値を入れません。</p>}
       {tradeVolume && <p>実質輸出・輸入はOECD国民経済計算の財・サービスの連鎖数量、季節・暦調整値です。前期比は非年率、前年同期比は別の指標。GDPと同じ四半期のみ比較し、月次の税関品目別名目貿易額や企業売上とは異なります。</p>}
       {retail && <p>小売数量はOECDの季節・暦調整済み指数（自動車・二輪車を除く、2015年=100）から同一受領版で計算した前年同月比です。実測4圏以上の最新月だけ横比較します。家計消費全体や企業売上とは異なり、推計値・欠測は比較に使いません。ユーロ圏はEA20です。</p>}
       {production && <p>生産数量はOECDの季節・暦調整済み指数から同一受領版で計算した前年同月比です。両指標の実測が4圏以上ある最新月を横比較します。これは表示条件であり、観測や投資の判定条件ではありません。欠測に別月の数値を入れません。生産数量のユーロ圏はEA20で、GDPとは集計範囲が異なります。</p>}
@@ -444,6 +479,7 @@ export function WorldCountryDetail({ view, area }: { view: WorldView, area: Area
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{otherGrowth.map(row => <MetricValue key={row.metric} row={row} metric={row.metric} />)}</dl>
         </div>}
         {extra.length > 0 && <dl className="grid grid-cols-2 gap-3 border-t pt-3 sm:grid-cols-4">{extra.map(row => <MetricValue key={row.metric} row={row} metric={row.metric} />)}</dl>}
+        {consumption && <HouseholdConsumptionComparison comparison={consumption} area={area} />}
         {tradeVolume && <RealTradeComparison comparison={tradeVolume} area={area} />}
         {retail && <RetailComparison comparison={retail} area={area} />}
         {production && <ProductionComparison comparison={production} area={area} />}

@@ -7,7 +7,7 @@ import { parseWorldView } from '../src/api/world'
 import type { WorldFxFrame, WorldTicObservation, WorldView } from '../src/api/types'
 import { WorldFxPanel, WorldFxView } from '../src/components/WorldFxPanel'
 import { WorldCapitalCard, WorldCountryDetail, WorldHistoryView, WorldMapCard, WorldPolicyCard } from '../src/components/WorldEconomyCards'
-import { growthBand, growthObservation, growthRateLabel, macroHistory, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
+import { householdConsumptionComparison, HOUSEHOLD_CONSUMPTION_METRICS, growthBand, growthObservation, growthRateLabel, macroHistory, industrialProductionComparison, PRODUCTION_METRICS, retailVolumeComparison, REAL_TRADE_METRICS, realTradeComparison, ticComparison } from '../src/lib/world-presentation'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { WORLD_COUNTRY_PATHS, WORLD_OTHER_LAND, WORLD_SMALL_AREAS, WORLD_VIEW_BOX } from '../src/lib/world-geography'
 import { WorldContent } from '../src/pages/WorldPage'
@@ -76,6 +76,40 @@ const ignore = () => {}
 const rendered = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(TooltipProvider, null, node)))
 
 describe('world observation presentation', () => {
+  it('compares household and NPISH actual consumption with the fixed GDP quarter and retains missing/provisional history', () => {
+    const source = { ...receipt, source_id: 'world_oecd_g20_household_consumption' }
+    const point = (areaId: string, metric: Observation['metric'], value: number | null, start = '2030-07-01', end = '2030-09-30', status = 'A'): Observation => ({
+      ...observation(areaId, metric, value, start, end), receipt: source,
+      definition: 'households and NPISH; ' + (status === 'E' ? 'source-estimated value excluded; ' : '') + 'source observation status ' + status,
+    })
+    const macro = [
+      ...['JP', 'US', 'IN', 'ID', 'EA', 'DE'].flatMap(areaId => HOUSEHOLD_CONSUMPTION_METRICS.map((metric, index) =>
+        point(areaId, metric, index === 0 ? -.2 : 1.7, undefined, undefined, areaId === 'DE' ? 'P' : 'A'))),
+      point('MX', 'real_household_consumption_qoq', 99, '2030-04-01', '2030-06-30'),
+      point('CA', 'real_household_consumption_qoq', null, undefined, undefined, 'E'),
+      point('DE', 'real_household_consumption_qoq', 0, '2030-04-01', '2030-06-30'),
+    ]
+    const witness = { ...view, macro: [...view.macro, ...macro] }
+    const common = householdConsumptionComparison(witness, 'IN')!
+    expect(common.count).toBe(6)
+    expect(common.quarter).toBe('2030-07-01')
+    expect(common.selected.real_household_consumption_qoq?.value).toBe(-.2)
+    expect(householdConsumptionComparison(witness, 'CN')?.selected.real_household_consumption_qoq).toBeUndefined()
+    expect(householdConsumptionComparison(witness, 'MX')?.selected.real_household_consumption_qoq).toBeUndefined()
+    expect(householdConsumptionComparison(view, 'JP')).toBeNull()
+    const detail = (id: string, body=witness) => rendered(createElement(WorldCountryDetail, { view: body, area: areas.find(row => row.area_id === id)! }))
+    expect(detail('JP')).toContain('家計・対家計非営利団体 · 2030年 Q3 · 2指標実測 6/28圏')
+    expect(detail('JP', view)).not.toContain('実質民間最終消費支出')
+    expect(detail('CN')).toContain('未観測')
+    expect(detail('EA')).toContain('ユーロ圏21か国（EA21）')
+    expect(detail('CA')).toContain('推計値のため比較なし')
+    const history = macroHistory(witness, 'DE', 'real_household_consumption_qoq')!
+    expect(history.points.map(point => point.value)).toEqual([0, -.2])
+    const chart = rendered(createElement(WorldHistoryView, { view: witness, areaId: 'DE', metric: 'real_household_consumption_qoq', selectMetric: ignore }))
+    expect(chart).toContain('同一受領原本の実質民間消費・前期比の推移')
+    expect(chart).toContain('○ 暫定値を含む')
+  })
+
   it('uses the selected native same-day JPY reference, exact earlier months and no unsupported-currency replacement', () => {
     // Synthetic reference rows only; all original currency coordinates retained.
     const scope = {

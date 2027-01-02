@@ -145,8 +145,33 @@ export function provisionalTradeVolume(row: Observation | undefined) {
   return row?.receipt?.source_id === 'world_oecd_g20_trade_volume' && row.definition.includes('source observation status P')
 }
 
+export const HOUSEHOLD_CONSUMPTION_METRICS = ['real_household_consumption_qoq', 'real_household_consumption_yoy'] as const
+type HouseholdConsumptionMetric = typeof HOUSEHOLD_CONSUMPTION_METRICS[number]
+
+/** Compare household and NPISH final consumption on the exact GDP quarter, never an older observation. */
+export function householdConsumptionComparison(view: WorldView, areaId: string) {
+  const observations = view.macro.filter(row => HOUSEHOLD_CONSUMPTION_METRICS.some(metric => metric === row.metric))
+  if (!observations.length) return null
+  const rows = view.areas.map(area => ({
+    area,
+    pair: Object.fromEntries(HOUSEHOLD_CONSUMPTION_METRICS.map(metric => [
+      metric, observations.find(row => row.area_id === area.area_id && row.metric === metric && row.period_start === view.common_quarter),
+    ])) as Partial<Record<HouseholdConsumptionMetric, Observation>>,
+  }))
+  const count = rows.filter(({ pair }) => HOUSEHOLD_CONSUMPTION_METRICS.every(metric => knownValue(pair[metric]) !== null)).length
+  const selected = rows.find(row => row.area.area_id === areaId)?.pair ?? {}
+  return { quarter: view.common_quarter, rows, selected, count }
+}
+
+export function householdConsumptionNote(row: Observation | undefined) {
+  if (row?.receipt?.source_id !== 'world_oecd_g20_household_consumption') return null
+  if (row.status === 'missing' && row.definition.includes('source-estimated value excluded')) return '推計値のため比較なし'
+  return knownValue(row) !== null && row.definition.includes('source observation status P') ? '暫定値を含む' : null
+}
+
 export const HISTORY_METRICS = [
   ['GDP', ['real_gdp_qoq', 'real_gdp_yoy']],
+  ['実質民間消費', HOUSEHOLD_CONSUMPTION_METRICS],
   ['輸出入', ['real_exports_qoq', 'real_exports_yoy', 'real_imports_qoq', 'real_imports_yoy']],
   ['生産・小売', ['industrial_production_yoy', 'manufacturing_production_yoy', 'retail_trade_volume_yoy']],
 ] as const

@@ -24,6 +24,8 @@ Metric = Literal[
     "real_exports_yoy",
     "real_imports_qoq",
     "real_imports_yoy",
+    "real_household_consumption_qoq",
+    "real_household_consumption_yoy",
     "headline_cpi_yoy",
     "policy_rate",
     "policy_rate_change_bp",
@@ -151,6 +153,8 @@ class WorldObservation(_Record):
                 "real_exports_yoy",
                 "real_imports_qoq",
                 "real_imports_yoy",
+                "real_household_consumption_qoq",
+                "real_household_consumption_yoy",
                 "headline_cpi_yoy",
                 "industrial_production_yoy",
                 "manufacturing_production_yoy",
@@ -177,6 +181,8 @@ class WorldObservation(_Record):
             and self.frequency != "quarterly"
         ):
             raise ValueError("real trade comparison requires a common calendar quarter")
+        if self.metric.startswith("real_household_consumption_") and self.frequency != "quarterly":
+            raise ValueError("real household consumption requires a common calendar quarter")
         if self.metric == "real_gdp_acceleration_pp" and self.unit != "percentage_point":
             raise ValueError("GDP acceleration is a percentage-point difference")
         if self.metric == "policy_rate_change_bp" and self.unit != "basis_point":
