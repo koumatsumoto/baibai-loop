@@ -319,6 +319,18 @@ def test_real_consumption_uses_existing_fred_group_and_preserves_receipts(tmp_pa
             ],
         ),
         (
+            "fred-mdsp",
+            "MDSP",
+            "quarterly",
+            [
+                ("2005-01-01", "7.495970"),
+                ("2019-07-01", "5.897151"),
+                ("2022-07-01", "5.579237"),
+                ("2024-07-01", "5.708840"),
+                ("2026-07-01", "5.821136"),
+            ],
+        ),
+        (
             "fred-dtctlvenanm",
             "DTCTLVENANM",
             "monthly",

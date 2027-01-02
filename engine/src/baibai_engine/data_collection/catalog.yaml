@@ -591,6 +591,12 @@ sources:
     provider: fred_csv
     provider_series_id: M2SL
     source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=M2SL
+  fred-mdsp:
+    frequency: quarterly
+    provider: fred_csv
+    provider_series_id: MDSP
+    source_url: https://fred.stlouisfed.org/graph/fredgraph.csv?id=MDSP
+    acquisition: on_demand
   fred-mrtsir4423xuss:
     frequency: monthly
     provider: fred_csv
