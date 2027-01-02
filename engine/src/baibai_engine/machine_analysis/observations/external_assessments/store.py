@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from pathlib import Path
 
 from baibai_engine.machine_analysis.observations.external_assessments.models import Observation
 from baibai_engine.machine_analysis.observations.external_assessments.rows import observation_row
-from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 
 class ObservationConflictError(ValueError):
@@ -40,16 +38,3 @@ def insert_observations(conn: sqlite3.Connection, observations: Sequence[Observa
         )
         inserted += 1
     return inserted
-
-
-def save_observations(sqlite_path: Path, observations: Sequence[Observation]) -> int:
-    """Return newly inserted rows; exact replays do nothing, any conflict rolls back."""
-    if not observations:
-        return 0
-    conn = open_connection(sqlite_path)
-    try:
-        with conn:
-            conn.execute("BEGIN IMMEDIATE")
-            return insert_observations(conn, observations)
-    finally:
-        conn.close()

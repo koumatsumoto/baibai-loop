@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.lake_policy import narrow_release_policy
 
 from baibai_engine.machine_analysis.generation.runners.external_assessment import (
@@ -19,7 +20,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.models imp
 from baibai_engine.machine_analysis.observations.external_assessments.reader import (
     read_observations,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource

@@ -17,6 +17,7 @@ from tests.helpers.external_assessment_html import (
 )
 from tests.helpers.external_assessment_http import RawSession as Session
 from tests.helpers.external_assessment_http import connect as connect
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_publication import pair_responses, upload_bundle
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.external_assessment_stages import RECEIVED, FakeObjectStore, plan, stage
@@ -32,7 +33,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     LakePublishError,

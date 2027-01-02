@@ -13,6 +13,7 @@ from tests.helpers.external_assessment_html import (
 )
 from tests.helpers.external_assessment_http import RawSession as Session
 from tests.helpers.external_assessment_http import connect as connect
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_publication import (
     RECEIVED,
     FixtureReceiptSource,
@@ -50,7 +51,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.rebuild import (
     rebuild_attempts,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import hydrate_market_store
 from baibai_engine.storage.snapshots.objects import LakeObjectCache

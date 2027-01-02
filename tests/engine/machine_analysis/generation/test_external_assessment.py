@@ -10,7 +10,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
-from tests.helpers.external_assessment_observations import RECEIVED, rating, valuation
+from tests.helpers.external_assessment_observations import (
+    RECEIVED,
+    rating,
+    save_observations,
+    valuation,
+)
 
 from baibai_engine.cli.external_assessment import main
 from baibai_engine.machine_analysis.generation.runners.external_assessment import (
@@ -32,7 +37,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
     read_observation_population,
     read_observations,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.machine_analysis.observations.external_assessments.tradingview.contract import (
     COLUMNS,
     TABLE,

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.model_generation import fixture_plan, generation, publish_generation
 from tests.helpers.native_receipt_fixture import seed_native_receipts
@@ -39,7 +40,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
     read_observation_population,
     read_observations,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 
 NOW = datetime(2026, 5, 7, 15, 0, 0, 384, tzinfo=UTC)

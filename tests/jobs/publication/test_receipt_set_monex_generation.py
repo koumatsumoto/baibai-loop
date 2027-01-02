@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.financial_native import fixed_empty_financial_input, seed_empty_financial
 from tests.helpers.master_calendar_native import pinned_jp_listing
@@ -65,7 +66,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.reader import (
     read_observation_population,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.machine_analysis.screening.policies.discovery import evaluate_discovery_rows
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore

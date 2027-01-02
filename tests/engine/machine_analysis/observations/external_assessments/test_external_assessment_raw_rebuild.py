@@ -15,6 +15,7 @@ from tests.helpers.external_assessment_html import (
     official_html,
     rakuten_html,
 )
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_responses import seed_response
 from tests.helpers.native_receipt_fixture import seed_native_receipts
 
@@ -38,7 +39,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.rebuild import (
     rebuild_attempts,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError, open_connection
 
 RECEIVED = datetime(2026, 10, 10, 16, 30, 12, 345678, tzinfo=UTC)

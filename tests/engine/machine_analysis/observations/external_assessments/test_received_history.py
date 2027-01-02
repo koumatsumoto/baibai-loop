@@ -10,7 +10,12 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from tests.helpers.external_assessment_observations import RECEIVED, rating, valuation
+from tests.helpers.external_assessment_observations import (
+    RECEIVED,
+    rating,
+    save_observations,
+    valuation,
+)
 
 from baibai_engine.machine_analysis.models.external_assessment.analysis import analyze
 from baibai_engine.machine_analysis.observations.external_assessments.history import (
@@ -28,7 +33,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import (
     ObservationConflictError,
-    save_observations,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError, open_connection
 

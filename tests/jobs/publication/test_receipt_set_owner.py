@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from tests.helpers.edinet_native import empty_edinet_input
 from tests.helpers.external_assessment_html import monex_eps_section, monex_html
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_publication import (
     _stage,
     pair_responses,
@@ -56,7 +57,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import (
     insert_observations,
-    save_observations,
 )
 from baibai_engine.storage.objects.r2 import LakePublishError, R2Error
 from baibai_engine.storage.snapshots import hydrate as hydrate_owner

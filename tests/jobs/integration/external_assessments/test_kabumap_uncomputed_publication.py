@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 from tests.helpers.external_assessment_html import kabumap_html, kabumap_not_computed_html
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_publication import (
     RECEIVED,
     _plan,
@@ -22,7 +23,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.reader import (
     read_observations,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_jobs.acquisition.external_assessments.staging import save_new_plan
 from baibai_jobs.integration.external_assessment_ready import (
     load_ready,

@@ -12,6 +12,7 @@ from tests.helpers.external_assessment_html import (
     rakuten_html,
 )
 from tests.helpers.external_assessment_http import CaptureSession
+from tests.helpers.external_assessment_observations import save_observations
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.native_receipt_fixture import seed_native_receipts
 
@@ -31,7 +32,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.rebuild import (
     rebuild_attempts,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.acquisition.external_assessments.collection import collect
 

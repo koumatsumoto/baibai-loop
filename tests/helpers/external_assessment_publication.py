@@ -40,9 +40,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.normalizat
 from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
     decode_attempt as external_assessment_decode_attempt,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.store import (
-    save_observations as external_assessment_save_observations,
-)
 from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import (
     ObjectStore,
@@ -89,6 +86,9 @@ from tests.helpers.external_assessment_html import (
     monex_html,
     official_html,
     rakuten_html,
+)
+from tests.helpers.external_assessment_observations import (
+    save_observations as external_assessment_save_observations,
 )
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.lake_policy import narrow_release_policy
