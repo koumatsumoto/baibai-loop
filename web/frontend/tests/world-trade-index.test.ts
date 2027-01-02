@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import type { WorldTradeIndex, WorldTradeObservation } from '../src/api/types'
+import type { MarketObservation, WorldTradeIndex, WorldTradeObservation, WorldView } from '../src/api/types'
 import { WorldTradeCard, WorldTradeRows } from '../src/components/WorldTradeCard'
 import { WorldTradeIndexPanel } from '../src/components/WorldTradeIndexPanel'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { tradeIndexScope, tradeScope } from '../src/lib/world-trade-presentation'
+import { WorldContent } from '../src/pages/WorldPage'
 
 // Official-value regression witnesses, with synthetic dates and receipts only for tests.
 const receipt = { source_id: 'test', request_key: '2030-11-30', source_url: 'https://example.com/test-only', body_sha256: 'a'.repeat(64), received_at: '2030-12-25T00:00:00Z', edition: 'test edition' }
@@ -96,4 +97,72 @@ describe('official Japan trade indices', () => {
     expect(old).not.toContain('日本税関の貿易指数')
     expect(old).toContain('輸出額合計')
   })
+})
+
+it('presents the selected economy’s domestic demand and funding before detailed trade without cross-country substitution', () => {
+  const point = { observed_at: '2030-11-01', received_at: receipt.received_at, value: 105.5 }
+  const market: MarketObservation = {
+    as_of: '2030-12-25', economic_sha256: 'b'.repeat(64), household_consumption: null,
+    housing_starts: null, existing_housing_volume: null, residential_price: null, new_long_term_loan_rate: null,
+    us_real_consumption: { unit: 'real_billions_2017_usd_saar', collection_checked_at: receipt.received_at,
+      collection_sha256: 'c'.repeat(64), latest: { ...point, value: 102 },
+      previous_year: { ...point, observed_at: '2029-11-01', value: 100 }, year_on_year_pct: 2 },
+    series: [
+      { series_id: 'jp.real_consumption', unit: 'index', points: [point] },
+      { series_id: 'jp.policy_rate', unit: 'percent', points: [] },
+      { series_id: 'jp.10y', unit: 'percent', points: [] },
+      { series_id: 'jp.consumer_confidence', unit: 'pt', points: [] },
+      { series_id: 'jp.real_wage_index', unit: 'index', points: [] },
+      { series_id: 'jp.unemployment', unit: 'percent', points: [] },
+      { series_id: 'us.fed_funds.lower', unit: 'percent', points: [] },
+      { series_id: 'us.fed_funds.upper', unit: 'percent', points: [] },
+      { series_id: 'us.10y', unit: 'percent', points: [] },
+      { series_id: 'credit.us_hy_oas', unit: 'percent', points: [] },
+      { series_id: 'credit.us_ccc_oas', unit: 'percent', points: [] },
+      { series_id: 'usd_jpy', unit: 'jpy-per-usd', points: [] },
+    ],
+  }
+  const example: WorldView = {
+    schema_version: 1, generation: 'a'.repeat(64), as_of: '2030-12-25', known_at: receipt.received_at,
+    published_at: '2030-12-25T01:00:00Z', common_quarter: '2030-07-01', capital_common_quarter: null,
+    areas: [
+      { area_id: 'JP', name: '日本', kind: 'country' }, { area_id: 'US', name: '米国', kind: 'country' },
+      { area_id: 'CN', name: '中国', kind: 'country' }, { area_id: 'KR', name: '韓国', kind: 'country' },
+      { area_id: 'EA', name: 'ユーロ圏', kind: 'aggregate' },
+    ],
+    macro: [], capital: [], policies: [], market_observation: market,
+    trade: [...trade,
+      { ...amount, ...us, direction: 'export', edition_status: 'detailed', value_basis: 'FOB' },
+      { ...amount, ...cn, direction: 'export', edition_status: 'detailed', value_basis: 'FOB' },
+    ],
+    trade_indices: indices,
+  }
+  const ignore = () => {}
+  const page = (area: string, view = example) => render(createElement(WorldContent, {
+    view, area, metric: 'real_gdp_qoq', selectArea: ignore, selectMetric: ignore,
+  }))
+  for (const [area, overview, domestic, demand, tradeTitle, other] of [
+    ['JP', '日本の経済', '国内景気の観測', '実質消費活動指数', '日本の貿易', '米国景気・資金調達の観測'],
+    ['US', '米国の経済', '米国景気・資金調達の観測', '実質個人消費', '日本と米国の貿易', '国内景気の観測'],
+  ] as const) {
+    const html = page(area)
+    const order = ['世界の景気', overview, domestic, demand, tradeTitle, '資本移動', '政策・産業', '戦略を見る']
+    expect(order.every(label => html.includes(label))).toBe(true)
+    expect(order.map(label => html.indexOf(label))).toEqual(order.map(label => html.indexOf(label)).sort((a, b) => a - b))
+    expect(html).not.toContain(other)
+    expect(html).toMatch(/href="\/strategy"[^>]*>[\s\S]*?戦略を見る/)
+  }
+  for (const [area, tradeTitle] of [['CN', '日本と中国の貿易'], ['KR', '日本と韓国の貿易']] as const) {
+    const html = page(area)
+    expect(html).toContain(tradeTitle)
+    expect(html).not.toContain('国内景気の観測')
+    expect(html).not.toContain('米国景気・資金調達の観測')
+    expect(html.indexOf(tradeTitle)).toBeLessThan(html.indexOf('資本移動'))
+  }
+  expect(page('EA')).not.toContain('国内景気の観測')
+  expect(page('EA')).not.toContain('米国景気・資金調達の観測')
+  expect(page('EA')).not.toContain('日本の貿易')
+  const absent = page('JP', { ...example, market_observation: null })
+  expect(absent).toContain('日本の貿易')
+  expect(absent).not.toContain('国内景気の観測')
 })

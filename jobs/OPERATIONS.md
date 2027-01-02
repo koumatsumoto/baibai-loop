@@ -1270,6 +1270,8 @@ uv run --offline --no-sync baibai-engine strategy build \
 
 円現金比較自体を変更しない明示入力での再生成（schema切替・別比較の追加・レビュー反映を含む）では、既刊または下書きの `yen_cash_input` を `--yen-cash-input` で引き継いで同じ比較結果を確認し、既刊の対応するレビューも保持する。
 
+[市場環境判断](../.agents/skills/market-context-assessment/SKILL.md)を更新したときは、同じ受付確認済みApp作業コピーから戦略表示を準備する。固定比較を維持する通常の `strategy build --base-artifact ...` に `--market-context-db "$APP_DB" --market-context-asof "$ASOF" --market-context-known-at "$KNOWN_AT"` をすべて指定し、実受付が締切以前の最新の判断と比較結果を照合する。対象の判断が未受付・不在なら準備を停止する。指定しないマップ更新では前の判断を保持する。固定比較を全入力から再構築する場合は、既存判断を引き継ぐため同じ3引数を明示する（base指定がないため自動保持しない）。表示は日時・根拠・反証・次の個社調査に限り、Appの判断を発行・変更せず、原本の再取得や株式の採否変更を行わない。
+
 現行 `main` の私有作業環境で、照合済みの査読正本・配信本文・同じ範囲の役割指定を入力する。公開Git・Actionsの入力、artifact、ログに実レポートのID・金額・役割指定・比較結果・SHAを置かない。原本の再取得や現在の配信物への差し替えは行わない。
 
 ```bash

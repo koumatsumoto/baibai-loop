@@ -2,6 +2,11 @@
 // Run `uv run python -m baibai_web.contracts_export` after changing those models;
 // `tools/quality/drift/check_readmodel_contract.py` refuses a stale copy.
 
+export interface AssessmentClaim {
+  summary: string
+  source_ids?: string[]
+}
+
 export type Cohort = 'both' | 'baseline_only' | 'proposal_only' | 'neither' | 'unknown'
 
 export interface ComparisonCounts {
@@ -488,6 +493,17 @@ export interface ResidentialPriceComparison {
 
 export type RuleStatus = 'meets' | 'not_meet' | 'unavailable'
 
+/**
+ * Only a cited source's display-safe reference, not stored private inputs.
+ */
+export interface StrategyAssessmentReference {
+  input_id: string
+  observation_as_of: string | null
+  available_at: string
+  status: 'ok' | 'missing' | 'failed'
+  reference: string | null
+}
+
 export interface StrategyComparison {
   source: StrategyScope
   cost: StrategyCost
@@ -507,6 +523,23 @@ export interface StrategyComparison {
 export interface StrategyCost {
   buy_fraction: string
   sell_fraction: string
+}
+
+/**
+ * Read-only projection of a single receipted authored market judgment.
+ */
+export interface StrategyMarketAssessment {
+  context_id: string
+  as_of: string
+  known_at: string
+  published_at: string
+  recorded_at: string
+  summary: string
+  changes: AssessmentClaim[]
+  counter_evidence: AssessmentClaim[]
+  uncertainties: AssessmentClaim[]
+  implications: AssessmentClaim[]
+  sources: StrategyAssessmentReference[]
 }
 
 export interface StrategyPolicy {
@@ -583,6 +616,7 @@ export interface StrategyView {
   yen_cash_comparison?: YenCashComparison | null
   reviews: StrategyReviews
   market_observation: MarketObservation | null
+  market_assessment?: StrategyMarketAssessment | null
   generation: string
   published_at: string
 }

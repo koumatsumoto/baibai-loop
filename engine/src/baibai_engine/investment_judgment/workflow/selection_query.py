@@ -15,6 +15,7 @@ from baibai_engine.investment_judgment.workflow.discovery import (
 )
 from baibai_engine.investment_judgment.workflow.selection import (
     ResearchRequest,
+    validate_generation_cutoff,
     validate_japanese_research_codes,
 )
 from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, ModelInputSlice
@@ -189,7 +190,9 @@ def load_generated_selection_context(
             )
             if models is None:
                 raise ValueError("chosen model generation is unavailable")
-            _validate_model_cutoff(models, as_of, known_at)
+            validate_generation_cutoff(
+                models.as_of, models.evaluation_time, as_of=as_of, known_at=known_at
+            )
             indexed["model_inputs"] = _model_context(models, set(comparisons))
             indexed.update(_judgments(app, comparisons, as_of, known_at))
             indexed["requested_tickers"] = requested
@@ -210,7 +213,9 @@ def load_generated_selection_context(
         models = read_research_model_inputs(generation_id, targets=comparisons, path=runs_path)
         if models is None:
             raise ValueError("chosen model generation is unavailable")
-        _validate_model_cutoff(models, as_of, known_at)
+        validate_generation_cutoff(
+            models.as_of, models.evaluation_time, as_of=as_of, known_at=known_at
+        )
         model_inputs = _model_context(models, detail_targets)
         return {
             "schema_version": 3,
@@ -296,11 +301,6 @@ def _ledger_positions(app_path: Path, known_at: datetime) -> tuple[str, ...] | N
         return tuple(
             sorted(t for t, lots in state.lots.items() if any(lot.quantity > 0 for lot in lots))
         )
-
-
-def _validate_model_cutoff(models: ModelInputSlice, as_of: date, known_at: datetime) -> None:
-    if models.as_of > as_of or models.evaluation_time > known_at:
-        raise ValueError("chosen generation is after the research cutoff")
 
 
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:

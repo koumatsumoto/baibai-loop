@@ -1,6 +1,7 @@
 import type { StrategyView } from './types'
 import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { ApiError, UnpublishedViewError } from './client'
+import { publicOpportunityEvidence } from './opportunities'
 
 export type StrategyExperiment = NonNullable<StrategyView['experiment']>
 export type StrategyRow = StrategyExperiment['rows'][number]
@@ -143,9 +144,37 @@ function trialReview(value: unknown): boolean {
     && ['conclusion', 'reason', 'next_action'].every(key => text(value[key]))
 }
 
+const WORLD_REFERENCE = /^baibai-serving\/views\/world\.json#generation=[0-9a-f]{64}&sha256=[0-9a-f]{64}$/
+
+function marketAssessment(value: unknown, publishedAt: string): boolean {
+  if (!record(value) || !text(value.context_id) || !isCalendarDay(value.as_of)
+    || !value.context_id.startsWith('market-context-assessment-' + value.as_of + '-')
+    || !text(value.summary) || !isZonedTimestamp(value.known_at)
+    || !isZonedTimestamp(value.published_at) || !isZonedTimestamp(value.recorded_at)
+    || Date.parse(value.known_at) > Date.parse(value.published_at)
+    || Date.parse(value.published_at) > Date.parse(value.recorded_at)
+    || Date.parse(value.recorded_at) > Date.parse(publishedAt)
+    || !Array.isArray(value.sources)) return false
+  const knownAt = Date.parse(value.known_at)
+  const ids = new Set<string>()
+  for (const source of value.sources) {
+    if (!record(source) || !text(source.input_id) || ids.has(source.input_id)
+      || !nullable(source.observation_as_of, isCalendarDay) || !isZonedTimestamp(source.available_at)
+      || Date.parse(source.available_at) > knownAt || !oneOf(source.status, ['ok', 'missing', 'failed'])
+      || !nullable(source.reference, ref => text(ref) && (WORLD_REFERENCE.test(ref) || !!publicOpportunityEvidence(ref)))) return false
+    ids.add(source.input_id)
+  }
+  return ['changes', 'counter_evidence', 'uncertainties', 'implications'].every(key => {
+    const claims = value[key]
+    return Array.isArray(claims) && claims.every(claim => record(claim) && text(claim.summary)
+      && Array.isArray(claim.source_ids) && claim.source_ids.every(id => text(id) && ids.has(id)))
+  })
+}
+
 export function parseStrategyView(value: unknown): StrategyView {
   if (!record(value) || value.schema_version !== 8
     || !nullable(value.market_observation, marketObservation) || !digest(value.generation) || !isZonedTimestamp(value.published_at)
+    || (value.market_assessment != null && !marketAssessment(value.market_assessment, value.published_at))
     || !text(value.map_revision) || !text(value.objective) || !Array.isArray(value.map) || value.map.length !== STAGES.length
     || !value.map.every(stage) || !nullable(value.experiment, experiment) || !nullable(value.discovery_comparison, discoveryComparison)
     || !nullable(value.price_observation, priceObservation)

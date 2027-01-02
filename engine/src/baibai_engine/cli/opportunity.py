@@ -12,6 +12,7 @@ from contextlib import ExitStack, closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
     from baibai_engine.data_collection.providers.edinet.archive_native import NativeArchive
@@ -39,6 +40,7 @@ from baibai_engine.opportunities.model import (
 from baibai_engine.opportunities.store import read_current, save_reviewed
 from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.primitives.stocks import normalize_ticker
+from baibai_engine.primitives.time import JST
 from baibai_engine.storage.paths import RUNS_DB_PATH
 
 
@@ -62,6 +64,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="only the selected models on the exact subject (no shared context); repeat",
+    )
+    evidence.add_argument(
+        "--market-context-db", type=Path, help="fixed App copy; broad issuer evidence only"
+    )
+    evidence.add_argument(
+        "--market-context-asof", type=date.fromisoformat, help="market assessment target day (JST)"
+    )
+    evidence.add_argument(
+        "--market-context-known-at",
+        type=datetime.fromisoformat,
+        help="research receipt cutoff with timezone",
     )
     evidence.add_argument(
         "--edinet-cash-flow",
@@ -851,6 +864,22 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("--edinet-mirror requires an EDINET source read")
     subjects = tuple(args.subject)
     requested_models = tuple(args.model)
+    market_options = (
+        args.market_context_db,
+        args.market_context_asof,
+        args.market_context_known_at,
+    )
+    include_market_assessment = any(value is not None for value in market_options)
+    if include_market_assessment:
+        if requested_models or not all(value is not None for value in market_options):
+            raise ValueError(
+                "market judgment requires broad evidence, a fixed App copy and both cutoff inputs"
+            )
+        from baibai_engine.investment_judgment.workflow.selection import validate_input_known_at
+
+        validate_input_known_at(args.market_context_known_at, now=datetime.now(UTC))
+        if args.market_context_asof > args.market_context_known_at.astimezone(JST).date():
+            raise ValueError("market judgment date exceeds the Japan cutoff date")
     multiple_subjects = len(subjects) > 1
     multiple_models = len(requested_models) > 1
     if len(set(subjects)) != len(subjects):
@@ -883,6 +912,36 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         observed = {model.subject for model in scope.models}
         if any(subject not in observed for subject in subjects):
             raise ValueError("no saved issuer observation for this subject")
+        market_assessment: dict[str, object] = {}
+        if include_market_assessment:
+            from baibai_engine.investment_judgment.market_assessment.projection import (
+                assessment_projection,
+            )
+            from baibai_engine.investment_judgment.market_assessment.query import latest_assessment
+            from baibai_engine.investment_judgment.workflow.selection import (
+                validate_generation_cutoff,
+            )
+
+            cutoff = args.market_context_known_at
+            # The market-assessment date is JST, not the issuer's trading date.
+            market_day = cutoff.astimezone(
+                JST if scope.market == "JP" else ZoneInfo("America/New_York")
+            ).date()
+            validate_generation_cutoff(
+                scope.as_of, scope.evaluation_time, as_of=market_day, known_at=cutoff
+            )
+            judgment = latest_assessment(
+                args.market_context_db, as_of=args.market_context_asof, known_at=cutoff
+            )
+            if judgment is not None and judgment.recorded_at is None:
+                raise ValueError("market judgment has no confirmed App receipt")
+            market_assessment = {
+                "market_context_as_of": args.market_context_asof.isoformat(),
+                "market_context_known_at": cutoff.isoformat(),
+                "saved_market_context_assessment": None
+                if judgment is None
+                else assessment_projection(judgment, as_of=args.market_context_asof),
+            }
 
         def issuer_notes(subject: str, models: tuple[GeneratedModel, ...]) -> dict[str, object]:
             return {
@@ -911,6 +970,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
                 )
             return {
                 "market": scope.market,
+                **market_assessment,
                 **scope.model_dump(
                     mode="json",
                     include={
@@ -928,6 +988,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         financial = scope.result("company_financials", subject)
         return {
             "market": scope.market,
+            **market_assessment,
             "subject": subject,
             **issuer_notes(subject, scope.models),
             **(

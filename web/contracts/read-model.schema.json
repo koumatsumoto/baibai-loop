@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 40,
+  "schemaVersion": 41,
   "roots": {
     "opportunities/jp.json": "#/$defs/OpportunityView",
     "opportunities/us.json": "#/$defs/OpportunityView",
@@ -10,6 +10,29 @@
     "views/world.json": "#/$defs/WorldView"
   },
   "$defs": {
+    "AssessmentClaim": {
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "source_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "title": "AssessmentClaim",
+      "type": "object"
+    },
     "Cohort": {
       "enum": [
         "both",
@@ -2581,6 +2604,63 @@
       ],
       "type": "string"
     },
+    "StrategyAssessmentReference": {
+      "additionalProperties": false,
+      "description": "Only a cited source's display-safe reference, not stored private inputs.",
+      "properties": {
+        "input_id": {
+          "minLength": 1,
+          "title": "Input Id",
+          "type": "string"
+        },
+        "observation_as_of": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Observation As Of"
+        },
+        "available_at": {
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "missing",
+            "failed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reference"
+        }
+      },
+      "required": [
+        "input_id",
+        "observation_as_of",
+        "available_at",
+        "status",
+        "reference"
+      ],
+      "title": "StrategyAssessmentReference",
+      "type": "object"
+    },
     "StrategyComparison": {
       "additionalProperties": false,
       "properties": {
@@ -2660,6 +2740,92 @@
         "sell_fraction"
       ],
       "title": "StrategyCost",
+      "type": "object"
+    },
+    "StrategyMarketAssessment": {
+      "additionalProperties": false,
+      "description": "Read-only projection of a single receipted authored market judgment.",
+      "properties": {
+        "context_id": {
+          "minLength": 1,
+          "title": "Context Id",
+          "type": "string"
+        },
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "known_at": {
+          "format": "date-time",
+          "title": "Known At",
+          "type": "string"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        },
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/AssessmentClaim"
+          },
+          "title": "Changes",
+          "type": "array"
+        },
+        "counter_evidence": {
+          "items": {
+            "$ref": "#/$defs/AssessmentClaim"
+          },
+          "title": "Counter Evidence",
+          "type": "array"
+        },
+        "uncertainties": {
+          "items": {
+            "$ref": "#/$defs/AssessmentClaim"
+          },
+          "title": "Uncertainties",
+          "type": "array"
+        },
+        "implications": {
+          "items": {
+            "$ref": "#/$defs/AssessmentClaim"
+          },
+          "title": "Implications",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/StrategyAssessmentReference"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "context_id",
+        "as_of",
+        "known_at",
+        "published_at",
+        "recorded_at",
+        "summary",
+        "changes",
+        "counter_evidence",
+        "uncertainties",
+        "implications",
+        "sources"
+      ],
+      "title": "StrategyMarketAssessment",
       "type": "object"
     },
     "StrategyPolicy": {
@@ -3010,6 +3176,17 @@
               "type": "null"
             }
           ]
+        },
+        "market_assessment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StrategyMarketAssessment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "generation": {
           "pattern": "^[a-f0-9]{64}$",
