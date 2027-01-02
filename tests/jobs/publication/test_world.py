@@ -712,7 +712,8 @@ def test_world_research_inputs_select_observed_rows_and_single_policy_fact(
     assert [item.model_dump(mode="json") for item in assessment.evidence] == [
         item["evidence"] for item in result["selections"]
     ]
-    assert all(item.public_url == DOCUMENT.source_url for item in assessment.evidence)
+    # The exact query URL stays in the selected original; authored evidence is label-only.
+    assert all(item.public_url is None for item in assessment.evidence)
     assert all(item.public_view().public_url is None for item in assessment.evidence)
     assert not app.exists()
 
