@@ -79,7 +79,7 @@ L1は再利用する構造化原本と必要な明示公式文書に限り、ニ
 <a id="world-source-handoff"></a>
 ## 手動原本取得・統合
 
-`cloud-economic-sources-current` の明示手動 `group=world` だけがこの資料群を取得する（`source_id` で単一資料も指定可）。通常の `group=all` / scheduleには含めない。`economic_handoff input --group world` は既存DBを置換せず明示作業先へ新しい経済原本schemaを用意するだけで、canonical読取り/取得済み原本/受領成功を主張しない。各公式完全documentの取得後だけ受領をstageする。
+`cloud-economic-sources-current` の明示手動 `group=world` だけがこの資料群を取得する（`source_id` で単一資料も指定可）。通常の `group=all` / scheduleには含めない。`economic_handoff input --group world` は既存DBを置換せず明示作業先へ新しい経済原本schemaを用意するだけで、canonical読取り/取得済み原本/受領成功を主張しない。各公式完全documentの取得後だけ受領をstageする。要求日より後でも実受領までに完了していた期が完全bulk原本に含まれる場合、古い要求日で切り捨てた `current` 受領は採用・配信しない。過去期間の固定読取は実受領済みの原本を用いる（当時公表版の復元ではない）。
 
 既に検証済みの原本packetがある場合は再取得しない。閉じた `receipts.sqlite` と `result.json`（`group=world`、実stage準備時刻、実source ID一覧）を固定して、新しいstage識別子で既存ownerに渡す。原本の `fetched_at` は実受領時刻を保持し、未実行の取得runを作らない。
 

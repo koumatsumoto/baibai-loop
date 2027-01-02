@@ -162,3 +162,56 @@ def test_singstat_uses_one_sa_level_edition_for_both_growth_rates():
     payload["Data"]["adjustmentType"] = "Original"
     with pytest.raises(ValueError, match="definition"):
         _read(SG_GDP, json.dumps(payload).encode())
+
+
+def test_complete_current_bulk_cannot_discard_later_closed_quarter():
+    from dataclasses import replace
+
+    from baibai_engine.data_collection.providers.world_macro_document import read_macro_rows
+
+    body = (
+        b"series,date,value\n"
+        b"abs,2023-04-01,100\n"
+        b"abs,2024-01-01,108\n"
+        b"abs,2024-04-01,110\n"
+        b"abs,2024-07-01,112\n"
+        b"growth_qoq,2024-01-01,1.3\n"
+        b"growth_qoq,2024-04-01,1.9\n"
+        b"growth_qoq,2024-07-01,1.8\n"
+    )
+    # A fixed old-period reading from the same raw dataset is still permitted.
+    historical = read_macro_rows(MY_GDP, body, completed_through=date(2024, 6, 30))
+    assert max(row.period_end for row in historical) == date(2024, 6, 30)
+    with pytest.raises(ValueError, match="current bulk"):
+        _read(MY_GDP, body)
+    # An open quarter at the actual receipt is not a completed observation.
+    earlier_receipt = accepted_document(
+        MY_GDP,
+        body,
+        url=request_url(MY_GDP, _END),
+        received_at=datetime(2024, 8, 1, tzinfo=UTC),
+        completed_through=_END,
+    )
+    assert earlier_receipt.metadata["last_period"] == "2024-06-30"
+    current_end = date(2024, 10, 1)
+    current = accepted_document(
+        MY_GDP,
+        body,
+        url=request_url(MY_GDP, current_end),
+        received_at=_RECEIVED,
+        completed_through=current_end,
+    )
+    assert current.metadata["last_period"] == "2024-09-30"
+    assert max(row.period_end for row in parse_macro_document(current)) == date(2024, 9, 30)
+    # A previously stored current body with a falsely narrowed metadata cutoff
+    # must not hide already completed rows on the serving/strategy path either.
+    narrowed = replace(
+        current,
+        metadata={
+            **current.metadata,
+            "completed_through": "2024-06-30",
+            "last_period": "2024-06-30",
+        },
+    )
+    with pytest.raises(ValueError, match="current bulk"):
+        parse_macro_document(narrowed)
