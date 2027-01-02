@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date
+from contextlib import closing
+from datetime import date, datetime
+from pathlib import Path
 
 from baibai_engine.data_collection.providers.world_jp_customs_index_document import (
     read_trade_index_rows,
@@ -13,10 +15,18 @@ from baibai_engine.data_collection.providers.world_jp_customs_trade_document imp
     SOURCE_ID,
     TERMS_URL,
     MonthlyRelease,
+    TradeRow,
     read_monthly_release_root,
     read_trade_rows_from_root,
 )
-from baibai_engine.data_collection.receipts.native_sources.documents import SourceDocument
+from baibai_engine.data_collection.receipts.native_sources.documents import (
+    SourceDocument,
+    read_documents,
+)
+from baibai_engine.data_collection.receipts.native_sources.store import (
+    open_read_only_connection,
+    validate_current_schema,
+)
 from baibai_engine.machine_analysis.observations.world_economy.contracts import (
     WorldReceipt,
     WorldTradeIndex,
@@ -25,9 +35,7 @@ from baibai_engine.machine_analysis.observations.world_economy.contracts import 
 from baibai_engine.primitives.time import JST
 
 
-def parse_trade_document(
-    document: SourceDocument,
-) -> tuple[tuple[WorldTradeObservation, ...], tuple[WorldTradeIndex, ...]]:
+def _document_release(document: SourceDocument) -> MonthlyRelease:
     metadata = document.metadata
     first, published, code = (
         metadata.get("period_start"),
@@ -51,11 +59,29 @@ def parse_trade_document(
         or release.published_on > document.fetched_at.astimezone(JST).date()
     ):
         raise ValueError("Japan Customs retained receipt differs from monthly source identity")
-    root = read_monthly_release_root(document.payload, release=release)
-    rows = read_trade_rows_from_root(root, release=release)
-    index_rows = read_trade_index_rows(root, release=release)
-    receipt = WorldReceipt.from_document(document, edition=release.edition)
-    trade = tuple(
+    return release
+
+
+def _trade_observations(
+    rows: tuple[TradeRow, ...],
+    *,
+    release: MonthlyRelease,
+    receipt: WorldReceipt,
+    historical: bool = False,
+) -> tuple[WorldTradeObservation, ...]:
+    # The historical research path must expose the documented ASEAN coverage
+    # break without changing the existing latest World observation wire.
+    def definition(row: TradeRow) -> str:
+        if not historical or row.partner_code != "ASEAN":
+            return row.definition
+        members = 10 if release.period_start < date(2025, 11, 1) else 11
+        return (
+            f"{row.definition} ASEAN reported-month membership: {members} countries; "
+            "membership changed in November 2025 (Timor-Leste); do not assume "
+            "a constant-membership history or prior-year comparison across this break."
+        )
+
+    return tuple(
         WorldTradeObservation(
             reporter_area_id="JP",
             partner_code=row.partner_code,
@@ -74,11 +100,22 @@ def parse_trade_document(
             quantity_unit=row.quantity_unit,
             value_yoy_percent=row.value_yoy_percent,
             quantity_yoy_percent=row.quantity_yoy_percent,
-            definition=row.definition,
+            definition=definition(row),
             receipt=receipt,
         )
         for row in rows
     )
+
+
+def parse_trade_document(
+    document: SourceDocument,
+) -> tuple[tuple[WorldTradeObservation, ...], tuple[WorldTradeIndex, ...]]:
+    release = _document_release(document)
+    root = read_monthly_release_root(document.payload, release=release)
+    rows = read_trade_rows_from_root(root, release=release)
+    index_rows = read_trade_index_rows(root, release=release)
+    receipt = WorldReceipt.from_document(document, edition=release.edition)
+    trade = _trade_observations(rows, release=release, receipt=receipt)
     indices = tuple(
         WorldTradeIndex(
             reporter_area_id="JP",
@@ -105,3 +142,36 @@ def parse_trade_document(
         for row in index_rows
     )
     return trade, indices
+
+
+def parse_trade_commodity_document(document: SourceDocument) -> tuple[WorldTradeObservation, ...]:
+    """Read only native commodity facts; older index bases are not reinterpreted."""
+    release = _document_release(document)
+    root = read_monthly_release_root(document.payload, release=release)
+    rows = read_trade_rows_from_root(root, release=release)
+    receipt = WorldReceipt.from_document(document, edition=release.edition)
+    return _trade_observations(rows, release=release, receipt=receipt, historical=True)
+
+
+def read_trade_month(
+    path: Path, *, month: date, edition_code: str, known_at: datetime
+) -> tuple[WorldTradeObservation, ...]:
+    """Read the exact retained month and edition at an explicit receipt cutoff."""
+    if month.day != 1 or known_at.utcoffset() is None:
+        raise ValueError("Japan Customs history requires a month start and receipt cutoff")
+    request_key = month.replace(day=calendar.monthrange(month.year, month.month)[1]).isoformat()
+    with closing(open_read_only_connection(path)) as connection:
+        connection.execute("BEGIN")
+        validate_current_schema(connection)
+        document = next(
+            read_documents(connection, SOURCE_ID, request_key=request_key, cutoff=known_at), None
+        )
+    if document is None:
+        raise ValueError(
+            "Japan Customs history month has no retained original at the receipt cutoff"
+        )
+    if document.metadata.get("edition_code") != edition_code:
+        raise ValueError(
+            "Japan Customs retained history edition differs from the requested edition"
+        )
+    return parse_trade_commodity_document(document)
