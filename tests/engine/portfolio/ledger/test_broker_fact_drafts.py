@@ -22,6 +22,7 @@ from baibai_engine.portfolio.ledger.drafts import (
     build_sell_execution_draft,
     load_draft,
 )
+from baibai_engine.portfolio.ledger.events import ReservationEvent
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_engine.storage.sqlite.application.write import initialize_database
 
@@ -149,6 +150,58 @@ def test_human_sell_order_persists_without_allocation_or_cash_change(tmp_path: P
     assert reservation_id not in filled_state.active_reservations
     assert sum(lot.quantity for lot in filled_state.lots["2331"]) == 100
     assert filled_state.available_cash_yen == original_cash.available_cash_yen + 111_000
+
+
+@pytest.mark.parametrize("recorder", ["broker-fact", "sell-execution"])
+@pytest.mark.parametrize("date_only", [False, True])
+def test_new_reserved_sale_cannot_be_linked_after_known_deadline(tmp_path, recorder, date_only):
+    ledger, _ = _services(tmp_path)
+    reference = "human-reported-sell-2331"
+    opened, _ = build_broker_fact_draft(
+        ledger,
+        lambda _: pytest.fail("sell must not look up a buy reference"),
+        decision_reference=reference,
+        status="open",
+        side="sell",
+        occurred_at=ORDERED_AT,
+        ticker="2331",
+        quantity=100,
+        sector="サービス業",
+        price_guard_yen=Decimal("1100"),
+        expires_at=EXPIRES_AT,
+        now=ORDERED_AT,
+    )
+    assert opened is not None
+    apply_draft(ledger, opened, human_confirmed=True, now=ORDERED_AT)
+    source, head = ledger.load_with_head()
+    reservation = source.events[-1]
+    assert isinstance(reservation, ReservationEvent)
+    before = (tmp_path / "app.sqlite").read_bytes()
+    reported = EXPIRES_AT + timedelta(days=1)
+    report = dict(
+        ticker="2331",
+        quantity=100,
+        price_yen=Decimal("1110"),
+        reservation_id=reservation.reservation_id,
+        occurred_at=None if date_only else EXPIRES_AT,
+        occurred_on=reported.date() if date_only else None,
+        now=reported,
+    )
+    if recorder == "broker-fact":
+        with pytest.raises(BrokerFactRecordingError, match="conflicts with saved order deadline"):
+            build_broker_fact_draft(
+                ledger,
+                lambda _: pytest.fail("sell must not look up a buy reference"),
+                decision_reference=reference,
+                status="filled",
+                side="sell",
+                **report,
+            )
+    else:
+        with pytest.raises(BrokerFactRecordingError, match="conflicts with saved order deadline"):
+            build_sell_execution_draft(ledger, **report)
+    assert ledger.load_with_head() == (source, head)
+    assert (tmp_path / "app.sqlite").read_bytes() == before
 
 
 def test_same_day_reserved_buy_fill_uses_reported_date_without_claiming_fill_time(

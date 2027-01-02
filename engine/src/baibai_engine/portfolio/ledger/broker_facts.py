@@ -17,6 +17,7 @@ from baibai_engine.portfolio.ledger.events import (
     ReservationSnapshot,
     ledger_event_append_payload,
     replay_events_through,
+    reservation_last_valid_day,
     reservation_snapshots,
 )
 from baibai_engine.primitives.time import JST
@@ -397,6 +398,39 @@ def _validate_report_time(
     return effective_now
 
 
+def require_new_reserved_fill_deadlines(
+    previous: PortfolioLedgerDocument, replacement: PortfolioLedgerDocument
+) -> None:
+    """Check new fills against explicitly recorded exclusive order deadlines."""
+    retained_ids = {event.event_id for event in previous.events}
+    deadlines = {
+        event.reservation_id: event.expires_at
+        for event in replacement.events
+        if isinstance(event, ReservationEvent) and event.expires_at is not None
+    }
+    for event in replacement.events:
+        if (
+            not isinstance(event, ExecutionEvent)
+            or event.event_id in retained_ids
+            or event.reservation_id is None
+        ):
+            continue
+        deadline = deadlines.get(event.reservation_id)
+        if deadline is None:
+            continue
+        # A date-only replay key cannot establish the actual time of a fill.
+        too_late = (
+            event.occurred_on > reservation_last_valid_day(deadline)
+            if event.occurred_on is not None
+            else event.occurred_at.astimezone(UTC) >= deadline.astimezone(UTC)
+        )
+        if too_late:
+            raise BrokerFactRecordingError(
+                "reported execution conflicts with saved order deadline; "
+                f"verify order and occurrence: {event.reservation_id}"
+            )
+
+
 def _release_already_recorded(
     document: PortfolioLedgerDocument,
     *,
@@ -503,6 +537,7 @@ def _patch_document(
     raw = ledger_event_append_payload(document, pending, occurred_at=occurred_at)
     try:
         patched = PortfolioLedgerDocument.model_validate(raw)
+        require_new_reserved_fill_deadlines(document, patched)
         replay_events_through(patched.events, patched.as_of)
     except (PortfolioLedgerError, ValueError) as error:
         raise BrokerFactRecordingError(
