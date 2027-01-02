@@ -118,7 +118,7 @@ def stage(tmp_path, store, value="A", clock=AT, name="one", *, source=SOURCE, gr
     save_test_handoff(store, group + "-" + name, directory, group)
 
 
-def run(tmp_path, setup, name="run", *, asof=DAY, fred_handoff=None):
+def run(tmp_path, setup, name="run", *, asof=DAY, fred_handoff=None, log_publication=False):
     store, lease, _ = setup
     return integrate(
         store,
@@ -127,6 +127,7 @@ def run(tmp_path, setup, name="run", *, asof=DAY, fred_handoff=None):
         asof=asof,
         lease_handle=lease,
         fred_handoff=fred_handoff,
+        log_publication=log_publication,
     )
 
 
@@ -609,7 +610,7 @@ def test_fresh_runner_recovers_after_publication_without_refetch_or_new_original
 
 @pytest.mark.parametrize("lost_acknowledgement", [False, True])
 def test_temporary_next_input_failure_keeps_current_l2_snapshot_and_resumes(
-    tmp_path, setup, monkeypatch, lost_acknowledgement
+    tmp_path, setup, monkeypatch, lost_acknowledgement, capsys
 ):
     store, _, _ = setup
     stage(tmp_path, store)
@@ -630,7 +631,16 @@ def test_temporary_next_input_failure_keeps_current_l2_snapshot_and_resumes(
         raise R2Error("private service detail", http_status=503)
 
     monkeypatch.setattr(store, "put_file", temporary_failure)
-    report = run(tmp_path, setup)
+    report = run(tmp_path, setup, log_publication=True)
+    captured = capsys.readouterr()
+    group_logs = [line for line in captured.err.splitlines() if "phase=source_input " in line]
+    assert [line.split()[4] for line in group_logs] == [
+        f"group={name}" for name in groups[: failed_at + 1]
+    ]
+    assert "outcome=publication_deferred" in group_logs[-1]
+    assert "export_count=1" in group_logs[-1]
+    assert "confirm_count=0" in group_logs[-1]
+    assert "private" not in captured.err
     assert report["l1_published"]
     assert report["l1_sealed"]
     assert report["inputs_updated"] == groups[:failed_at]
@@ -771,7 +781,7 @@ def test_handoff_validation_timer_counts_only_entered_checks_including_failure(
         log_publication=True,
     )
     captured = capsys.readouterr()
-    assert captured.err == (
+    assert captured.err.startswith(
         "economic L1 handoff: phase=validate_collection_confirmations "
         "checks=2 elapsed_seconds=3.750\n"
     )
@@ -961,7 +971,9 @@ def test_ordered_seal_failure_never_skips_forward_to_later_source_clock(
     assert run(tmp_path, setup, "retry")["l1_sealed"]
 
 
-def test_current_is_the_only_database_published_and_no_stage_does_not_republish(tmp_path, setup):
+def test_current_is_the_only_database_published_and_no_stage_does_not_republish(
+    tmp_path, setup, capsys
+):
     store, _, _ = setup
     stage(tmp_path, store)
     run(tmp_path, setup)
@@ -969,7 +981,30 @@ def test_current_is_the_only_database_published_and_no_stage_does_not_republish(
     downloads = store.get_keys.count("indicators.sqlite")
     original = store.head("indicators.sqlite")
     old_writes = list(store.put_keys)
-    result = run(tmp_path, setup, "no-new-stage")
+    result = run(tmp_path, setup, "no-new-stage", log_publication=True)
+    captured = capsys.readouterr()
+    phases = [
+        line for line in captured.err.splitlines() if line.startswith("economic L1 handoff: ")
+    ]
+    assert [line.split()[3] for line in phases] == [
+        "phase=validate_collection_confirmations",
+        "phase=verify_accepted_handoffs",
+        "phase=verify_owner_before_snapshot",
+        "phase=l2_snapshot",
+        "phase=seal_handoffs",
+        *["phase=source_input" for _ in acquisition_groups()],
+        "phase=verify_owner_after_inputs",
+    ]
+    group_logs = phases[5:-1]
+    assert [line.split()[4] for line in group_logs] == [
+        f"group=economic-{group}" for group in acquisition_groups()
+    ]
+    assert all(
+        " outcome=reused " in line and " export_count=1 " in line and " confirm_count=1 " in line
+        for line in group_logs
+    )
+    assert all(float(line.split(" elapsed_seconds=")[1].split()[0]) >= 0 for line in group_logs)
+    assert json.loads(captured.out)["l1_published"]
     assert store.put_keys == old_writes
     assert not list((tmp_path / "no-new-stage").glob("*/canonical.sqlite"))
     assert len([key for key in store.put_keys if key == "indicators.sqlite"]) == before
@@ -1651,7 +1686,7 @@ def _first_retirement(store):
 @pytest.mark.parametrize("fault", ["503", "read-timeout"])
 @pytest.mark.parametrize("resume_boundary", ["delete", "old-manifest"])
 def test_detached_retirement_failure_allows_l2_and_other_groups_but_bounds_one_group(
-    tmp_path, setup, monkeypatch, fault, resume_boundary
+    tmp_path, setup, monkeypatch, fault, resume_boundary, capsys
 ):
     store, _, _ = setup
     run(tmp_path, setup, "first")
@@ -1684,7 +1719,14 @@ def test_detached_retirement_failure_allows_l2_and_other_groups_but_bounds_one_g
 
         monkeypatch.setattr(store, "get_verified_object", old_manifest)
         monkeypatch.setattr(store, "delete_object", delete)
-    third = run(tmp_path, setup, "third", asof=DAY + timedelta(days=2))
+    third = run(tmp_path, setup, "third", asof=DAY + timedelta(days=2), log_publication=True)
+    group_log = next(
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if f"phase=source_input group={group} " in line
+    )
+    assert "outcome=retirement_advance_blocked" in group_log
+    assert "confirm_count=1" in group_log
     assert third["inputs_retirement_pending"] == {group: "advance_blocked"}
     assert third["inputs_updated"] == []
     assert third["inputs_reused"] == [
@@ -1698,7 +1740,14 @@ def test_detached_retirement_failure_allows_l2_and_other_groups_but_bounds_one_g
     monkeypatch.setattr(store, "get_verified_object", fixed)
     monkeypatch.setattr(store, "delete_object", delete)
     before = list(store.put_keys)
-    resumed = run(tmp_path, setup, "cleanup", asof=DAY + timedelta(days=2))
+    resumed = run(tmp_path, setup, "cleanup", asof=DAY + timedelta(days=2), log_publication=True)
+    group_log = next(
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if f"phase=source_input group={group} " in line
+    )
+    assert "outcome=reused" in group_log
+    assert "confirm_count=2" in group_log
     assert "inputs_retirement_pending" not in resumed
     assert resumed["inputs_updated"] == []
     assert resumed["inputs_reused"] == ["economic-" + g for g in acquisition_groups()]
