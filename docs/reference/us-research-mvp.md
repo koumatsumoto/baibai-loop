@@ -110,6 +110,20 @@ uv run --offline --no-sync baibai-engine investment-judgment shared-context \
 
 ### 保持原本の確認方法
 
+日次の253営業日の窓より前の値動きを検討する場合、[既存の年別SIP資料](../../jobs/OPERATIONS.md#us-sip-history)の完了manifestを指定し、私有local mirrorの一期間・一銘柄だけを読む。
+
+   ```bash
+   uv run --offline python -m tools.experiments.us_research_report retained-history \
+     --sip-mirror "$MIRROR" --year 2025 --manifest-sha256 "$MANIFEST_SHA256" \
+     --venue XNAS --ticker "$TICKER" --instrument-id "$INSTRUMENT_ID" \
+     --from 2025-01-01 --to 2025-12-31 --cutoff "$CUTOFF" \
+     --output "$NEW_PRIVATE_HISTORY_JSON"
+   ```
+
+年途中の完了版（2026年12月2日までなど）はその年・実際の `--history-through` ・対応するmanifestのSHAと期間内の日付を明示する。固定manifestに結び付く取得時のAlpaca銘柄一覧と保全済み暦記録を確認し、該当銘柄・期間の区画（半年ごと）だけを原本のSHAとサイズで検証する。受領時刻・原本箇所と各立会の日足、正の出来高、出来高ゼロ、投入済みの完全な照会で未返却を区別し、欠落・不一致・締切以後の受領は代替原本で埋めない。取得時の現在銘柄名に結び付いた分割調整済み発行原値であり、過去の上場履歴・株式単位の連続性・調整版の時点・配当込み収益・約定・当時公表済みの価格は確認済みとしない。期間を跨いだ価格は自動結合せず、原本を確認して長期の保有耐性を考える材料に限る。日次L2・選抜・配信を変更せず、提供元やR2にも接続しない。
+
+
+
 指定した提出番号・期末に対応するSubmissions・提出索引・本文を現在の保存情報で照合でき、いずれも締切までに受領していれば、CompanyFactsの反映を待たず、10-Q・10-Kまたはその訂正の本文を1件だけ新しい私有ファイルに取り出せる。
 
    ```bash

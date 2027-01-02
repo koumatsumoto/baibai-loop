@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from httpx2 import HTTPTransport
 from tools.experiments.sec_companyfacts_history import read_companyfacts_history
 from tools.experiments.sec_filing_fact_fragments import read_fact_fragments
+from tools.experiments.sip_retained_history import read_retained_history
 
 from baibai_engine.data_collection.provider_contracts import SEC_ORIGINAL_MAX_BYTES
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
@@ -271,6 +272,20 @@ def build_parser() -> _Parser:
         help="use a previously verified local native day instead of R2",
     )
     close.add_argument("--cutoff", required=True)
+    retained_history = commands.add_parser(
+        "retained-history", help="read one literal ticker in a sealed local SIP history period"
+    )
+    retained_history.add_argument("--sip-mirror", required=True, type=Path)
+    retained_history.add_argument("--year", required=True, type=int)
+    retained_history.add_argument("--history-through", type=date.fromisoformat)
+    retained_history.add_argument("--manifest-sha256", required=True)
+    retained_history.add_argument("--venue", required=True, choices=sorted(US_PRIMARY_VENUES))
+    retained_history.add_argument("--ticker", required=True)
+    retained_history.add_argument("--instrument-id", required=True)
+    retained_history.add_argument("--from", dest="start", required=True, type=date.fromisoformat)
+    retained_history.add_argument("--to", dest="end", required=True, type=date.fromisoformat)
+    retained_history.add_argument("--cutoff", required=True)
+    retained_history.add_argument("--output", required=True, type=Path)
     filing = commands.add_parser(
         "sec-filing", help="read one retained SEC filing with separate acceptance and receipt times"
     )
@@ -410,6 +425,24 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                         }
                     )
                 )
+        elif args.command == "retained-history":
+            stage = "retained SIP history"
+            cutoff = read_transfer_time(args.cutoff)
+            if cutoff > checked_time() or os.path.lexists(args.output):
+                raise ValueError("use the actual cutoff and a new private output")
+            found = read_retained_history(
+                args.sip_mirror,
+                year=args.year,
+                through=args.history_through,
+                manifest_sha256=args.manifest_sha256,
+                venue=args.venue,
+                ticker=args.ticker,
+                instrument_id=args.instrument_id,
+                start=args.start,
+                end=args.end,
+                cutoff=cutoff,
+            )
+            write_private_bytes_new(args.output, (canonical_json(found) + "\n").encode())
         elif args.command == "sec-filing":
             stage = "retained SEC filing"
             cutoff = read_transfer_time(args.cutoff)
