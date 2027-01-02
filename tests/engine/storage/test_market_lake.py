@@ -887,11 +887,11 @@ def test_lake_domain_is_exposed_by_the_root_cli() -> None:
         (
             "dispatch",
             (
-                "{inventory,resolve,edinet-segments,edinet-debt-schedule,hydrate,"
+                "{inventory,resolve,edinet-segments,edinet-debt-schedule,mirror,hydrate,"
                 "hydrate-for-daily,hydrate-portfolio,dehydrate,gc}"
             ),
         ),
-        ("write", "{hydrate,hydrate-for-daily,hydrate-portfolio,dehydrate,gc}"),
+        ("write", "{mirror,hydrate,hydrate-for-daily,hydrate-portfolio,dehydrate,gc}"),
     ],
 )
 def test_snapshot_cli_lists_current_commands_and_rejects_unknown_before_io(
@@ -937,6 +937,13 @@ def test_snapshot_cli_lists_current_commands_and_rejects_unknown_before_io(
     if entrypoint == "dispatch":
         with pytest.raises(SystemExit) as raised:
             main(["edinet-segments", "--mirror", str(tmp_path)])
+        assert raised.value.code == 2
+    for arguments in (
+        ["mirror", "--mirror", str(tmp_path), "--release", "fixed"],
+        ["mirror", "--mirror", str(tmp_path), "--manifest-sha256", "a" * 64],
+    ):
+        with pytest.raises(SystemExit) as raised:
+            main(arguments)
         assert raised.value.code == 2
     with pytest.raises(SystemExit) as raised:
         main(["unknown-command", "--mirror", str(tmp_path / "mirror")])

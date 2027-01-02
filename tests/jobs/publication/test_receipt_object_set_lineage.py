@@ -6,7 +6,8 @@ The native prior original set uses the real intake owner.
 from __future__ import annotations
 
 import hashlib
-from contextlib import closing
+import json
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,6 +26,7 @@ from baibai_engine.data_collection.receipts.public_pages.snapshot_contracts impo
     EQUITY_WEB_SOURCE_RESPONSES as RAW,
 )
 from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_engine.storage.snapshots import objects as objects_module
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key, dataset_manifest_key
@@ -51,7 +53,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.publication import policy as snapshot_policy
-from baibai_jobs.publication import snapshot_release
+from baibai_jobs.publication import snapshot_cli, snapshot_release, snapshot_write_cli
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.receipt_set import export_receipt_headers, receipt_intake
 
@@ -553,3 +555,163 @@ def test_header_cannot_be_published_against_legacy_sqlite_raw(graph):
             catalog=graph["catalog"],
             policy=graph["policy"],
         )
+
+
+def test_fixed_local_mirror_keeps_raw_objects_and_reuses_verified_closure(
+    graph, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    origin = graph["mirror"]
+    old = graph["old"]
+    following = resolve_release(
+        LocalMirrorSource(origin),
+        graph["new_release"].release_id,
+        manifest_sha256=hashlib.sha256(graph["new_path"].read_bytes()).hexdigest(),
+    )
+    persistent = tmp_path / "persistent-mirror"
+    persistent.mkdir()
+    unrelated = persistent / "other-local-file"
+    unrelated.write_bytes(b"keep")
+
+    def objects(release):
+        return {
+            item.key: item
+            for manifest in release.dataset_manifests.values()
+            for item in _objects(manifest).values()
+        }
+
+    old_objects = objects(old)
+    raw_keys = set(_objects(old.dataset_manifest(RAW.name)))
+    following_objects = objects(following)
+    assert raw_keys
+    assert raw_keys <= following_objects.keys()
+    # Exercise both the buffered and streamed path with the real small native fixture.
+    threshold = min(item.bytes for item in old_objects.values())
+    monkeypatch.setattr(objects_module, "MAX_BUFFERED_OBJECT_BYTES", threshold)
+    buffered = {key for key, item in old_objects.items() if item.bytes <= threshold}
+    streamed = old_objects.keys() - buffered
+    assert buffered
+    assert streamed
+
+    gets, streams = [], []
+    read = LocalMirrorSource.read_bytes
+    download = LocalMirrorSource.download_file
+
+    def traced_read(self, key):
+        if self.root == origin:
+            gets.append(key)
+        return read(self, key)
+
+    def traced_download(self, key, destination, *, max_bytes):
+        if self.root == origin:
+            streams.append(key)
+        download(self, key, destination, max_bytes=max_bytes)
+
+    monkeypatch.setattr(LocalMirrorSource, "read_bytes", traced_read)
+    monkeypatch.setattr(LocalMirrorSource, "download_file", traced_download)
+    monkeypatch.setattr(
+        snapshot_write_cli,
+        "open_lake_source",
+        lambda *, mirror, bucket: nullcontext(LocalMirrorSource(origin if bucket else mirror)),
+    )
+
+    def mirror(release, *, remote=True):
+        return snapshot_cli.main(
+            [
+                "mirror",
+                "--mirror",
+                str(persistent),
+                "--release",
+                release.release_id,
+                "--manifest-sha256",
+                release.manifest_sha256,
+                *(["--bucket", "fixture"] if remote else []),
+            ]
+        )
+
+    assert mirror(old) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["complete"] is True
+    assert report["manifest_sha256"] == old.manifest_sha256
+    assert report["objects"] == len(old_objects)
+    assert report["bytes"] == sum(item.bytes for item in old_objects.values())
+    assert report["dataset_coverage"][RAW.name] == "partial"
+    assert report["transfers"] == {
+        "fetched_objects": len(old_objects),
+        "fetched_bytes": report["bytes"],
+        "reused_objects": 0,
+        "reused_bytes": 0,
+    }
+    assert set(gets) & old_objects.keys() == buffered
+    assert set(streams) == streamed
+    assert len(streams) == len(streamed)
+    assert all(
+        (persistent / key).stat().st_size == item.bytes
+        and hashlib.sha256((persistent / key).read_bytes()).hexdigest() == item.sha256
+        for key, item in old_objects.items()
+    )
+    assert (persistent / old.manifest_key).read_bytes() == (origin / old.manifest_key).read_bytes()
+    assert current_release_pointer_key() not in gets
+    assert not (persistent / current_release_pointer_key()).exists()
+
+    gets.clear()
+    streams.clear()
+    assert mirror(old) == 0
+    repeated = json.loads(capsys.readouterr().out)
+    assert repeated["transfers"]["fetched_objects"] == 0
+    assert repeated["transfers"]["fetched_bytes"] == 0
+    assert repeated["transfers"]["reused_objects"] == len(old_objects)
+    assert not set(gets) & old_objects.keys()
+    assert not streams
+
+    # Offline verification must reject a missing or changed original, not certify a subset.
+    key = sorted(raw_keys)[-1]
+    original = (persistent / key).read_bytes()
+    (persistent / key).unlink()
+    assert mirror(old, remote=False) == 1
+    failure = capsys.readouterr()
+    assert not failure.out
+    assert "lake object is not readable" in failure.err
+    (persistent / key).write_bytes(b"X" + original[1:])
+    assert mirror(old, remote=False) == 1
+    failure = capsys.readouterr()
+    assert not failure.out
+    assert "cached lake object differs" in failure.err
+    assert (persistent / key).read_bytes() != original
+
+    gets.clear()
+    streams.clear()
+    assert mirror(old) == 0
+    repaired = json.loads(capsys.readouterr().out)
+    assert repaired["transfers"]["fetched_objects"] == 1
+    assert repaired["transfers"]["reused_objects"] == len(old_objects) - 1
+    assert (persistent / key).read_bytes() == original
+    assert (set(gets) | set(streams)) & old_objects.keys() == {key}
+    assert mirror(old, remote=False) == 0
+    assert json.loads(capsys.readouterr().out)["complete"] is True
+
+    # A new release can retain the cold originals while new scalar objects arrive.
+    gets.clear()
+    streams.clear()
+    assert mirror(following) == 0
+    rolled = json.loads(capsys.readouterr().out)
+    reused = old_objects.keys() & following_objects.keys()
+    fetched = following_objects.keys() - old_objects.keys()
+    assert reused
+    assert fetched
+    assert rolled["transfers"]["reused_objects"] == len(reused)
+    assert rolled["transfers"]["fetched_objects"] == len(fetched)
+    assert (set(gets) | set(streams)) & following_objects.keys() == fetched
+    assert all(
+        (persistent / key).is_file() for key in old_objects.keys() | following_objects.keys()
+    )
+    assert unrelated.read_bytes() == b"keep"
+    assert not (persistent / current_release_pointer_key()).exists()
+
+    # A missing manifest cannot be rehabilitated into a complete offline mirror.
+    manifest = following.dataset_manifest(RAW.name)
+    manifest_path = persistent / dataset_manifest_key(dataset=RAW.name, build_id=manifest.build_id)
+    manifest_path.unlink()
+    assert mirror(following, remote=False) == 1
+    failure = capsys.readouterr()
+    assert not failure.out
+    assert "lake object is not readable" in failure.err

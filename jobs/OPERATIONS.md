@@ -222,6 +222,16 @@ uv run baibai-jobs snapshots resolve --mirror stores --bucket baibai-stores --fo
 <a id="local-release-hydrate"></a>
 ### 完全local mirrorからのhydrate
 
+長期のローカル調査では `pull-machine --research "$RESEARCH_DIR"` で照合済みのMarket/Runsを取得し、返されたrelease IDとmanifest SHA-256を固定して**公開済み全object**を保持する。`snapshots mirror` はSQLiteへ展開しない。
+
+```bash
+uv run baibai-jobs snapshots mirror \
+  --mirror "${MIRROR:?永続的なlocal mirrorを指定}" --bucket baibai-stores \
+  --release "${RELEASE_ID:?固定するrelease IDを指定}" --manifest-sha256 "${MANIFEST_SHA256:?そのmanifestのSHA-256を指定}"
+```
+
+同じmirrorでは既存objectをサイズとSHA-256で照合し、正常な本文は再取得しない。bucketを省略するとlocalの完全性だけを照合する。成功は指定した固定公開グラフの全object保持を意味する（`dataset_coverage` のpartialは提供元の取得範囲であり、完全な取得へ変更しない）。別世代・未参照objectの削除、Lake外の独立native原本・App・経済DBの取得、R2への書込みは行わない。通常のオンラインhydrateは大きなobjectを退避せず削除する作業cacheを使うため、永続mirrorでは次のbucketなしの展開を使う。
+
 固定したreleaseの値を調べるには、[`snapshots hydrate`](src/baibai_jobs/publication/snapshot_write_cli.py)へそのIDと同じmanifestのSHA-256を**両方**渡す。
 現在の正本の取得はportfolio用も含め、収録された全データセットを同じ現行契約で受け入れる。固定releaseを直接指定して展開する場合も、展開対象の契約に旧wireを補完しない。旧原本と公開済みobjectの識別子・内容は保持し、版の切替が必要なときだけ個別の明示移行を行う。
 
