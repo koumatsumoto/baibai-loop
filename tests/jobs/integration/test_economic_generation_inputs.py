@@ -316,9 +316,14 @@ def test_economic_fixed_input_failure_does_not_publish_generation_or_lake(
         "handoff",
         "old-report",
         "old-asof",
+        "ordinary-identical",
+        "ordinary-new-economic",
+        "ordinary-new-price",
+        "ordinary-handoff",
+        "ordinary-producer-recipe-changed",
     ],
 )
-def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
+def test_daily_cli_preserves_date_and_only_recomputes_for_material_input(
     integration, tmp_path, monkeypatch, mode
 ):
     from datetime import UTC, datetime
@@ -331,6 +336,8 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
         retain_edinet_input,
     )
 
+    ordinary = mode.startswith("ordinary-")
+    mode = mode.removeprefix("ordinary-")
     args = integration
     store = args["store"]
     monkeypatch.setattr(job, "producer_recipe_sha256", lambda: "a" * 64)
@@ -476,7 +483,7 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
         "--current-listing-master",
         str(listing),
     ]
-    if mode != "old-asof":
+    if not ordinary and mode != "old-asof":
         argv += ["--late-requested-asof", old.isoformat()]
     writes = len(store.put_keys)
     status = jobs_cli(argv)
@@ -490,7 +497,10 @@ def test_late_daily_cli_preserves_date_and_only_recomputes_for_material_input(
     assert status == 0
     assert result["models_ready"] is True
     assert result["asof"] == DAY.isoformat()
-    assert result["requested_asof"] == old.isoformat()
+    if ordinary:
+        assert "requested_asof" not in result
+    else:
+        assert result["requested_asof"] == old.isoformat()
     current = job.read_machine_current(store)
     if mode in {"identical", "failure", "git-only"}:
         assert result["retained_current"] is True

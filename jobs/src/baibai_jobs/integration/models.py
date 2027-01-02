@@ -511,8 +511,8 @@ def integrate_models(
         _phase_progress("economic_input", phase_started)
         if (
             allow_retain
-            and late_requested_asof is not None
             and previous_generation is not None
+            and previous_generation.as_of == as_of
             and previous_model_base is not None
             and previous_model_base.selection_id
             == discovery_publication_id(previous_generation.generation_id)
@@ -535,7 +535,7 @@ def integrate_models(
             while_held()
             observed = read_pointer_snapshot(machine_writer)
             if observed != snapshot or observed.payload != snapshot.payload:
-                raise LakePublishError("current Machine changed during late integration")
+                raise LakePublishError("current Machine changed during integration retention")
             # Retention is publication, not just lineage: require its current-policy body.
             assert snapshot.pointer is not None
             require_runs_publication(snapshot.pointer, runs)
@@ -543,7 +543,11 @@ def integrate_models(
             headers = read_publication_headers(runs, selection_ids={"JP": selection_id, "US": None})
             return {
                 "asof": as_of.isoformat(),
-                "requested_asof": late_requested_asof.isoformat(),
+                **(
+                    {"requested_asof": late_requested_asof.isoformat()}
+                    if late_requested_asof
+                    else {}
+                ),
                 "models_ready": True,
                 "retained_current": True,
                 "generation_id": previous_generation.generation_id,
@@ -755,8 +759,9 @@ def main(argv: list[str] | None = None) -> int:
             # The existing source seal still runs. Any pending handoff/ready plan
             # needs its ordinary publication and readback before it can be acknowledged.
             allow_retain = (
-                args.late_requested_asof is not None
-                and report["handoffs"] == []
+                publication_run is not None
+                and report.get("handoffs") == []
+                and "external" in report
                 and report["external"] is None
             )
             if report.get("edinet_input") is not None:
