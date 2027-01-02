@@ -899,6 +899,29 @@ def test_read_hong_kong_fixed_private_consumption_does_not_replace_gdp(
             ),
         ]
     ]
+    trade_components = (
+        ("exports_goods", "XG", "Exports of goods (f.o.b.)", 1806253, 1.5),
+        ("exports_services", "XS", "Exports of services", 232375, 2.2),
+        ("imports_goods", "MG", "Imports of goods (f.o.b.)", 1821184, 1.8),
+        ("imports_services", "MS", "Imports of services", 190520, 0.9),
+    )
+    for _, code, label, level, growth in trade_components:
+        rows.extend(
+            [
+                {
+                    **rows[4],
+                    "GDP_COMPONENT": code,
+                    "GDP_COMPONENTDesc": label,
+                    "figure": level,
+                },
+                {
+                    **rows[5],
+                    "GDP_COMPONENT": code,
+                    "GDP_COMPONENTDesc": label,
+                    "figure": growth,
+                },
+            ]
+        )
     for year in (2024, 2025):
         for month in ("03", "06", "09", "12"):
             rows.extend(
@@ -936,6 +959,26 @@ def test_read_hong_kong_fixed_private_consumption_does_not_replace_gdp(
     rounded = next(row for row in result["rows"] if row["measure"] == "G1")
     assert rounded["status"] == "r,[φ3]"
     assert "less than 0.05%" in rounded["definition"]
+    for component, _, label, level, growth in trade_components:
+        trade_args = ["read", HK_GDP, "--db", str(path), "--series-code", component]
+        assert economic_main([*trade_args, "--cutoff", received.isoformat()]) == 0
+        trade = json.loads(capsys.readouterr().out)
+        assert trade["component"] == component
+        assert trade["body_sha256"] == result["body_sha256"]
+        assert trade["fetched_at"] == result["fetched_at"]
+        assert {row["measure"]: row["value"] for row in trade["rows"]} == {
+            "level": level,
+            "G1": growth,
+        }
+        assert all(label.lower() in row["definition"] for row in trade["rows"])
+        assert {row["period_start"] for row in trade["rows"]} == {"2026-07-01"}
+        assert {row["measure"]: row["unit"] for row in trade["rows"]} == {
+            "level": "HKD million chained 2024",
+            "G1": "percent",
+        }
+    combined_args = ["read", HK_GDP, "--db", str(path), "--series-code", "exports_goods_services"]
+    assert economic_main([*combined_args, "--cutoff", received.isoformat()]) == 1
+    assert "unsupported" in capsys.readouterr().err
     assert economic_main([*args, "--cutoff", "2026-10-15T00:00:00+00:00"]) == 1
     assert "no retained" in capsys.readouterr().err
     assert sha256(path.read_bytes()).hexdigest() == before

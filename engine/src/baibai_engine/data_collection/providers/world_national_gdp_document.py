@@ -75,6 +75,14 @@ _TW_EXPENDITURE = {
         "連鎖實質值(2021為參考年)_2.3資本形成",
         "gross capital formation (not gross fixed capital formation)",
     ),
+    "exports_goods_services": (
+        "連鎖實質值(2021為參考年)_3.1商品與服務輸出",
+        "exports of goods and services",
+    ),
+    "imports_goods_services": (
+        "連鎖實質值(2021為參考年)_3.2商品與服務輸入",
+        "imports of goods and services",
+    ),
 }
 
 
@@ -122,6 +130,13 @@ _HK_TITLE = (
     "Seasonally adjusted Gross Domestic Product (GDP) and its major expenditure components "
     "in chained (2024) dollars, and implicit price deflator (IPD) of GDP"
 )
+_HK_EXPENDITURE = {
+    "private_consumption": ("PCE", "Private consumption expenditure"),
+    "exports_goods": ("XG", "Exports of goods (f.o.b.)"),
+    "exports_services": ("XS", "Exports of services"),
+    "imports_goods": ("MG", "Imports of goods (f.o.b.)"),
+    "imports_services": ("MS", "Imports of services"),
+}
 
 
 def _hk_rows(
@@ -143,11 +158,11 @@ def _hk_rows(
         or count.get("noOfRecords") != len(rows)
     ):
         raise ValueError("Hong Kong GDP source identity or completeness differs")
-    code, label, subject = (
-        ("", "Total", "GDP")
-        if component == "gdp"
-        else ("PCE", "Private consumption expenditure", "private consumption expenditure")
-    )
+    if component == "gdp":
+        code, label, subject = "", "Total", "GDP"
+    else:
+        code, label = _HK_EXPENDITURE[component]
+        subject = label.lower()
     definition = (
         f"Hong Kong Census and Statistics Department real {subject}, "
         "chained 2024 dollars, seasonally adjusted"
@@ -264,10 +279,9 @@ def national_expenditure_rows(
     source_id: str, payload: bytes, *, component: str, completed_through: date
 ) -> tuple[NationalGDPRow, ...]:
     """Select one named component of the same retained national-account document, not GDP."""
-    if (
-        component not in _TW_EXPENDITURE
-        or (source_id == HK_GDP and component != "private_consumption")
-        or source_id not in (HK_GDP, TW_GDP)
+    if not (
+        (source_id == HK_GDP and component in _HK_EXPENDITURE)
+        or (source_id == TW_GDP and component in _TW_EXPENDITURE)
     ):
         raise ValueError("unsupported retained national expenditure component")
     # Anchor the last twenty calendar quarters to the retained edition boundary.
