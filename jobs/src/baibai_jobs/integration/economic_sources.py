@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import filecmp
 import json
 import os
+import re
 import shutil
 import sqlite3
+import stat
 import sys
 import uuid
 from collections.abc import Callable, Iterator
@@ -45,7 +48,7 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_engine.storage.snapshots.keys import validate_sha256
-from baibai_engine.storage.snapshots.sources import sha256_file, upload_checksums
+from baibai_engine.storage.snapshots.sources import sha256_file, stream_checksums, upload_checksums
 from baibai_engine.storage.sqlite.merge import MergeError
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.acquisition.economic_input_retirement import (
@@ -64,6 +67,7 @@ from baibai_jobs.integration.native_source_merge import merge_stores, verify_sto
 from baibai_jobs.publication.lease import _load_handle, verify_held
 
 KEY = "indicators.sqlite"
+type CanonicalCopy = tuple[Path, str, str]
 
 
 class EconomicIntegrationStore(PinnedDownloadStore, ReceiptStore, Protocol):
@@ -99,16 +103,73 @@ def _validate_canonical_file(path: Path) -> None:
         validate_collection_confirmations(conn)
 
 
-def read_canonical(store: PinnedDownloadStore, path: Path) -> RemoteObject:
+def _reuse_canonical_copy(copy: CanonicalCopy, path: Path, current: RemoteObject) -> bool:
+    """Admit only a caller-pinned exact previous canonical body, not a local cache."""
+    source, etag, digest = copy
+    if (
+        re.fullmatch(r"[0-9a-f]{32}", current.etag) is None
+        or etag not in (current.etag, f'"{current.etag}"')
+        or current.size <= 0
+        or not source.is_file()
+        or source.is_symlink()
+    ):
+        return False
+    try:
+        # Hash the bytes as they enter the private staging copy, never a
+        # caller-owned file during the merge.
+        with source.open("rb") as original:
+            state = os.fstat(original.fileno())
+            if not stat.S_ISREG(state.st_mode) or state.st_size != current.size:
+                return False
+            with path.open("xb") as target:
+                sha256, md5, size = stream_checksums(original, copy_to=target.write)
+                target.flush()
+                os.fsync(target.fileno())
+        return (
+            size == current.size
+            and sha256 == digest
+            and base64.b64decode(md5).hex() == current.etag
+            and current.metadata.get("sha256", sha256) == sha256
+            and current.metadata.get("content-md5", md5) == md5
+        )
+    except FileExistsError:
+        raise
+    except OSError:
+        return False
+
+
+def read_canonical(
+    store: PinnedDownloadStore,
+    path: Path,
+    *,
+    canonical_copy: CanonicalCopy | None = None,
+    log_base: bool = False,
+) -> RemoteObject:
     """Read one fixed canonical economic store, checking its generation and schema."""
+    started = perf_counter()
     before = store.head(KEY)
     if before is None:
         raise ValueError("economic canonical is missing; provision it explicitly")
-    store.download_file(KEY, path, expect_bytes=before.size, expect_etag=before.etag)
+    reused = False
+    if canonical_copy is not None:
+        if path.exists() or path.is_symlink():
+            raise FileExistsError("canonical copy requires a fresh attempt path")
+        reused = _reuse_canonical_copy(canonical_copy, path, before)
+        if not reused:
+            path.unlink(missing_ok=True)
+    if not reused:
+        store.download_file(KEY, path, expect_bytes=before.size, expect_etag=before.etag)
     after = store.head(KEY)
-    if after is None or after.etag != before.etag or path.stat().st_size != before.size:
+    if (
+        after is None
+        or after.etag != before.etag
+        or after.size != before.size
+        or path.stat().st_size != before.size
+    ):
         raise LakePublishError("economic canonical changed during download")
     _validate_canonical_file(path)
+    if log_base and canonical_copy is not None:
+        _log_timing("canonical_base", started, "reused" if reused else "downloaded")
     return after
 
 
@@ -220,8 +281,15 @@ def integrate(
     lease_handle: Path,
     log_publication: bool = False,
     fred_handoff: tuple[str, str] | None = None,
+    canonical_copy: CanonicalCopy | None = None,
 ) -> dict[str, Any]:
     """Resume from originals; deduplicated unsealed rechecks may need explicit review."""
+    if canonical_copy is not None:
+        _, etag, digest = canonical_copy
+        validate_sha256(digest)
+        version = etag[1:-1] if etag.startswith('"') and etag.endswith('"') else etag
+        if re.fullmatch(r"[A-Za-z0-9._:-]+", version) is None or version in ("None", "null"):
+            raise ValueError("canonical copy requires a previously received ETag")
     if database.exists():
         raise FileExistsError("economic integration requires a fresh execution output")
     if fred_handoff is not None:
@@ -237,7 +305,7 @@ def integrate(
     entries = _selected_handoffs(store, fred_handoff)
     write_json_atomic(work / "plan.json", {"handoffs": entries})
     base = work / "base.sqlite"
-    original = read_canonical(store, base)
+    original = read_canonical(store, base, canonical_copy=canonical_copy, log_base=log_publication)
     canonical = base
     if entries:
         canonical = work / "canonical.sqlite"
@@ -485,6 +553,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--asof", type=date.fromisoformat, required=True)
     parser.add_argument("--lease-handle", type=Path, required=True)
     parser.add_argument(
+        "--canonical-copy",
+        nargs=3,
+        metavar=("PATH", "ETAG", "SHA256"),
+        help="reuse a pinned previous canonical readback when its current HEAD still matches",
+    )
+    parser.add_argument(
         "--fred-handoff",
         nargs=2,
         metavar=("STAGE_ID", "MANIFEST_SHA256"),
@@ -506,6 +580,13 @@ def main(argv: list[str] | None = None) -> int:
             log_publication=True,
             fred_handoff=(args.fred_handoff[0], args.fred_handoff[1])
             if args.fred_handoff is not None
+            else None,
+            canonical_copy=(
+                Path(args.canonical_copy[0]),
+                args.canonical_copy[1],
+                args.canonical_copy[2],
+            )
+            if args.canonical_copy is not None
             else None,
         )
         print(json.dumps(report, sort_keys=True))

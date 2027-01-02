@@ -1193,6 +1193,71 @@ def test_changed_planning_pointer_after_checked_get_stops_before_any_new_put(
     assert store.put_keys == before
 
 
+@pytest.mark.parametrize("case", ["matching", "stale", "corrupt", "multipart", "head_race"])
+def test_pinned_canonical_copy_only_replaces_initial_get(tmp_path, setup, monkeypatch, case):
+    store, lease, _ = setup
+    key = "indicators.sqlite"
+    body = store.values[key].body
+    etag = store.values[key].etag
+    digest = hashlib.sha256(body).hexdigest()
+    if case == "stale":
+        etag = "0" * 32
+    elif case == "multipart":
+        etag += "-2"
+        store.values[key].etag = etag
+    prior = tmp_path / "previous-readback.sqlite"
+    pinned = body[:-1] + bytes([body[-1] ^ 1]) if case == "corrupt" else body
+    prior.write_bytes(pinned)
+    stage(tmp_path, store)
+    downloads = []
+    real_download = store.download_file
+
+    def download(name, path, **kwargs):
+        if name == key:
+            downloads.append(path.name)
+        return real_download(name, path, **kwargs)
+
+    monkeypatch.setattr(store, "download_file", download)
+    args = {
+        "database": tmp_path / "run.sqlite",
+        "asof": DAY,
+        "lease_handle": lease,
+        "canonical_copy": (prior, etag, digest),
+    }
+    if case == "head_race":
+        real_head = store.head
+        heads = 0
+
+        def head(name):
+            nonlocal heads
+            if name == key:
+                heads += 1
+                if heads == 2:
+                    store.store_object(key, b"another generation")
+            return real_head(name)
+
+        monkeypatch.setattr(store, "head", head)
+        puts = list(store.put_keys)
+        with pytest.raises(LakePublishError, match="economic canonical changed"):
+            integrate(store, tmp_path / "run", **args)
+        assert downloads == []
+        assert store.put_keys == puts
+        assert not args["database"].exists()
+    else:
+        report = integrate(store, tmp_path / "run", **args)
+        assert report["l1_published"]
+        assert report["l1_sealed"]
+        assert downloads == (
+            ["readback.sqlite"] if case == "matching" else ["base.sqlite", "readback.sqlite"]
+        )
+        assert report["canonical_generations"]["economic_etag"] == store.values[key].etag
+        with closing(sqlite3.connect(args["database"])) as conn:
+            assert next(read_snapshots(conn, DAY, DAY, source_id=SOURCE)).records == (
+                {"value": "A"},
+            )
+    assert prior.read_bytes() == pinned
+
+
 @pytest.mark.parametrize("guard", [3, 4], ids=["before-publication", "before-source-state"])
 @pytest.mark.parametrize("missing", [False, True], ids=["changed", "missing"])
 def test_unchanged_canonical_still_checks_remote_generation(
