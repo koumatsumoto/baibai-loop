@@ -36,6 +36,7 @@ DOCUMENT_PROVIDERS = frozenset(
         "world_nbs_cn_property",
         "world_bis_cn_property_prices",
         "world_wdi_asean_annual",
+        "world_oecd_employment_rate",
         *WORLD_DOCUMENT_PROVIDERS,
     }
 )
