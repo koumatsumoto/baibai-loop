@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
+from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
+    read_edinet_metric_baseline,
+)
 from tests.helpers.edinet_csv_zip import _edinet_csv_zip as archive_from_rows
 
 
@@ -77,3 +80,11 @@ def _edinet_document(
         "periodEnd": "2026-03-31",
         "submitDateTime": "2026-04-01 12:00",
     }
+
+
+def read_complete_metric_records(path, day):
+    """Inspect a completed exact-day fixture via the production-validated baseline."""
+    baseline = read_edinet_metric_baseline(path, day)
+    if baseline is None or baseline.asof_date != day or baseline.coverage_status != "ok":
+        return None
+    return {ticker: entry.record for ticker, entry in baseline.rows.items()}

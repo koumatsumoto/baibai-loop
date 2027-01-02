@@ -14,6 +14,7 @@ from tests.helpers.edinet_metrics import (
     FakeEDINETMetricReader,
     _edinet_csv_zip,
     _edinet_document,
+    read_complete_metric_records,
 )
 from tests.helpers.edinet_native import native_edinet_store
 
@@ -31,9 +32,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revis
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.service import (
     extract_edinet_metrics_command,
-)
-from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-    read_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -155,7 +153,7 @@ def test_refresh_acquires_source_selected_archives_before_l2_reuse_and_quarantin
     assert acquisition.download_calls == ["S100CURRENT2", "S100NEEDED", "S100REUSE"]
     assert reader.read_calls == []
     assert read_calls == ["S100NEEDED"]
-    saved = read_edinet_metrics(db, asof)
+    saved = read_complete_metric_records(db, asof)
     assert saved is not None
     assert saved["9682"].sales_ttm == 123.0
     assert saved["8306"].sales_ttm is not None
@@ -207,7 +205,7 @@ def test_refresh_source_failure_preserves_previous_metrics(
         assert reader.list_calls == []
         assert acquisition.download_calls == ["S100NEEDED"]
     assert reader.read_calls == []
-    assert read_edinet_metrics(db, asof)["9682"].sales_ttm == 77.0
+    assert read_complete_metric_records(db, asof)["9682"].sales_ttm == 77.0
 
 
 @pytest.mark.parametrize(
@@ -239,4 +237,4 @@ def test_offline_local_listing_failure_preserves_previous_metrics(
         == 1
     )
     assert "EDINET document listing failed" in capsys.readouterr().err
-    assert read_edinet_metrics(db, asof)["9682"].sales_ttm == 77.0
+    assert read_complete_metric_records(db, asof)["9682"].sales_ttm == 77.0

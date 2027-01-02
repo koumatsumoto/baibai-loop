@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.helpers.edinet_documents import store_edinet_documents
+from tests.helpers.edinet_metrics import read_complete_metric_records
 from tests.helpers.edinet_receipts import seed_list_response
 from tests.helpers.screening_sqlite import add_source_coverage
 
@@ -23,9 +24,6 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_list_rebuild
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
     EDINET_METRIC_REVISION,
-)
-from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-    read_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_reader import EDINETReader
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -153,7 +151,7 @@ class EDINETSQLiteReaderTests(unittest.TestCase):
                 original.source_document_revision,
             )
 
-    def test_read_edinet_metrics_returns_keyed_records(self) -> None:
+    def test_complete_baseline_returns_keyed_records(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sqlite_path = Path(tmp) / "market.sqlite"
             conn = open_connection(sqlite_path)
@@ -190,7 +188,7 @@ class EDINETSQLiteReaderTests(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            records = read_edinet_metrics(sqlite_path, date(2026, 4, 24))
+            records = read_complete_metric_records(sqlite_path, date(2026, 4, 24))
             assert records is not None
             self.assertIn("1301", records)
             self.assertEqual(records["1301"].sales_ttm, 1_000_000.0)

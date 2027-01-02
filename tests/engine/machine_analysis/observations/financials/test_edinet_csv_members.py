@@ -21,7 +21,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.servi
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
     read_edinet_metric_baseline,
-    read_edinet_metrics,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
@@ -193,5 +192,4 @@ def test_corrupt_member_uses_existing_failed_attempt_boundary(tmp_path, invalid_
             "WHERE source = 'edinet_metrics' AND coverage_key = ?",
             (day.isoformat(),),
         ).fetchone() == ("failed", 0)
-    assert read_edinet_metrics(path, day) is None
     assert read_edinet_metric_baseline(path, day) == prior

@@ -18,7 +18,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_integration i
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
     EDINETMetricBaselineError,
-    read_edinet_metrics,
+    read_edinet_metric_baseline,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_reader import EDINETReader
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -37,7 +37,9 @@ def test_missing_current_list_keeps_saved_snapshot_and_failed_acquisition_unchan
     assert report["edinet-metrics"]["deferred_inputs"] == ["latest_document_list_delayed"]
     assert report["edinet-facts"]["status"] == "skipped_not_initialized"
     assert path.read_bytes() == before
-    assert read_edinet_metrics(path, TARGET) is None
+    baseline = read_edinet_metric_baseline(path, TARGET)
+    assert baseline is not None
+    assert baseline.asof_date == BASE
 
 
 def test_no_saved_window_is_deferred_without_writing_extraction_failure(tmp_path):
@@ -73,10 +75,12 @@ def test_new_list_waits_for_csv_then_extracts_its_actual_source_day(tmp_path):
     result = extract_saved_edinet(path, asof=TARGET + timedelta(days=1), lookback_days=3)
     assert result["edinet-metrics"]["exit_code"] == 0
     assert result["edinet-metrics"]["snapshot_asof"] == TARGET.isoformat()
-    records = read_edinet_metrics(path, TARGET)
-    assert records["7203"].source_doc_id == "S100NEXT"
-    assert records["8306"].cash == 123.0
-    assert read_edinet_metrics(path, TARGET + timedelta(days=1)) is None
+    baseline = read_edinet_metric_baseline(path, TARGET + timedelta(days=1))
+    assert baseline is not None
+    assert baseline.asof_date == TARGET
+    assert baseline.coverage_status == "ok"
+    assert baseline.rows["7203"].record.source_doc_id == "S100NEXT"
+    assert baseline.rows["8306"].record.cash == 123.0
 
 
 @pytest.mark.parametrize("corruption", ["baseline", "documents"])

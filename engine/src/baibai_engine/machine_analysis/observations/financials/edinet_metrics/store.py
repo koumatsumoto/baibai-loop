@@ -22,7 +22,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revis
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetMetricRecord,
 )
-from baibai_engine.storage.sqlite.source_cache.coverage import date_covered
 from baibai_engine.storage.sqlite.source_cache.schema import connect_current
 
 
@@ -220,33 +219,3 @@ def _validate_deferred_coverage(
         raise EDINETMetricBaselineError(f"EDINET partial coverage is invalid for {key}") from exc
     if not valid:
         raise EDINETMetricBaselineError(f"EDINET partial coverage is inconsistent for {key}")
-
-
-def read_edinet_metrics(
-    sqlite_path: Path, asof_date: date
-) -> Mapping[str, EdinetMetricRecord] | None:
-    """Return EDINET metric records keyed by ticker for `asof_date`, or
-    `None` if the cache cannot serve the date.
-    """
-    if not sqlite_path.exists():
-        return None
-    conn = connect_current(sqlite_path)
-    if conn is None:
-        return None
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("BEGIN")
-        if not date_covered(conn, "edinet_metrics", asof_date):
-            return None
-        rows = conn.execute(
-            _METRIC_SELECT + " FROM edinet_metrics WHERE asof_date = ?",
-            (asof_date.isoformat(),),
-        ).fetchall()
-    finally:
-        conn.close()
-
-    records: dict[str, EdinetMetricRecord] = {}
-    for row in rows:
-        record = _normalize_edinet_metric_sql_row(row)
-        records[record.ticker] = record
-    return records

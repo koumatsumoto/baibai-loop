@@ -12,15 +12,16 @@ from unittest.mock import Mock, patch
 
 import pytest
 from tests.helpers.edinet_documents import store_edinet_documents
-from tests.helpers.edinet_metrics import _edinet_csv_zip, _edinet_document
+from tests.helpers.edinet_metrics import (
+    _edinet_csv_zip,
+    _edinet_document,
+    read_complete_metric_records,
+)
 from tests.helpers.edinet_native import native_edinet_store
 from tests.helpers.http_doubles import FakeSession, response
 
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
 from baibai_engine.data_collection.providers.edinet.list_native import HEAD_KEY
-from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-    read_edinet_metrics,
-)
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
 )
@@ -202,7 +203,7 @@ def test_main_extract_edinet_metrics_stores_parsed_metrics_for_the_argv_asof() -
     # `--lookback-days 0` reaches the command as an int, so the listing is the
     # as-of day alone rather than the 540-day default window.
     assert "listing EDINET documents 2026-04-24..2026-04-24 (1 day(s))" in result.stdout
-    payload = read_edinet_metrics(_STORE, date(2026, 4, 24))
+    payload = read_complete_metric_records(_STORE, date(2026, 4, 24))
     assert payload is not None
     assert payload["9682"].net_cash == 600.0
 
@@ -224,7 +225,7 @@ def test_main_extract_edinet_metrics_missing_archive_preserves_old_metrics() -> 
     assert result.exit_code == 1
     assert "hard_failures=1" in result.stdout
     assert "output=not-written" in result.stdout
-    saved = read_edinet_metrics(_STORE, asof)
+    saved = read_complete_metric_records(_STORE, asof)
     assert saved is not None
     assert saved["9682"].sales_ttm == 77.0
 
@@ -263,7 +264,7 @@ def test_main_refresh_edinet_metrics_acquires_only_needed_archive(tmp_path, monk
     assert result.exit_code == 0, result.stderr
     download.assert_called_once_with("S100TEST")
     close.assert_called_once_with()
-    payload = read_edinet_metrics(_STORE, date(2026, 4, 24))
+    payload = read_complete_metric_records(_STORE, date(2026, 4, 24))
     assert payload is not None
     assert payload["9682"].net_cash == 600.0
 

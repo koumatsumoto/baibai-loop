@@ -13,7 +13,6 @@ from tests.helpers.screening_sqlite import add_source_coverage
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
     EDINETMetricBaselineError,
     read_edinet_metric_baseline,
-    read_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -286,12 +285,11 @@ def test_edinet_readers_preserve_named_values_and_provenance(tmp_path):
             }
         ],
     )
-    records = read_edinet_metrics(db, asof)
     baseline = read_edinet_metric_baseline(db, asof)
-    assert records is not None
     assert baseline is not None
-    record = records["7203"]
-    assert baseline.rows["7203"].record == record
+    assert baseline.asof_date == asof
+    assert baseline.coverage_status == "ok"
+    record = baseline.rows["7203"].record
     for field, expected in {**numeric_values, **provenance}.items():
         assert getattr(record, field) == expected, field
     for field, expected in quality_values.items():

@@ -30,7 +30,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.servi
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
     EDINETMetricBaselineError,
     read_edinet_metric_baseline,
-    read_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -86,7 +85,7 @@ def test_partial_inputs_update_ready_issuer_and_retry_missing_archive_after_arri
             ).fetchone()[0]
             == "partial"
         )
-    assert read_edinet_metrics(path, TARGET) is None
+    assert baseline.coverage_status == "partial"
     before = path.read_bytes()
     extract_saved_edinet(path, asof=TARGET + timedelta(days=1), lookback_days=3)
     assert path.read_bytes() == before
@@ -100,8 +99,10 @@ def test_partial_inputs_update_ready_issuer_and_retry_missing_archive_after_arri
     assert recovered["edinet-metrics"]["status"] == "completed"
     assert [call.kwargs["doc_id"] for call in parse.call_args_list] == ["S100NEXT"]
     assert set(EDINETReader(path).load_metric_records(TARGET)) == {"7203", "8306"}
-    assert read_edinet_metrics(path, TARGET) is not None
-    assert read_edinet_metrics(path, TARGET + timedelta(days=1)) is None
+    complete = read_edinet_metric_baseline(path, TARGET + timedelta(days=1))
+    assert complete is not None
+    assert complete.asof_date == TARGET
+    assert complete.coverage_status == "ok"
 
 
 @pytest.mark.parametrize("damage", ["doc_ids", "numeric_value", "claimed_complete"])

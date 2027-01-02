@@ -7,7 +7,11 @@ from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from tests.helpers.edinet_metrics import _edinet_csv_zip, _edinet_document
+from tests.helpers.edinet_metrics import (
+    _edinet_csv_zip,
+    _edinet_document,
+    read_complete_metric_records,
+)
 from tests.helpers.edinet_native import native_edinet_store
 
 from baibai_engine.data_collection.providers.edinet.archive_native import (
@@ -23,9 +27,6 @@ from baibai_engine.data_collection.providers.edinet.selection import (
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
     EDINET_METRIC_REVISION,
-)
-from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-    read_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -138,7 +139,7 @@ def test_actual_refresh_retains_zip_before_l2_and_reuses_exact_type(
                     "SELECT failure_reasons FROM edinet_metrics"
                 ).fetchall() == [("invalid-json",)]
         elif metric_state == "reusable":
-            assert read_edinet_metrics(path, ASOF)["7203"].sales_ttm == 77.0
+            assert read_complete_metric_records(path, ASOF)["7203"].sales_ttm == 77.0
         acquisition.close()
         if retained_type == 5:
             http.assert_not_called()
@@ -180,7 +181,7 @@ def test_partial_archive_failure_keeps_prior_raw_and_does_not_plan_l2(tmp_path, 
                 == 1
             )
         assert archives(path) == [("S100FIRST", 5, str(ASOF), body)]
-        assert read_edinet_metrics(path, ASOF)["7203"].sales_ttm == 77.0
+        assert read_complete_metric_records(path, ASOF)["7203"].sales_ttm == 77.0
         acquisition.close()
 
 

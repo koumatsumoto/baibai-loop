@@ -17,7 +17,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revis
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
     read_edinet_metric_baseline,
-    read_edinet_metrics,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write import (
     store_edinet_metrics,
@@ -173,11 +172,12 @@ def test_first_failure_still_records_empty_marker_and_success_can_recover(tmp_pa
         ).fetchone()
         assert marker == ("failed", 0)
     assert read_edinet_metric_baseline(path, DAY) == earlier
-    assert read_edinet_metrics(path, DAY) is None
     _publish(path)
-    actual = read_edinet_metrics(path, DAY)
+    actual = read_edinet_metric_baseline(path, DAY)
     assert actual is not None
-    assert actual["9682"].fcf_ttm == 700
+    assert actual.asof_date == DAY
+    assert actual.coverage_status == "ok"
+    assert actual.rows["9682"].record.fcf_ttm == 700
     assert read_edinet_metric_baseline(path, prev) == earlier
 
 
