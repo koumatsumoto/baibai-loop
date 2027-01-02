@@ -81,6 +81,21 @@ from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
 from baibai_engine.data_collection.providers.world_oecd_employment_rate import (
     read_employment_document,
 )
+from baibai_engine.data_collection.providers.world_oecd_fixed_capital_formation import (
+    MAX_BYTES as OECD_P51G_MAX_BYTES,
+)
+from baibai_engine.data_collection.providers.world_oecd_fixed_capital_formation import (
+    SOURCE_ID as OECD_P51G,
+)
+from baibai_engine.data_collection.providers.world_oecd_fixed_capital_formation import (
+    SOURCE_URL as OECD_P51G_SOURCE_URL,
+)
+from baibai_engine.data_collection.providers.world_oecd_fixed_capital_formation import (
+    accepted_document as accept_oecd_p51g_document,
+)
+from baibai_engine.data_collection.providers.world_oecd_fixed_capital_formation import (
+    read_fixed_capital_document,
+)
 from baibai_engine.data_collection.providers.world_wdi_asean_annual import (
     accepted_document as accept_wdi_annual_document,
 )
@@ -173,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     for command, label in (
         ("accept-wdi-annual", "WDI"),
         ("accept-oecd-employment-rate", "OECD employment"),
+        ("accept-oecd-fixed-capital-formation", "OECD P51G"),
     ):
         accepting = commands.add_parser(
             command,
@@ -447,6 +463,12 @@ def _accept_fixed_original(args: argparse.Namespace) -> dict[str, object]:
         max_bytes = OECD_EMPLOYMENT_MAX_BYTES
         accept_document = accept_oecd_employment_document
         scope = "source_only_oecd_employment_rate_receipt"
+    elif args.command == "accept-oecd-fixed-capital-formation":
+        label = url_label = "OECD P51G"
+        source_url = OECD_P51G_SOURCE_URL
+        max_bytes = OECD_P51G_MAX_BYTES
+        accept_document = accept_oecd_p51g_document
+        scope = "source_only_oecd_fixed_capital_formation_receipt"
     else:
         raise ValueError("unsupported fixed original intake")
     if args.source_url != source_url:
@@ -633,6 +655,30 @@ def _read_oecd_employment_rate(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _read_oecd_fixed_capital_formation(args: argparse.Namespace) -> dict[str, object]:
+    document, cutoff = _read_fixed_research_document(args, label="OECD P51G")
+    return {
+        "source_id": document.source_id,
+        "request_key": document.request_key,
+        "scope": "retained_native_oecd_fixed_capital_formation",
+        "source_url": document.source_url,
+        "fetched_at": document.fetched_at.isoformat(timespec="microseconds"),
+        "cutoff": cutoff.astimezone(UTC).isoformat(timespec="microseconds"),
+        "body_sha256": sha256(document.payload).hexdigest(),
+        "metadata": dict(document.metadata),
+        "rows": [
+            {
+                **asdict(row),
+                "period_start": row.period_start.isoformat(),
+                "period_end": row.period_end.isoformat(),
+                "unit": "percent",
+                "value": str(row.value) if row.value is not None else None,
+            }
+            for row in read_fixed_capital_document(document)
+        ],
+    }
+
+
 def _read_retained(args: argparse.Namespace) -> dict[str, object]:
     """Read retained records or one date-keyed publication from this copy."""
     source = require_source(args.source_id)
@@ -671,6 +717,8 @@ def _read_retained(args: argparse.Namespace) -> dict[str, object]:
         return _read_wdi_annual(args)
     if args.source_id == OECD_EMPLOYMENT_RATE:
         return _read_oecd_employment_rate(args)
+    if args.source_id == OECD_P51G:
+        return _read_oecd_fixed_capital_formation(args)
     if args.source_id in {NBS_CN_PROPERTY, BIS_CN_PROPERTY}:
         return _read_property_original(args)
     if args.source_id in {HK_GDP, TW_GDP} and args.series_code is not None:
@@ -876,7 +924,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "read":
             print(json.dumps(_read_retained(args), ensure_ascii=False, allow_nan=False))
             return 0
-        if args.command in {"accept-wdi-annual", "accept-oecd-employment-rate"}:
+        if args.command in {
+            "accept-wdi-annual",
+            "accept-oecd-employment-rate",
+            "accept-oecd-fixed-capital-formation",
+        }:
             print(json.dumps(_accept_fixed_original(args), ensure_ascii=False, allow_nan=False))
             return 0
         load_project_env()
