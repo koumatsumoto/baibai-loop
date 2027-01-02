@@ -841,16 +841,19 @@ sources:
   multpl-shiller-pe:
     frequency: daily
     provider: multpl
+    acquisition: on_demand
     provider_series_id: shiller-pe
     source_url: https://www.multpl.com/shiller-pe/table/by-month
   multpl-sp500-ey:
     frequency: daily
     provider: multpl
+    acquisition: on_demand
     provider_series_id: s-p-500-earnings-yield
     source_url: https://www.multpl.com/s-p-500-earnings-yield/table/by-month
   multpl-sp500-pe:
     frequency: daily
     provider: multpl
+    acquisition: on_demand
     provider_series_id: s-p-500-pe-ratio
     source_url: https://www.multpl.com/s-p-500-pe-ratio/table/by-month
   nikkei-pbr:

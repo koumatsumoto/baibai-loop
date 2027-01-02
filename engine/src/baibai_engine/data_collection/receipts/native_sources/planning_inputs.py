@@ -71,11 +71,6 @@ _DAY_INPUTS = {
         "cftc-cot-sp500",
         "cftc-cot-ust10y",
     ),
-    "economic-multpl": _day_tables(
-        "multpl-shiller-pe",
-        "multpl-sp500-ey",
-        "multpl-sp500-pe",
-    ),
     "economic-nikkei_indexes": _day_tables(
         "nikkei-pbr",
         "nikkei-per",

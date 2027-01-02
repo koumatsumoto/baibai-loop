@@ -65,12 +65,6 @@ CASES = (
         "economic_cftc_cot_jpy_input_days",
     ),
     (
-        "economic-multpl",
-        "multpl-shiller-pe",
-        "multpl-acquisition-input-v1",
-        "economic_multpl_shiller_pe_input_days",
-    ),
-    (
         "economic-nikkei_indexes",
         "nikkei-pbr",
         "nikkei-indexes-acquisition-input-v1",
@@ -175,7 +169,7 @@ def _planning_copy(canonical, target, case):
                     if source_policy(item).acquisition_group == group.removeprefix("economic-")
                     and item.acquisition == "daily"
                 ]
-                if source.startswith(("yahoo-", "multpl-", "cftc-", "nikkei-", "estat-", "boj-"))
+                if source.startswith(("yahoo-", "cftc-", "nikkei-", "estat-", "boj-"))
                 else [(source, table)]
             )
             for owner, table in scopes:
@@ -397,7 +391,7 @@ def test_only_registered_groups_publish_planning_envelopes(tmp_path):
     before = canonical.read_bytes()
     remote = MemoryR2Store()
     groups = acquisition_groups()
-    assert len(groups) == 16
+    assert len(groups) == 15
     for group in groups:
         name = "economic-" + group
         stage = publish_fixture_input(
